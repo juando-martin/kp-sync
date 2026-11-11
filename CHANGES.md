@@ -3,6 +3,17 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Fixed
+
+- kp-sync reads udevmon's drop-ins exactly as udevmon does: only regular
+  files whose name matches udevmon's rule (`NAME.toml` with letters,
+  digits, `_`, `.` and `-`, not starting with `.` or `-`), sorted by
+  name. Before, a file udevmon ignores (such as `my drop-in.toml`) could
+  make `drive-setup`, `drive-retire` or `doctor` see devices and actions
+  udevmon does not have.
+
 ## 0.6.0 (2026-11-11)
 
 ### Added

@@ -20,6 +20,9 @@ from kp_sync.log import logged
 
 DROP_IN = "50-kp-sync"
 MIN_VERSION = (0, 7, 0)
+# udevmon's own rule (``config.DROPIN_RE``): other names, such as an
+# editor's backup or a name with spaces, are not read by udevmon.
+DROP_IN_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\.toml\Z")
 
 
 def config_dir(environ: Mapping[str, str] | None = None) -> Path:
@@ -32,11 +35,22 @@ def config_dir(environ: Mapping[str, str] | None = None) -> Path:
 
 
 def config_files(directory: Path) -> list[Path]:
-    """``config.toml`` and the drop-ins, in udevmon's reading order."""
+    """``config.toml`` and the drop-ins, as udevmon reads them.
+
+    Only regular files whose name udevmon accepts, sorted by name.
+    """
+    folder = directory / "config.d"
+    found = (
+        [
+            path
+            for path in folder.iterdir()
+            if DROP_IN_NAME.match(path.name) and path.is_file()
+        ]
+        if folder.is_dir()
+        else []
+    )
     return [directory / "config.toml"] + sorted(
-        path
-        for path in (directory / "config.d").glob("*.toml")
-        if not path.name.startswith(".")
+        found, key=lambda path: path.name
     )
 
 
