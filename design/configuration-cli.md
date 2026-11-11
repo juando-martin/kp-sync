@@ -95,7 +95,9 @@ mistake. Keys:
   `remote = "GoogleDrive:kp"`. Cloud history is relative to that remote
   root (`GoogleDrive:kp/kp-sync` with the default `baseline.dir`).
   `[drives.aliases]` is an optional per-profile mapping from the complete
-  `SERIAL:FS_UUID` physical identity to a human-readable display name:
+  `SERIAL:FS_UUID` physical identity (in its encoded form, as `status`
+  shows it; see "Serials kp-sync cannot write as they are" in the
+  architecture chapter) to a human-readable display name:
 
   ```toml
   [drives.aliases]

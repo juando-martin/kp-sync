@@ -21,7 +21,12 @@ from pathlib import Path
 from typing import Callable
 
 from kp_sync import udevmon
-from kp_sync.drives import identify_drive
+from kp_sync.drives import (
+    DriveError,
+    drive_identity,
+    has_no_serial,
+    identify_drive,
+)
 
 
 class DriveSetupError(RuntimeError):
@@ -139,7 +144,6 @@ def plan(
     identity = (identify or (lambda m: identify_drive(m, runner=runner)))(
         mount
     )
-    serial, _, fs_uuid = identity.partition(":")
     try:
         seen = tool.identify(str(mount))
         devices = {
@@ -150,7 +154,16 @@ def plan(
         actions = tool.actions()
     except udevmon.UdevmonError as exc:
         raise DriveSetupError(str(exc)) from exc
-    theirs = f"{seen.get('drive_serial')}:{seen.get('fs_uuid')}"
+    # udevmon's raw values match its devices; their encoded identity
+    # must be the one lsblk gives kp-sync.
+    serial, fs_uuid = seen.get("drive_serial"), seen.get("fs_uuid")
+    try:
+        theirs = drive_identity(serial, fs_uuid)
+    except DriveError as exc:
+        raise DriveSetupError(
+            f"udevmon's identity of the drive at {mount} is not usable: "
+            f"{exc}; nothing was changed"
+        ) from exc
     if theirs != identity:
         raise DriveSetupError(
             f"udevmon identifies the drive at {mount} as {theirs}, but lsblk "
@@ -174,6 +187,12 @@ def plan(
             "to it."
         ),
     ]
+    if has_no_serial(serial):
+        lines.append(
+            f"Warning: this drive has no serial number (it reports "
+            f"{serial.strip()!r}, as does every stick of its model); do not "
+            "clone it, format each key drive separately."
+        )
     existing = next(
         (
             device_name

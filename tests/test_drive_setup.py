@@ -261,6 +261,44 @@ class DriveSetupTest(unittest.TestCase):
             self.run_setup(self.config())
         self.assertEqual(self.udevmon.edits(), [])
 
+    def test_drive_without_a_serial(self):
+        # udev's stand-in for a missing serial holds a ':'.
+        self.udevmon.identity[str(self.mount.resolve())] = (
+            "_VENDOR_USB-0:0",
+            "UUID-1",
+        )
+        self.lsblk = "_VENDOR_USB-0%3A0:UUID-1"
+        self.udevmon.devices = [
+            device("old-key", "_VENDOR_USB-0:0", "UUID-1", tags=())
+        ]
+        enrolled = []
+        _, lines = self.run_setup(
+            self.config(),
+            enrol=lambda identity: enrolled.append(identity) or {},
+        )
+        self.assertEqual(enrolled, ["_VENDOR_USB-0%3A0:UUID-1"])
+        self.assertIn("Drive _VENDOR_USB-0%3A0:UUID-1 at", lines[0])
+        self.assertTrue(
+            any(
+                "has no serial number" in x and "do not clone" in x
+                for x in lines
+            )
+        )
+        # The device is found by udevmon's raw match, not added again.
+        self.assertEqual(
+            self.steps()[0], ["devices", "tag", "old-key", "keepass"]
+        )
+        self.assertFalse(any("no serial" in x for x in self.normal_lines()))
+
+    def normal_lines(self):
+        self.udevmon = FakeUdevmon()
+        self.udevmon.identity[str(self.mount.resolve())] = (
+            "SERIAL1",
+            "UUID-1",
+        )
+        self.lsblk = "SERIAL1:UUID-1"
+        return self.run_setup(self.config(), dry_run=True)[1]
+
     def test_a_failing_apply_changes_nothing_and_does_not_trigger(self):
         self.udevmon.apply_status = 1
         with self.assertRaisesRegex(DriveSetupError, "nothing was changed"):

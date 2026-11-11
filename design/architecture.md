@@ -103,6 +103,35 @@ it is handled.
     the mount point). The mount path means nothing, since all drives mount
     at the same place, and the serial distinguishes sticks cloned with the
     same filesystem UUID. History is kept per identity.
+    *Serials kp-sync cannot write as they are.* The
+    identity is built from the raw serial and filesystem UUID by one
+    function: in the serial, `:`, `/`, `\`, `%` and control characters
+    become `%XX` (uppercase hex of each UTF-8 byte), so a stick reporting
+    `_VENDOR_USB-0:0` is `_VENDOR_USB-0%3A0:UUID`. Every other serial is
+    unchanged, so existing identities stay as they are (except a serial
+    containing `%`, which changes once and appears as a new, unknown
+    copy). The encoded form keeps the existing `SERIAL:FS_UUID` grammar,
+    so releases that predate it read such records and markers normally;
+    they only cannot attach such a stick themselves. A filesystem UUID
+    that is not letters, digits and `-` is still refused.
+    - Raw identities come only from udevmon (`{drive_serial}:{fs_uuid}`
+      in the `drive-sync` action, `devices identify`, a device's
+      `match`) and `lsblk`; `drive-sync` splits a raw `--drive-id` at
+      its last `:` (a filesystem UUID never contains one) and encodes
+      it. Every other `--drive-id`, `drive-retire DRIVE`, `--confirm`
+      and `[drives.aliases]` key takes the encoded form.
+    - *No real serial.* When a stick has no USB serial, udev reports
+      `VENDOR_MODEL-H:L` (vendor, model, SCSI host and LUN), the same for
+      every stick of that model; that shape is the only source of `:` in
+      practice. The filesystem UUID (random when the stick is formatted)
+      then tells such sticks apart, but two clones of one share the whole
+      identity and kp-sync sees them as one copy. Their content stays
+      safe, since each copy is classified by its hash (an unexpected
+      content is a changed or unknown copy, never assumed to be the
+      recorded version), but its record follows whichever stick was seen
+      last and a `drive-retire` covers both. `drive-setup` therefore
+      warns for a serial of that shape: "this drive has no serial number;
+      do not clone it, format each key drive separately".
   - `rclone`: commands are configurable (argument lists, no shell). Default
     `rclone copyto REMOTE:pass.kdbx FILE` (download) and
     `rclone copyto FILE REMOTE:pass.kdbx` (upload), as in the current script,

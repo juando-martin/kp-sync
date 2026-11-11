@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 from kp_sync import udevmon
+from kp_sync.drives import DriveError, drive_identity
 
 _IDENTITY = re.compile(r"[^:/\\\x00]+:[A-Za-z0-9-]+\Z")
 
@@ -68,12 +69,14 @@ def resolve(
         raise DriveRetireError(str(exc)) from exc
 
     def device_identity(info: dict) -> str | None:
+        # The match holds udevmon's raw values; encode them as kp-sync.
         match = info.get("match") or {}
         serial, fs_uuid = match.get("drive_serial"), match.get("fs_uuid")
         if isinstance(serial, str) and isinstance(fs_uuid, str):
-            identity = f"{serial}:{fs_uuid}"
-            if _IDENTITY.fullmatch(identity):
-                return identity
+            try:
+                return drive_identity(serial, fs_uuid)
+            except DriveError:
+                return None
         return None
 
     candidates: set[str] = set()
@@ -81,17 +84,6 @@ def resolve(
         candidates.add(drive.removeprefix("drive:"))
     if drive in devices:
         identity = device_identity(devices[drive])
-        match = devices[drive].get("match") or {}
-        if identity is None and all(
-            isinstance(match.get(key), str)
-            for key in ("drive_serial", "fs_uuid")
-        ):
-            raise DriveRetireError(
-                f"udevmon device {drive!r} has serial "
-                f"{match['drive_serial']!r}, which kp-sync cannot use in a "
-                "SERIAL:FS_UUID identity, so it was never a kp-sync drive; "
-                f"remove it with udevmon devices remove {drive}"
-            )
         if identity is None:
             raise DriveRetireError(
                 f"udevmon device {drive!r} does not match on both "

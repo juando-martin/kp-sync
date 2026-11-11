@@ -515,7 +515,20 @@ shows the plan and udevmon's diff and changes nothing.
 Action for
 .BR udevmon :
 validate the drive identity and submit the event to the daemon without
-waiting for synchronization.
+waiting for synchronization. It takes udevmon's raw identity
+.RB ( {drive_serial}:{fs_uuid} )
+and writes
+.BR : ,
+.BR / ,
+.BR \e ,
+.B %
+and control characters in the serial as
+.BI % XX ,
+as every other command expects (a stick without a serial number reports
+one such as
+.BR _VENDOR_USB\-0:0 ,
+which becomes
+.BR _VENDOR_USB\-0%3A0 ).
 .RS
 .TP
 .B \-\-mode main

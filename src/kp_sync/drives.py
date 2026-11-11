@@ -42,6 +42,63 @@ class DriveInspectionError(DriveError):
 
 
 _IDENTITY = re.compile(r"[^:/\\\x00]+:[A-Za-z0-9-]+\Z")
+_FS_UUID = re.compile(r"[A-Za-z0-9-]+\Z")
+# udev's ID_SERIAL for a USB drive without a serial number:
+# VENDOR_MODEL-HOST:LUN, the same for every stick of that model.
+_NO_SERIAL = re.compile(r".+-[0-9]+:[0-9]+\Z")
+
+
+def _encoded(character: str) -> bool:
+    code = ord(character)
+    return character in ":/\\%" or code < 0x20 or 0x7F <= code <= 0x9F
+
+
+def drive_identity(serial: str, fs_uuid: str) -> str:
+    """Return the ``SERIAL:FS_UUID`` identity of a raw serial and UUID.
+
+    In the serial, ``:``, ``/``, ``\\``, ``%`` and control characters
+    become ``%XX`` (each UTF-8 byte, uppercase hex), so the identity
+    keeps its grammar; every other serial is unchanged. See "Serials
+    kp-sync cannot write as they are" in the architecture chapter.
+
+    Raises:
+        DriveError: Without a serial, or with a filesystem UUID that is
+            not letters, digits and ``-``.
+    """
+    serial = serial.strip() if isinstance(serial, str) else ""
+    fs_uuid = fs_uuid.strip() if isinstance(fs_uuid, str) else ""
+    if not serial:
+        raise DriveError("the drive has no serial")
+    if not _FS_UUID.fullmatch(fs_uuid):
+        raise DriveError(
+            f"filesystem UUID {fs_uuid!r} is not letters, digits and '-'"
+        )
+    encoded = "".join(
+        (
+            "".join(f"%{byte:02X}" for byte in character.encode("utf-8"))
+            if _encoded(character)
+            else character
+        )
+        for character in serial
+    )
+    return _validate_identity(f"{encoded}:{fs_uuid}")
+
+
+def raw_drive_identity(raw: str) -> str:
+    """Encode udevmon's ``{drive_serial}:{fs_uuid}``.
+
+    It is split at its last ``:``, since a filesystem UUID never holds
+    one. Only ``drive-sync`` receives raw identities.
+    """
+    serial, separator, fs_uuid = (raw or "").rpartition(":")
+    if not separator:
+        raise DriveError(f"not a SERIAL:FS_UUID drive identity: {raw!r}")
+    return drive_identity(serial, fs_uuid)
+
+
+def has_no_serial(serial: str) -> bool:
+    """Whether a raw serial is udev's stand-in for a missing one."""
+    return bool(_NO_SERIAL.fullmatch((serial or "").strip()))
 
 
 def pending_attach_path(profile: str | None, identity: str) -> Path:
@@ -104,14 +161,12 @@ def identify_drive(
         if any(
             point and Path(point).resolve() == mount for point in mountpoints
         ):
-            if any(character in serial for character in ":/\\\x00"):
+            try:
+                return drive_identity(serial, fs_uuid)
+            except DriveError as exc:
                 raise DriveError(
-                    f"the drive at {mount} has serial {serial.strip()!r}, "
-                    "which contains ':', '/' or '\\'; kp-sync identifies "
-                    "key drives as SERIAL:FS_UUID, so it cannot use this "
-                    "drive"
-                )
-            return _validate_identity(f"{serial.strip()}:{fs_uuid.strip()}")
+                    f"cannot identify the drive at {mount}: {exc}"
+                ) from exc
     raise DriveNotMounted(
         f"no filesystem identity found for mount point {mount}"
     )

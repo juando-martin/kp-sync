@@ -339,10 +339,10 @@ class DriveRetireCommandTest(unittest.TestCase):
         self.udevmon.devices.append(
             udevmon_device("colon", "_VENDOR_USB-0:0", "UUID-5")
         )
-        with self.assertRaisesRegex(
-            DriveRetireError, "never a kp-sync drive.*devices remove colon"
-        ):
-            resolved("colon")
+        found = resolved("colon")
+        self.assertEqual(found.identity, "_VENDOR_USB-0%3A0:UUID-5")
+        self.assertEqual(found.device, "colon")
+        self.assertEqual(resolved("_VENDOR_USB-0%3A0:UUID-5").device, "colon")
         with self.assertRaisesRegex(DriveRetireError, "several"):
             resolved("Twin")
         with self.assertRaisesRegex(DriveRetireError, "not a udevmon"):

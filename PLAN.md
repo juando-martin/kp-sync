@@ -108,6 +108,24 @@ since design chapters refer to them; released items keep one line.
     a re-plug and a `drive-retire`/re-setup cycle (skipped on the
     production drive).
 
+14. **Drives whose serial contains `:` and other characters.**
+    Implemented, not yet released (`drive_identity`,
+    `raw_drive_identity` and `has_no_serial` in `drives.py`; rules in
+    "Serials kp-sync cannot write as they are", architecture chapter).
+    Tests: the encoding table (also against the state and configuration
+    grammar, which 0.5.0 and 0.6.0 share; both releases were checked
+    against an encoded identity), a raw udevmon id through `drive-sync`
+    (request and pending marker), `drive-setup` matching udevmon's raw
+    device and warning, `drive-retire` resolving such a device; mutation
+    checks on each. Live (2026-11-11, `kp-test` through a private
+    udevmon, a stick reporting serial `_VENDOR_USB-0:0`): dry run,
+    setup with the warning (udevmon keeps the raw match, kp-sync the
+    encoded identity), attach filling the stick, a `udisksctl` re-plug
+    (down and up with the same identity), `drive-retire --keep-device`
+    (marker published, record gone from `status`), re-setup (re-enrolled,
+    device enabled, attached) and `doctor`, all as designed. It also
+    showed REVIEW F12.
+
 ## Deferred and supervised work
 
 - Old-script retirement on `alpha`: compare feature parity, then obtain

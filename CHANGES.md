@@ -34,13 +34,17 @@ hold the details; design decisions live in the `design/` chapters.
   of this profile's drive actions runs this kp-sync, and their last runs
   since udevmon started succeeded.
 
-### Fixed
-
-- A drive whose serial contains `:`, `/` or `\` (some cheap sticks
-  report serials such as `_VENDOR_USB-0:0`) cannot be a key drive, since
-  identities are `SERIAL:FS_UUID`. `drive-setup` and `drive-sync` now
-  say so instead of "invalid drive identity", and `drive-retire` no
-  longer claims such a udevmon device lacks a serial.
+- USB sticks without a serial number can be key drives. udev reports
+  them as `VENDOR_MODEL-0:0`, whose `:` kp-sync refused before ("invalid
+  drive identity"). In a drive identity, `:`, `/`, `\`, `%` and control
+  characters in the serial are now written as `%XX`
+  (`_VENDOR_USB-0%3A0:D676-A452`); other serials are unchanged, and
+  earlier releases read such identities in the shared history (but
+  cannot attach such a stick). Use this form in `--drive-id`,
+  `drive-retire`, `--confirm` and `[drives.aliases]`. `drive-setup` warns
+  about a stick without a serial: clones of it cannot be told apart, so
+  format each one separately. A serial that already contains `%` gets a
+  new identity, so such a drive shows up once as a new copy.
 
 ## 0.6.0 (2026-11-11)
 

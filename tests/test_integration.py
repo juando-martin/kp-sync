@@ -62,7 +62,11 @@ class IntegrationTest(unittest.TestCase):
         argv += ["drive-sync", event]
         if mode:
             argv += ["--mode", mode]
-        argv += ["--drive-id", "SERIAL:fs-123", str(self.root / "drive")]
+        argv += [
+            "--drive-id",
+            kw.get("drive_id", "SERIAL:fs-123"),
+            str(self.root / "drive"),
+        ]
         submitted = []
         error = io.StringIO()
         with (
@@ -109,6 +113,34 @@ class IntegrationTest(unittest.TestCase):
                 self.assertEqual(submitted, [expected])
         self.assertFalse((self.runtime / "rclone").exists())
         self.assertFalse((self.home / ".dynamic_config").exists())
+
+    def test_drive_sync_encodes_udevmons_raw_identity(self):
+        # A stick without a serial: udev reports VENDOR_MODEL-0:0.
+        from kp_sync.drives import pending_attach_path
+
+        (self.root / "drive").mkdir()
+        encoded = "_VENDOR_USB-0%3A0:fs-123"
+        result, submitted, error = self._drive_sync(
+            "up",
+            "secondary",
+            profile="p",
+            drive_id="_VENDOR_USB-0:0:fs-123",
+            actual=encoded,
+        )
+        self.assertEqual(result, 0, error)
+        self.assertEqual(submitted[0][3:6], ["attach", "--drive-id", encoded])
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.runtime)}):
+            marker = pending_attach_path("p", encoded)
+        self.assertEqual(self._markers(), [marker])
+        result, submitted, _ = self._drive_sync(
+            "down", "secondary", profile="p", drive_id="_VENDOR_USB-0:0:fs-123"
+        )
+        self.assertEqual(submitted[0][3:6], ["detach", "--drive-id", encoded])
+        result, submitted, error = self._drive_sync(
+            "up", "secondary", profile="p", drive_id="no-colon"
+        )
+        self.assertEqual((result, submitted), (1, []))
+        self.assertIn("SERIAL:FS_UUID", error)
 
     def test_drive_sync_up_needs_no_rclone_config_and_keeps_marker(self):
         (self.root / "drive").mkdir()

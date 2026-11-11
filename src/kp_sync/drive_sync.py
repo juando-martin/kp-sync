@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Callable, Iterator, Sequence
 
 from kp_sync.drives import (
-    _IDENTITY,
     DriveError,
     identify_drive,
     pending_attach_path,
+    raw_drive_identity,
 )
 from kp_sync.log import error
 from kp_sync.paths import atomic_write, ensure_run_dir
@@ -75,8 +75,13 @@ def drive_sync(
     """
     if action not in {"up", "down"} or mode not in MODES:
         raise ValueError("action must be up|down and mode main|secondary")
-    if not _IDENTITY.fullmatch(identity):
-        raise ValueError("a drive identity SERIAL:FS_UUID is required")
+    # udevmon passes the raw {drive_serial}:{fs_uuid}; encode it.
+    try:
+        identity = raw_drive_identity(identity)
+    except DriveError as exc:
+        raise ValueError(
+            f"a drive identity SERIAL:FS_UUID is required ({exc})"
+        ) from exc
     command = COMMANDS[(mode, action)]
     argv = []
     if config:

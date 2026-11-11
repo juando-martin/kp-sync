@@ -131,8 +131,8 @@ class DriveTest(unittest.TestCase):
         with self.assertRaises(DriveError):
             identify_drive("/mnt/other", runner=runner)
 
-    def test_a_serial_with_a_colon_is_refused_with_a_reason(self) -> None:
-        # Some cheap sticks report serials such as "_VENDOR_USB-0:0".
+    def test_a_serial_with_a_colon_is_encoded(self) -> None:
+        # Sticks without a serial report udev's "_VENDOR_USB-0:0".
         def runner(argv, **kwargs):
             payload = {
                 "blockdevices": [
@@ -147,10 +147,54 @@ class DriveTest(unittest.TestCase):
                 argv, 0, json.dumps(payload), ""
             )
 
-        with self.assertRaisesRegex(
-            DriveError, "serial '_VENDOR_USB-0:0', which contains ':'"
+        self.assertEqual(
+            identify_drive("/mnt/key", runner=runner),
+            "_VENDOR_USB-0%3A0:1234-ABCD",
+        )
+
+    def test_identity_encoding(self) -> None:
+        from kp_sync.config import _DRIVE_IDENTITY
+        from kp_sync.drives import (
+            drive_identity,
+            has_no_serial,
+            raw_drive_identity,
+        )
+        from kp_sync.state import valid_drive_copy_identity
+
+        for serial, expected in (
+            ("0123456789ABCDEF", "0123456789ABCDEF"),
+            (" 0123 ", "0123"),
+            ("_VENDOR_USB-0:0", "_VENDOR_USB-0%3A0"),
+            ("a/b\\c", "a%2Fb%5Cc"),
+            ("50%", "50%25"),
+            ("tab\there", "tab%09here"),
+            ("x\x85y", "x%C2%85y"),
+            ("ünï", "ünï"),
         ):
-            identify_drive("/mnt/key", runner=runner)
+            with self.subTest(serial=serial):
+                identity = drive_identity(serial, "AB12-CD34")
+                self.assertEqual(identity, f"{expected}:AB12-CD34")
+                # The grammar every release (0.5.0 on) accepts.
+                self.assertTrue(valid_drive_copy_identity(f"drive:{identity}"))
+                self.assertTrue(_DRIVE_IDENTITY.fullmatch(identity))
+                self.assertEqual(
+                    raw_drive_identity(f"{serial}:AB12-CD34"), identity
+                )
+        for serial, fs_uuid in (
+            ("", "U"),
+            ("S", "a:b"),
+            ("S", ""),
+            ("S", "é"),
+        ):
+            with self.subTest(serial=serial, fs_uuid=fs_uuid):
+                with self.assertRaises(DriveError):
+                    drive_identity(serial, fs_uuid)
+        with self.assertRaises(DriveError):
+            raw_drive_identity("no-separator")
+        self.assertTrue(has_no_serial("_PHILIPS_USB-0:0"))
+        self.assertTrue(has_no_serial("SanDisk_Cruzer-0:1"))
+        self.assertFalse(has_no_serial("0123456789ABCDEF"))
+        self.assertFalse(has_no_serial("vendor-0x"))
 
     def test_partition_identity_inherits_disk_serial_without_crossing_disks(
         self,
