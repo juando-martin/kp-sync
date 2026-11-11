@@ -1,7 +1,8 @@
 # udevmon drop-in for the main laptop (the laptop whose hub is in RAM):
 # copy to ~/.config/udevmon/config.d/50-kp-sync.toml (udevmon 0.7.0 or
-# later). kp-sync owns this file; your config.toml is left alone. Check
-# with `udevmon check` and `udevmon explain mounted`; then
+# later; 0.9.0 for kp-sync drive-setup, drive-retire and doctor).
+# kp-sync owns this file; your config.toml is left alone. Check with
+# `udevmon check` and `udevmon explain mounted`; then
 # `udevmon trigger key-daily` runs the actions for a drive that is
 # already plugged in (a reload alone does not).
 #
@@ -17,10 +18,11 @@
 # publishes them before these actions (default order 50) and removes
 # them after the final sync, whatever the file names.
 #
-# A drop-in cannot hold [daemon]: put the folder where bare command names
-# (kp-sync, rclone-config) are found in config.toml:
-#   [daemon]
-#   script_dir = ["~/.venvs/tools/bin"]
+# Actions name kp-sync by its full path (`command -v kp-sync`; here
+# /home/USER/.local/bin/kp-sync): udevmon's daemon does not search
+# ~/.local/bin, and `kp-sync drive-setup` writes them the same way.
+# `kp-sync doctor` checks that each one runs the kp-sync it is.
+# The provider's drop-in says how it finds rclone-config.
 
 # One block per physical key drive. Add them from the plugged drive:
 #   udevmon devices add key-daily --from-mountpoint /media/$USER/KEYDRIVE \
@@ -43,7 +45,7 @@ tag = "keepass"
 on = ["startup", "mounted"]
 # kp-sync checks that {drive_serial}:{fs_uuid} really is the filesystem
 # mounted at {mountpoint} before registering it.
-run = ["kp-sync", "--profile", "HOST", "drive-sync", "up", "--mode", "main", "--drive-id", "{drive_serial}:{fs_uuid}", "{mountpoint}"]
+run = ["/home/USER/.local/bin/kp-sync", "--profile", "HOST", "drive-sync", "up", "--mode", "main", "--drive-id", "{drive_serial}:{fs_uuid}", "{mountpoint}"]
 # The same lock for up and down keeps a quick re-plug ordered.
 lock = "keydisk"
 timeout = 120
@@ -57,7 +59,7 @@ tag = "keepass"
 # unmounted also fires when the stick is pulled without ejecting; the
 # drive is already gone, so kp-sync never writes to it here.
 on = ["unmounted"]
-run = ["kp-sync", "--profile", "HOST", "drive-sync", "down", "--mode", "main", "--drive-id", "{drive_serial}:{fs_uuid}"]
+run = ["/home/USER/.local/bin/kp-sync", "--profile", "HOST", "drive-sync", "down", "--mode", "main", "--drive-id", "{drive_serial}:{fs_uuid}"]
 lock = "keydisk"
 timeout = 120
 notify_on_failure = true

@@ -13,6 +13,9 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.udevmon_fake import FakeUdevmon
+from tests.udevmon_fake import action as udevmon_action
+from tests.udevmon_fake import device as udevmon_device
 from kp_sync.lock import LockTimeout, file_lock
 from kp_sync.config import EndpointConfig, load_config
 from kp_sync.paths import run_dir
@@ -291,6 +294,8 @@ class IntegrationTest(unittest.TestCase):
 
         def runner(argv, **kwargs):
             calls.append(argv)
+            if argv[0] == "udevmon":
+                raise FileNotFoundError("udevmon")
             if argv[0] == "systemctl":
                 return subprocess.CompletedProcess(argv, 0, "enabled\n", "")
             return subprocess.CompletedProcess(argv, 0, "", "")
@@ -659,6 +664,7 @@ class IntegrationProfileCheckTest(unittest.TestCase):
             ),
             access={"db_path": "/kp/pass.kdbx"},
         )
+        self.actions = []
 
     def check(self):
         from kp_sync.integration import integration_check
@@ -668,17 +674,14 @@ class IntegrationProfileCheckTest(unittest.TestCase):
             home=self.home,
             config_home=self.home / ".config",
             run_directory=self.run_directory,
+            udevmon_actions=self.actions,
         )
 
-    def udevmon(self, *runs):
-        path = self.home / ".config/udevmon/config.toml"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            "".join(
-                f'[[actions]]\nname = "a{index}"\nrun = {json.dumps(run)}\n'
-                for index, run in enumerate(runs)
-            )
-        )
+    def udevmon(self, *runs, dropin=None):
+        self.actions = [
+            udevmon_action(f"a{index}", run, dropin=dropin)
+            for index, run in enumerate(runs)
+        ]
 
     def kp_access(self, command, db_path):
         path = self.home / ".config/kp-access/config.ini"
@@ -699,7 +702,7 @@ class IntegrationProfileCheckTest(unittest.TestCase):
         self.assertTrue(self.check().ok)
         self.udevmon(
             ["kp-sync", "drive-sync", "up"],
-            ["kp-sync", "--profile", "laptop", "drive-sync", "down"],
+            ["/opt/bin/kp-sync", "--profile", "laptop", "drive-sync", "down"],
         )
         check = self.check()
         self.assertFalse(check.ok)
@@ -708,28 +711,23 @@ class IntegrationProfileCheckTest(unittest.TestCase):
         (self.profiles / "config.toml").write_text("")
         self.assertNotIn("without --profile", self.check().message)
 
-    def test_udevmon_drop_ins_are_checked_too(self):
-        self.udevmon(["kp-sync", "--profile", "alpha", "drive-sync", "up"])
-        drop_ins = self.home / ".config/udevmon/config.d"
-        drop_ins.mkdir()
-        (drop_ins / "50-kp-sync.toml").write_text(
-            '[[actions]]\nname = "attach"\n'
-            'run = ["kp-sync", "--profile", "old", "drive-sync", "up"]\n'
+    def test_udevmon_actions_name_their_drop_in(self):
+        self.udevmon(
+            ["kp-sync", "--profile", "old", "drive-sync", "up"],
+            dropin="50-kp-sync",
         )
-        (drop_ins / ".hidden.toml").write_text("not = [valid")
-        (drop_ins / "notes.txt").write_text("not = [valid")
         check = self.check()
         self.assertFalse(check.ok)
-        self.assertIn(
-            "'attach' (50-kp-sync.toml) names profile 'old'", check.message
-        )
-        (drop_ins / "50-kp-sync.toml").write_text(
-            '[[actions]]\nname = "attach"\n'
-            'run = ["kp-sync", "--profile", "alpha", "drive-sync", "up"]\n'
+        self.assertIn("'a0' (50-kp-sync) names profile 'old'", check.message)
+        self.udevmon(
+            ["kp-sync", "--profile", "alpha", "drive-sync", "up"],
+            ["kp-sync", "--profile", "alpha", "drive-sync", "down"],
         )
         check = self.check()
         self.assertTrue(check.ok, check.message)
         self.assertIn("2 kp-sync call(s)", check.message)
+        self.actions = None  # udevmon could not list them
+        self.assertTrue(self.check().ok)
 
     def test_kp_access_db_path_must_be_this_profiles_staged_copy(self):
         staged = self.run_directory / "staging/pass.kdbx"
@@ -745,6 +743,132 @@ class IntegrationProfileCheckTest(unittest.TestCase):
         self.assertIn(f"stages the database at {staged}", check.message)
         self.kp_access("kp-sync access-op", staged)
         self.assertIn("without --profile", self.check().message)
+
+
+class UdevmonDoctorTest(unittest.TestCase):
+    PROGRAM = "/opt/kp/bin/kp-sync"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        (self.home / ".config/kp-sync").mkdir(parents=True)
+        (self.home / ".config/kp-sync/alpha.toml").write_text("")
+        self.config = load_config(
+            profile="alpha",
+            environ={"HOME": str(self.home), "XDG_RUNTIME_DIR": "/run"},
+        )
+        self.udevmon = FakeUdevmon()
+        run = [self.PROGRAM, "--profile", "alpha", "drive-sync"]
+        self.udevmon.devices = [udevmon_device("key-daily", "S1", "U-1")]
+        self.udevmon.actions = [
+            udevmon_action("keepass-up", run + ["up"]),
+            udevmon_action("keepass-down", run + ["down"]),
+            udevmon_action("other", ["/usr/bin/true"], tags=("x",)),
+        ]
+
+    def checks(self):
+        from kp_sync.integration import udevmon_checks
+
+        found, actions = udevmon_checks(
+            self.config, self.udevmon, executable=self.PROGRAM
+        )
+        return {check.name: check for check in found}, actions
+
+    def test_everything_fine(self):
+        checks, actions = self.checks()
+        self.assertTrue(all(c.ok for c in checks.values()), checks)
+        self.assertEqual(
+            set(checks),
+            {
+                "udevmon",
+                "udevmon:config",
+                "udevmon:programs",
+                "udevmon:daemon",
+                "udevmon:results",
+            },
+        )
+        self.assertEqual(len(actions), 3)
+        self.assertEqual(self.udevmon.edits(), [])
+
+    def test_not_installed_is_fine_and_too_old_fails(self):
+        self.udevmon.installed = False
+        checks, actions = self.checks()
+        self.assertEqual(list(checks), ["udevmon"])
+        self.assertTrue(checks["udevmon"].ok)
+        self.assertIsNone(actions)
+        self.udevmon.installed = True
+        self.udevmon.json_version = False
+        self.udevmon.version = "0.7.0"
+        checks, actions = self.checks()
+        self.assertFalse(checks["udevmon"].ok)
+        self.assertIn("found 0.7.0", checks["udevmon"].message)
+        self.assertIn("upgrade udevmon", checks["udevmon"].message)
+        self.assertIsNone(actions)
+
+    def test_configuration_errors_and_kp_sync_warnings(self):
+        self.udevmon.check = {
+            "ok": True,
+            "errors": [],
+            "warnings": [
+                "action 'keepass-up' has a weak match",
+                "device 'unrelated' is weak",
+            ],
+        }
+        checks, _ = self.checks()
+        self.assertTrue(checks["udevmon:config"].ok)
+        self.assertIn("'keepass-up'", checks["udevmon:config"].message)
+        self.assertNotIn("unrelated", checks["udevmon:config"].message)
+        self.udevmon.check = {"ok": False, "errors": ["bad TOML"]}
+        checks, _ = self.checks()
+        self.assertFalse(checks["udevmon:config"].ok)
+        self.assertIn("bad TOML", checks["udevmon:config"].message)
+
+    def test_programs(self):
+        self.udevmon.actions[0]["program"] = None
+        self.udevmon.actions[0]["program_lookup"] = "PATH"
+        self.udevmon.actions[1]["program"] = "/old/kp-sync"
+        checks, _ = self.checks()
+        message = checks["udevmon:programs"].message
+        self.assertFalse(checks["udevmon:programs"].ok)
+        self.assertIn("'keepass-up': udevmon cannot find", message)
+        self.assertIn("'keepass-down' runs /old/kp-sync", message)
+
+    def test_daemon_not_running_or_old(self):
+        self.udevmon.running = False
+        checks, _ = self.checks()
+        self.assertFalse(checks["udevmon:daemon"].ok)
+        self.assertIn("not running", checks["udevmon:daemon"].message)
+        self.udevmon.running = True
+        self.udevmon.daemon_version = "0.8.0"
+        checks, _ = self.checks()
+        self.assertFalse(checks["udevmon:daemon"].ok)
+        self.assertIn("restart udevmon", checks["udevmon:daemon"].message)
+
+    def test_last_results(self):
+        self.udevmon.results = [
+            {
+                "action": "keepass-up",
+                "status": 1,
+                "failure": None,
+                "output": ["ERROR: drive refused"],
+                "time": 1700000000,
+            },
+            {"action": "other", "status": 1, "failure": None},
+            {"action": "keepass-down", "status": 0, "failure": None},
+        ]
+        checks, _ = self.checks()
+        message = checks["udevmon:results"].message
+        self.assertFalse(checks["udevmon:results"].ok)
+        self.assertIn("'keepass-up' exited with status 1", message)
+        self.assertIn("ERROR: drive refused", message)
+        self.assertNotIn("'other'", message)
+
+    def test_no_actions_for_this_profile(self):
+        self.udevmon.actions = self.udevmon.actions[2:]
+        self.udevmon.running = False
+        checks, _ = self.checks()
+        self.assertEqual(set(checks), {"udevmon", "udevmon:config"})
 
 
 if __name__ == "__main__":

@@ -482,8 +482,10 @@ and no other drive attached, also does what
 does.
 .TP
 \fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-dry\-run\fR] \fIMOUNTPOINT\fR \fINAME\fR
-Prepare a plugged key drive for this profile (needs udevmon 0.7.0 or
-later): register it as udevmon device
+Prepare a plugged key drive for this profile (needs udevmon 0.9.0 or
+later): check that udevmon and
+.B lsblk
+agree on the drive's identity, register it as udevmon device
 .I NAME
 (tag
 .BR keepass ,
@@ -494,7 +496,10 @@ with
 in kp-sync's drop-in
 .IR ~/.config/udevmon/config.d/50-kp-sync.toml ,
 add this profile's attach/detach (persistent hub) or up/down actions if
-missing, and run the drive's actions now. When another profile's actions
+missing (naming kp-sync by its full path), all as one
+.BR "udevmon apply" ,
+and run the drive's actions now; if udevmon cannot run them, the
+configuration stays saved and the message says why. When another profile's actions
 already use
 .BR keepass ,
 this profile's drives and actions get the tag
@@ -504,7 +509,7 @@ empty drive with the current database and history; a drive that already
 holds a database is synchronized (merged if it differs), never
 overwritten. The command itself writes no database.
 .B \-\-dry\-run
-shows the plan and changes nothing.
+shows the plan and udevmon's diff and changes nothing.
 .TP
 \fBdrive\-sync\fR \fBup\fR|\fBdown\fR \fB\-\-mode\fR \fBmain\fR|\fBsecondary\fR \fB\-\-drive\-id\fR \fISERIAL:FS_UUID\fR [\fIMOUNTPOINT\fR]
 Action for
@@ -721,7 +726,10 @@ swap encryption and, for sessions,
 .BR bwrap ,
 .BR sftp-server ,
 .I authorized_keys
-permissions, stale session keys and the local sshd. Some checks contact
+permissions, stale session keys and the local sshd. With udevmon 0.9.0 or
+later it also checks udevmon: its daemon runs the installed version, the
+configuration loads, each of this profile's drive actions runs this
+kp-sync, and their last runs succeeded. Some checks contact
 configured endpoints. Exits 1 if any check fails.
 .RS
 .TP

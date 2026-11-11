@@ -18,10 +18,9 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable
 
 from kp_sync import udevmon
-from kp_sync.log import logged
 
 _IDENTITY = re.compile(r"[^:/\\\x00]+:[A-Za-z0-9-]+\Z")
 
@@ -37,23 +36,36 @@ class Resolved:
     identity: str
     device: str | None
     device_info: dict | None
+    # Set when udevmon is not installed: there is no device to change.
+    no_udevmon: bool = False
 
 
 def resolve(
     config,
     drive: str,
     *,
-    environ: Mapping[str, str] | None = None,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> Resolved:
     """Resolve a udevmon name, an alias or ``SERIAL:FS_UUID``.
 
     A udevmon name resolves only when its match has both
-    ``drive_serial`` and ``fs_uuid``. Ambiguity is refused.
+    ``drive_serial`` and ``fs_uuid``. Ambiguity is refused. Devices
+    come from ``udevmon devices list --json``; without udevmon there
+    are none, but a udevmon too old for that is refused.
     """
-    documents, problems = udevmon.load(udevmon.config_dir(environ))
-    if problems:
-        raise DriveRetireError("; ".join(problems))
-    devices = udevmon.devices(documents)
+    tool = udevmon.Udevmon(runner)
+    no_udevmon = False
+    try:
+        tool.require(*udevmon.RETIRE_FEATURES)
+        devices = {
+            device["name"]: device
+            for device in tool.devices()
+            if isinstance(device.get("name"), str)
+        }
+    except udevmon.NotInstalled:
+        devices, no_udevmon = {}, True
+    except udevmon.UdevmonError as exc:
+        raise DriveRetireError(str(exc)) from exc
 
     def device_identity(info: dict) -> str | None:
         match = info.get("match") or {}
@@ -69,6 +81,17 @@ def resolve(
         candidates.add(drive.removeprefix("drive:"))
     if drive in devices:
         identity = device_identity(devices[drive])
+        match = devices[drive].get("match") or {}
+        if identity is None and all(
+            isinstance(match.get(key), str)
+            for key in ("drive_serial", "fs_uuid")
+        ):
+            raise DriveRetireError(
+                f"udevmon device {drive!r} has serial "
+                f"{match['drive_serial']!r}, which kp-sync cannot use in a "
+                "SERIAL:FS_UUID identity, so it was never a kp-sync drive; "
+                f"remove it with udevmon devices remove {drive}"
+            )
         if identity is None:
             raise DriveRetireError(
                 f"udevmon device {drive!r} does not match on both "
@@ -105,15 +128,22 @@ def resolve(
         ),
         None,
     )
-    return Resolved(identity, device, devices.get(device) if device else None)
+    return Resolved(
+        identity,
+        device,
+        devices.get(device) if device else None,
+        no_udevmon,
+    )
 
 
 def _device_lines(resolved: Resolved, keep_device: bool) -> list[str]:
+    if resolved.no_udevmon:
+        return ["udevmon is not installed: no device to change here."]
     if resolved.device is None:
         return ["udevmon: no device on this machine matches this drive."]
     info = resolved.device_info or {}
-    source = Path(info.get("_file", ""))
-    if source.name != f"{udevmon.DROP_IN}.toml":
+    source = info.get("file") or "udevmon's configuration"
+    if info.get("dropin") != udevmon.DROP_IN:
         return [
             f"udevmon: device {resolved.device!r} is defined in {source}, "
             "not kp-sync's drop-in, so it is left as it is; remove it "
@@ -142,16 +172,13 @@ def _device_lines(resolved: Resolved, keep_device: bool) -> list[str]:
 
 def _device_command(resolved: Resolved, keep_device: bool):
     info = resolved.device_info or {}
-    if (
-        resolved.device is None
-        or Path(info.get("_file", "")).name != f"{udevmon.DROP_IN}.toml"
-    ):
+    if resolved.device is None or info.get("dropin") != udevmon.DROP_IN:
         return None
     if keep_device:
         if info.get("status") == "ignored":
             return None
-        return ["udevmon", "devices", "ignore", resolved.device]
-    return ["udevmon", "devices", "remove", resolved.device]
+        return ["devices", "ignore", resolved.device]
+    return ["devices", "remove", resolved.device]
 
 
 def _record_lines(report: dict) -> list[str]:
@@ -196,7 +223,6 @@ def retire(
     keep_device: bool = False,
     last_history_drive: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    environ: Mapping[str, str] | None = None,
     out: Callable[[str], None] = print,
 ) -> int:
     """Preview (no ``confirm``) or apply a drive decommissioning.
@@ -204,8 +230,10 @@ def retire(
     Returns 0 on success, 3 when shared publication is incomplete and
     1 when blocked.
     """
-    resolved = resolve(config, drive, environ=environ)
+    resolved = resolve(config, drive, runner=runner)
     identity = resolved.identity
+    tool = udevmon.Udevmon(runner)
+    command = _device_command(resolved, keep_device)
     if confirm is None:
         report = engine.drive_decommission_preview(identity)
         for line in _record_lines(report):
@@ -218,6 +246,11 @@ def retire(
                 )
         for line in _device_lines(resolved, keep_device):
             out(line)
+        if command is not None:
+            try:
+                out(tool.dry_run(*command))
+            except udevmon.UdevmonError as exc:
+                out(f"udevmon cannot preview the change: {exc}.")
         if report["first_drive_marker"]:
             out(
                 "This is the first drive marker: the shared history moves "
@@ -265,17 +298,19 @@ def retire(
             "The marker is published by the next sync that reaches those "
             "stores."
         )
-    command = _device_command(resolved, keep_device)
     for line in _device_lines(resolved, keep_device):
         out(line)
     if command is not None:
-        completed = logged(runner)(
-            command, capture_output=True, text=True, timeout=60
-        )
+        try:
+            completed = tool.run(*command)
+        except udevmon.UdevmonError as exc:
+            raise DriveRetireError(
+                f"{exc}; the history marker is already committed"
+            ) from exc
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout or "").strip()
             raise DriveRetireError(
-                f"{' '.join(command[:3])} failed (status "
+                f"udevmon {' '.join(command[:2])} failed (status "
                 f"{completed.returncode})"
                 + (f": {detail}" if detail else "")
                 + "; the history marker is already committed"

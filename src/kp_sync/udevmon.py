@@ -1,108 +1,282 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
-"""Read udevmon's configuration (udevmon 0.7.0+ drop-ins included).
+"""Use udevmon through its command line and ``--json`` output.
 
-kp-sync keeps its own udevmon devices and actions in one drop-in file,
-``config.d/50-kp-sync.toml``, and changes it only through udevmon's own
-editing commands. This module only reads.
+kp-sync keeps its own udevmon devices and actions in one drop-in,
+``config.d/50-kp-sync.toml``. It never reads udevmon's files or imports
+its modules: listings come from ``--json`` commands, changes go through
+``udevmon apply`` and the installed udevmon's capabilities from the
+feature names of ``udevmon version --json`` (udevmon 0.9.0 or later).
+See "How kp-sync uses udevmon" in the endpoints design chapter.
 """
 
 from __future__ import annotations
 
-import os
+import json
 import re
 import subprocess
-import tomllib
-from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable
 
 from kp_sync.log import logged
 
 DROP_IN = "50-kp-sync"
-MIN_VERSION = (0, 7, 0)
-# udevmon's own rule (``config.DROPIN_RE``): other names, such as an
-# editor's backup or a name with spaces, are not read by udevmon.
-DROP_IN_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\.toml\Z")
+#: Named in the message when ``udevmon version --json`` itself fails.
+MIN_VERSION = (0, 9, 0)
+
+LIST_FEATURES = ("list-json",)
+SETUP_FEATURES = (
+    "list-json",
+    "identify",
+    "apply",
+    "reload-result",
+    "trigger-json",
+    "trigger-exit-codes",
+    "trigger-output",
+    "action-program",
+)
+RETIRE_FEATURES = ("list-json", "edit-dry-run")
+DOCTOR_FEATURES = ("list-json", "check-json", "status", "action-program")
+
+# ``udevmon trigger`` exit statuses (udevmon 0.9.0, feature
+# ``trigger-exit-codes``).
+TRIGGER_MESSAGES = {
+    3: "udevmon is not running; start it (udevmon service install --now, "
+    "or systemctl --user start udevmon)",
+    4: "the running udevmon has not loaded the device, so its reload "
+    "failed; udevmon reload shows why",
+    5: "the running udevmon uses another configuration file",
+    6: "udevmon refused to run the device's actions",
+    7: "udevmon gave no usable answer, normally because an older udevmon "
+    "daemon is still running; restart udevmon with the key drives "
+    "unplugged",
+}
+OUTPUT_LINES = 10
 
 
-def config_dir(environ: Mapping[str, str] | None = None) -> Path:
-    """Return udevmon's configuration directory."""
-    env = os.environ if environ is None else environ
-    base = env.get("XDG_CONFIG_HOME") or str(
-        Path(env.get("HOME", "~")).expanduser() / ".config"
-    )
-    return Path(base) / "udevmon"
+class UdevmonError(RuntimeError):
+    """udevmon cannot be used as kp-sync needs; nothing was changed."""
 
 
-def config_files(directory: Path) -> list[Path]:
-    """``config.toml`` and the drop-ins, as udevmon reads them.
-
-    Only regular files whose name udevmon accepts, sorted by name.
-    """
-    folder = directory / "config.d"
-    found = (
-        [
-            path
-            for path in folder.iterdir()
-            if DROP_IN_NAME.match(path.name) and path.is_file()
-        ]
-        if folder.is_dir()
-        else []
-    )
-    return [directory / "config.toml"] + sorted(
-        found, key=lambda path: path.name
-    )
+class NotInstalled(UdevmonError):
+    """The ``udevmon`` command cannot be run."""
 
 
-def load(directory: Path) -> tuple[list[tuple[Path, dict]], list[str]]:
-    """Return ``[(file, document)]`` of readable files, and errors."""
-    documents, problems = [], []
-    for path in config_files(directory):
-        if not path.is_file():
-            continue
+def _version_text(version: tuple[int, ...]) -> str:
+    return ".".join(map(str, version))
+
+
+class Udevmon:
+    """The installed ``udevmon`` command, run through ``runner``."""
+
+    def __init__(
+        self,
+        runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    ):
+        self.runner = logged(runner)
+        self._features: frozenset[str] | None = None
+        self.version: str | None = None
+
+    def run(
+        self, *words: str, input: str | None = None, timeout: float = 60
+    ) -> subprocess.CompletedProcess:
+        """Run ``udevmon WORDS``; ``NotInstalled`` if it cannot."""
         try:
-            documents.append(
-                (path, tomllib.loads(path.read_text(encoding="utf-8")))
+            return self.runner(
+                ["udevmon", *words],
+                input=input,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
             )
-        except (OSError, tomllib.TOMLDecodeError) as exc:
-            problems.append(f"cannot read {path}: {exc}")
-    return documents, problems
+        except FileNotFoundError as exc:
+            raise NotInstalled("udevmon is not installed") from exc
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise UdevmonError(f"cannot run udevmon: {exc}") from exc
 
+    def json(self, *words: str, statuses=(0,), timeout: float = 60):
+        """Run a ``--json`` command and return its parsed output."""
+        result = self.run(*words, "--json", timeout=timeout)
+        try:
+            data = json.loads(result.stdout or "")
+        except json.JSONDecodeError:
+            data = None
+        if result.returncode not in statuses or data is None:
+            raise UdevmonError(
+                f"udevmon {' '.join(words)} failed (status "
+                f"{result.returncode})"
+                + (f": {detail}" if (detail := _detail(result)) else "")
+            )
+        return data
 
-def version(
-    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-) -> tuple[int, ...] | None:
-    """The installed udevmon's version, or None if it cannot run."""
-    try:
-        result = logged(runner)(
-            ["udevmon", "--version"],
-            capture_output=True,
-            text=True,
-            timeout=30,
+    def features(self) -> frozenset[str]:
+        """The installed udevmon's feature names.
+
+        Raises:
+            NotInstalled: When the command cannot be run.
+            UdevmonError: When it is older than 0.9.0 (no
+                ``version --json``) or answers unreadably.
+        """
+        if self._features is not None:
+            return self._features
+        result = self.run("version", "--json", timeout=30)
+        try:
+            data = json.loads(result.stdout or "")
+            features = data["features"]
+            if result.returncode != 0 or not isinstance(features, list):
+                raise ValueError(features)
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+            found = self._plain_version()
+            raise UdevmonError(
+                f"udevmon {_version_text(MIN_VERSION)} or later is needed"
+                + (f" (found {found})" if found else "")
+            ) from None
+        self.version = data.get("version")
+        self._features = frozenset(
+            name for name in features if isinstance(name, str)
         )
-    except (OSError, subprocess.SubprocessError):
+        return self._features
+
+    def _plain_version(self) -> str | None:
+        try:
+            result = self.run("--version", timeout=30)
+        except UdevmonError:
+            return None
+        match = re.search(r"(\d+)\.(\d+)\.(\d+)", result.stdout or "")
+        if result.returncode != 0 or match is None:
+            return None
+        return match.group(0)
+
+    def require(self, *names: str) -> None:
+        """Raise ``UdevmonError`` naming every missing feature."""
+        missing = [name for name in names if name not in self.features()]
+        if missing:
+            raise UdevmonError(
+                "the installed udevmon"
+                + (f" {self.version}" if self.version else "")
+                + " lacks feature(s) "
+                + ", ".join(missing)
+                + f"; udevmon {_version_text(MIN_VERSION)} or later is needed"
+            )
+
+    def devices(self) -> list[dict]:
+        """``devices list --json``: every device, in reading order."""
+        return _entries(self.json("devices", "list"), "devices list")
+
+    def actions(self) -> list[dict]:
+        """``actions list --json``: every action, defaults filled in."""
+        return _entries(self.json("actions", "list"), "actions list")
+
+    def identify(self, mountpoint: str) -> dict:
+        """``devices identify MOUNTPOINT --json`` (udisks' identity)."""
+        result = self.run("devices", "identify", mountpoint, "--json")
+        try:
+            data = json.loads(result.stdout or "")
+        except json.JSONDecodeError:
+            data = None
+        if result.returncode != 0 or not isinstance(data, dict):
+            raise UdevmonError(
+                f"udevmon cannot identify the drive at {mountpoint}"
+                + (f": {detail}" if (detail := _detail(result)) else "")
+            )
+        return data
+
+    def check(self) -> dict:
+        """``check --json``; exit 1 means configuration errors."""
+        return self.json("check", statuses=(0, 1))
+
+    def status(self) -> dict:
+        """``status --json``; exit 3 no daemon, 7 no usable answer."""
+        return self.json("status", statuses=(0, 3, 7))
+
+    def apply(self, steps: list[list[str]], *, dry_run: bool = False) -> str:
+        """Run editing commands as one ``udevmon apply``; its output.
+
+        Raises:
+            UdevmonError: When a step fails; nothing was written.
+        """
+        result = self.run(
+            "apply",
+            *(["--dry-run"] if dry_run else []),
+            input=json.dumps(steps),
+            timeout=180,
+        )
+        if result.returncode != 0:
+            raise UdevmonError(
+                f"udevmon apply failed (status {result.returncode})"
+                + (f": {detail}" if (detail := _detail(result)) else "")
+                + "; nothing was changed"
+            )
+        return (result.stdout or "").rstrip("\n")
+
+    def dry_run(self, *words: str) -> str:
+        """Run one editing command with ``--dry-run``; its diff."""
+        result = self.run(*words, "--dry-run")
+        if result.returncode != 0:
+            raise UdevmonError(
+                f"udevmon {' '.join(words[:2])} --dry-run failed (status "
+                f"{result.returncode})"
+                + (f": {detail}" if (detail := _detail(result)) else "")
+            )
+        return (result.stdout or "").rstrip("\n")
+
+    def trigger(self, device: str) -> dict:
+        """``trigger DEVICE --wait --json``, whatever its status."""
+        result = self.run("trigger", device, "--wait", "--json", timeout=180)
+        try:
+            data = json.loads(result.stdout or "")
+        except json.JSONDecodeError:
+            data = None
+        if not isinstance(data, dict):
+            data = {"message": _detail(result)}
+        data["exit_status"] = result.returncode
+        return data
+
+
+def _detail(result: subprocess.CompletedProcess) -> str:
+    return (result.stderr or result.stdout or "").strip()
+
+
+def _entries(data, what: str) -> list[dict]:
+    if not isinstance(data, list):
+        raise UdevmonError(f"udevmon {what} --json gave no list")
+    return [entry for entry in data if isinstance(entry, dict)]
+
+
+def trigger_problem(result: dict) -> str | None:
+    """Explain a ``trigger --wait --json`` result; None if it worked."""
+    status = result.get("exit_status")
+    if status == 0:
         return None
-    match = re.search(r"(\d+)\.(\d+)\.(\d+)", result.stdout or "")
-    if result.returncode != 0 or match is None:
-        return None
-    return tuple(int(part) for part in match.groups())
+    message = result.get("message")
+    if status == 1:
+        failed = [
+            entry
+            for entry in result.get("statuses") or []
+            if isinstance(entry, dict) and entry.get("status") != 0
+        ]
+        parts = [describe_result(entry) for entry in failed]
+        return "an action failed: " + (
+            "; ".join(parts) if parts else "no details"
+        )
+    known = TRIGGER_MESSAGES.get(status)
+    if known is None:
+        known = f"udevmon trigger failed (status {status})"
+    # For 3 and 7 udevmon's own message only repeats ours.
+    if message and status not in (3, 7):
+        known += f"; udevmon says: {message}"
+    return known
 
 
-def devices(documents) -> dict[str, dict]:
-    """Every named device, by name, with the file it comes from."""
-    found = {}
-    for path, document in documents:
-        for name, device in (document.get("devices") or {}).items():
-            if isinstance(device, dict):
-                found[name] = {**device, "_file": path}
-    return found
-
-
-def actions(documents) -> list[dict]:
-    """Every action, in reading order, with the file it comes from."""
-    found = []
-    for path, document in documents:
-        for action in document.get("actions") or []:
-            if isinstance(action, dict):
-                found.append({**action, "_file": path})
-    return found
+def describe_result(entry: dict) -> str:
+    """One action result: name, status or failure, last output lines."""
+    text = f"{entry.get('action')!r} "
+    if entry.get("failure"):
+        text += str(entry["failure"])
+    else:
+        text += f"exited with status {entry.get('status')}"
+    output = [
+        str(line) for line in entry.get("output") or [] if str(line).strip()
+    ]
+    if output:
+        text += "; its last output: " + " | ".join(output[-OUTPUT_LINES:])
+    return text

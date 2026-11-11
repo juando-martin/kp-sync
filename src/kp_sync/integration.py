@@ -13,7 +13,6 @@ import shutil
 import socket
 import stat
 import subprocess
-import tomllib
 import sys
 import uuid
 from contextlib import ExitStack
@@ -232,39 +231,28 @@ def integration_check(
     home: Path,
     config_home: Path,
     run_directory: Path,
+    udevmon_actions: list[dict] | None = None,
 ) -> Check:
     """Check that udevmon and kp-access call an existing profile.
 
-    Every ``kp-sync`` command in udevmon's actions and in kp-access's
-    ``[owner] file-op-cmd`` must select a profile or file that exists
-    (no ``--profile`` is only valid with ``config.toml``). When the
-    kp-access command selects this profile, its ``db-path`` must be
-    this profile's staged copy. Files that do not exist are skipped;
-    nothing is changed.
+    Every ``kp-sync`` command in udevmon's actions (``udevmon_actions``,
+    from ``actions list --json``; None when they cannot be listed) and
+    in kp-access's ``[owner] file-op-cmd`` must select a profile or file
+    that exists (no ``--profile`` is only valid with ``config.toml``).
+    When the kp-access command selects this profile, its ``db-path``
+    must be this profile's staged copy. A missing kp-access file is
+    skipped; nothing is changed.
     """
     profiles = home / ".config" / "kp-sync"
     calls: list[tuple[str, list[str]]] = []
     problems: list[str] = []
-    from kp_sync import udevmon as udevmon_config
-
-    # udevmon reads config.toml, then its config.d/*.toml drop-ins.
-    for udevmon in udevmon_config.config_files(config_home / "udevmon"):
-        if not udevmon.is_file():
-            continue
-        try:
-            actions = tomllib.loads(udevmon.read_text(encoding="utf-8")).get(
-                "actions", []
+    for action in udevmon_actions or []:
+        run = action.get("run")
+        if isinstance(run, list) and all(isinstance(w, str) for w in run):
+            where = f" ({action['dropin']})" if action.get("dropin") else ""
+            calls.append(
+                (f"udevmon action {action.get('name')!r}{where}", run)
             )
-        except (OSError, tomllib.TOMLDecodeError) as exc:
-            problems.append(f"cannot read {udevmon}: {exc}")
-            actions = []
-        where = "" if udevmon.name == "config.toml" else f" ({udevmon.name})"
-        for action in actions:
-            run = action.get("run") if isinstance(action, dict) else None
-            if isinstance(run, list) and all(isinstance(w, str) for w in run):
-                calls.append(
-                    (f"udevmon action {action.get('name')!r}{where}", run)
-                )
     access = config_home / "kp-access" / "config.ini"
     owner: dict[str, str] = {}
     if access.is_file():
@@ -326,6 +314,186 @@ def integration_check(
         "kp-sync call(s) in udevmon and kp-access select an existing "
         "profile",
     )
+
+
+def udevmon_checks(
+    config: Config,
+    runner: Callable = subprocess.run,
+    *,
+    executable: str | None = None,
+) -> tuple[list[Check], list[dict] | None]:
+    """Check udevmon for this profile's drive actions.
+
+    Returns the checks and udevmon's actions (None when they cannot be
+    listed), which the profile check of :func:`integration_check` uses.
+    Without udevmon there is nothing to check; one older than 0.9.0
+    fails with what to upgrade.
+    """
+    from kp_sync import udevmon
+    from kp_sync.drive_setup import selects_profile
+
+    tool = udevmon.Udevmon(runner)
+    try:
+        tool.require(*udevmon.DOCTOR_FEATURES)
+    except udevmon.NotInstalled:
+        return [
+            Check(
+                "udevmon",
+                True,
+                "udevmon is not installed (needed only for key drive "
+                "actions)",
+            )
+        ], None
+    except udevmon.UdevmonError as exc:
+        return [
+            Check(
+                "udevmon",
+                False,
+                f"{exc}; upgrade udevmon (its actions are not checked)",
+            )
+        ], None
+    try:
+        actions = tool.actions()
+    except udevmon.UdevmonError as exc:
+        return [Check("udevmon", False, str(exc))], None
+    checks = [
+        Check("udevmon", True, f"udevmon {tool.version} has what kp-sync uses")
+    ]
+    mine = [
+        action
+        for action in actions
+        if selects_profile(action.get("run"), config)
+    ]
+    names = {action.get("name") for action in mine}
+    try:
+        report = tool.check()
+    except udevmon.UdevmonError as exc:
+        checks.append(Check("udevmon:config", False, str(exc)))
+    else:
+        quoted = names | {
+            device.get("name")
+            for device in _udevmon_devices(tool)
+            if device.get("dropin") == udevmon.DROP_IN
+        }
+        warnings = [
+            str(warning)
+            for warning in report.get("warnings") or []
+            if any(f"'{name}'" in str(warning) for name in quoted if name)
+        ]
+        errors = [str(error) for error in report.get("errors") or []]
+        checks.append(
+            Check(
+                "udevmon:config",
+                not errors and report.get("ok") is not False,
+                (
+                    "; ".join(errors)
+                    if errors
+                    else "udevmon's configuration loads"
+                    + (
+                        "; warnings about kp-sync's entries: "
+                        + "; ".join(warnings)
+                        if warnings
+                        else ""
+                    )
+                ),
+            )
+        )
+    if not mine:
+        return checks, actions
+    program = executable or installed_executable()
+    problems = []
+    for action in mine:
+        found = action.get("program")
+        if not found:
+            problems.append(
+                f"{action.get('name')!r}: udevmon cannot find its program "
+                f"(lookup: {action.get('program_lookup')}); name kp-sync by "
+                "its full path (kp-sync drive-setup does)"
+            )
+        elif os.path.isabs(program) and os.path.realpath(
+            found
+        ) != os.path.realpath(program):
+            problems.append(
+                f"{action.get('name')!r} runs {found}, not this kp-sync "
+                f"({program})"
+            )
+    checks.append(
+        Check(
+            "udevmon:programs",
+            not problems,
+            "; ".join(problems)
+            or f"{len(mine)} drive action(s) run this kp-sync",
+        )
+    )
+    try:
+        status = tool.status()
+    except udevmon.UdevmonError as exc:
+        checks.append(Check("udevmon:daemon", False, str(exc)))
+        return checks, actions
+    if not status.get("running"):
+        checks.append(
+            Check(
+                "udevmon:daemon",
+                False,
+                "udevmon is not running, so key drives do nothing; start it "
+                "(udevmon service install --now)",
+            )
+        )
+        return checks, actions
+    if status.get("exit_status") == 7 or status.get("version") != tool.version:
+        checks.append(
+            Check(
+                "udevmon:daemon",
+                False,
+                f"the running udevmon ({status.get('version') or 'unknown'}) "
+                f"is not the installed {tool.version}; restart udevmon with "
+                "the key drives unplugged",
+            )
+        )
+        return checks, actions
+    checks.append(
+        Check("udevmon:daemon", True, f"udevmon {tool.version} is running")
+    )
+    failed = [
+        result
+        for result in status.get("results") or []
+        if isinstance(result, dict)
+        and result.get("action") in names
+        and (result.get("status") != 0 or result.get("failure"))
+    ]
+    checks.append(
+        Check(
+            "udevmon:results",
+            not failed,
+            "; ".join(
+                f"last run at {_when(result.get('time'))}: "
+                + udevmon.describe_result(result)
+                for result in failed
+            )
+            or "no failed drive action since udevmon started",
+        )
+    )
+    return checks, actions
+
+
+def _udevmon_devices(tool) -> list[dict]:
+    from kp_sync.udevmon import UdevmonError
+
+    try:
+        return tool.devices()
+    except UdevmonError:
+        return []
+
+
+def _when(epoch) -> str:
+    import datetime
+
+    try:
+        return datetime.datetime.fromtimestamp(float(epoch)).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "an unknown time"
 
 
 def installed_executable() -> str:
@@ -992,6 +1160,8 @@ def doctor(
     )
 
     checks.extend(_rclone_checks(config, runner, runtime_dir))
+    udevmon_found, udevmon_actions = udevmon_checks(config, runner)
+    checks.extend(udevmon_found)
     checks.append(
         integration_check(
             config,
@@ -1000,6 +1170,7 @@ def doctor(
                 environ.get("XDG_CONFIG_HOME") or root / ".config"
             ),
             run_directory=run_directory,
+            udevmon_actions=udevmon_actions,
         )
     )
     if config.require_encrypted:

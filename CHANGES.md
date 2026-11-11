@@ -5,14 +5,42 @@ hold the details; design decisions live in the `design/` chapters.
 
 ## Unreleased
 
+### Changed (needs udevmon 0.9.0)
+
+- `drive-setup`, `drive-retire` and `doctor`'s udevmon checks need
+  udevmon 0.9.0 or later; upgrade udevmon first and restart its service
+  with the key drives unplugged ("Updating a machine from PyPI" in
+  `examples/README.md`). The drive actions themselves still work with
+  udevmon 0.7.0. kp-sync tests udevmon's feature names, not its version.
+- kp-sync no longer reads udevmon's files: devices and actions come from
+  udevmon's `--json` listings, so kp-sync sees exactly what udevmon has
+  (before, a file udevmon ignores could make these commands see devices
+  and actions udevmon does not have).
+- `drive-setup` makes all its udevmon changes as one `udevmon apply`
+  (all or nothing; `--dry-run` shows udevmon's diff), refuses when
+  udevmon and `lsblk` disagree on the drive's identity, and names
+  kp-sync by its full path in new actions (and in its drop-in's actions
+  udevmon cannot resolve), so `config.toml` no longer needs
+  `[daemon] script_dir`. When udevmon cannot run the drive's actions it
+  says why (not running, configuration not reloaded, refused, an older
+  daemon still running, or the failing action and its last output
+  lines); the configuration stays saved.
+- `drive-retire`'s preview shows udevmon's diff of the device change.
+
+### Added
+
+- `doctor` checks udevmon: its daemon runs the installed version, the
+  configuration loads (warnings about kp-sync's entries are shown), each
+  of this profile's drive actions runs this kp-sync, and their last runs
+  since udevmon started succeeded.
+
 ### Fixed
 
-- kp-sync reads udevmon's drop-ins exactly as udevmon does: only regular
-  files whose name matches udevmon's rule (`NAME.toml` with letters,
-  digits, `_`, `.` and `-`, not starting with `.` or `-`), sorted by
-  name. Before, a file udevmon ignores (such as `my drop-in.toml`) could
-  make `drive-setup`, `drive-retire` or `doctor` see devices and actions
-  udevmon does not have.
+- A drive whose serial contains `:`, `/` or `\` (some cheap sticks
+  report serials such as `_VENDOR_USB-0:0`) cannot be a key drive, since
+  identities are `SERIAL:FS_UUID`. `drive-setup` and `drive-sync` now
+  say so instead of "invalid drive identity", and `drive-retire` no
+  longer claims such a udevmon device lacks a serial.
 
 ## 0.6.0 (2026-11-11)
 

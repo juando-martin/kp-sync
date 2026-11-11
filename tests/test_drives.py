@@ -131,6 +131,27 @@ class DriveTest(unittest.TestCase):
         with self.assertRaises(DriveError):
             identify_drive("/mnt/other", runner=runner)
 
+    def test_a_serial_with_a_colon_is_refused_with_a_reason(self) -> None:
+        # Some cheap sticks report serials such as "_VENDOR_USB-0:0".
+        def runner(argv, **kwargs):
+            payload = {
+                "blockdevices": [
+                    {
+                        "serial": "_VENDOR_USB-0:0",
+                        "uuid": "1234-ABCD",
+                        "mountpoints": ["/mnt/key"],
+                    }
+                ]
+            }
+            return subprocess.CompletedProcess(
+                argv, 0, json.dumps(payload), ""
+            )
+
+        with self.assertRaisesRegex(
+            DriveError, "serial '_VENDOR_USB-0:0', which contains ':'"
+        ):
+            identify_drive("/mnt/key", runner=runner)
+
     def test_partition_identity_inherits_disk_serial_without_crossing_disks(
         self,
     ):

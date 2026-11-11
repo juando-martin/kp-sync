@@ -353,7 +353,11 @@ architecture chapter).
 - `linux-keyctl` (the kernel keyring interface) and `udevmon`: separate
   projects. udevmon 0.7.0 added what kp-sync asked for (drop-ins,
   per-action `order`, `trigger`, `devices add --from-mountpoint`,
-  `present --json`, `notify_on_failure`). udevmon is only a client:
+  `present --json`, `notify_on_failure`); 0.9.0 its JSON interface,
+  which `drive-setup`, `drive-retire` and `doctor` use (`udevmon.py`
+  runs udevmon's commands and never reads its TOML; feature names, not
+  versions; see "How kp-sync uses udevmon" in the endpoints chapter).
+  udevmon is only a client:
   `kp-sync drive-sync` actions in kp-sync's drop-in
   `~/.config/udevmon/config.d/50-kp-sync.toml` pass
   `--drive-id {drive_serial}:{fs_uuid}` (all pendrives mount at the same

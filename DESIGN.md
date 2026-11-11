@@ -54,6 +54,7 @@ This is a navigation aid, not a second specification of the rules.
 | Disposable session retirement | Baseline store, lifecycle, integration points, command/status contracts, testing |
 | Key drive decommissioning | Baseline store, unknown copies, endpoints/access (udevmon actions), command/status contracts, testing |
 | Endpoints, pendrives, SSH or kp-access | Endpoints/access, lifecycle, history/sync, configuration, testing |
+| udevmon integration (drive setup/retire, doctor) | Endpoints/access (integration points), configuration/commands, baseline store (decommissioned drives), testing |
 | Cloud reachability and offline launch warnings | Endpoints/access (rclone, cloud reach check), lifecycle (launch), configuration/commands (`doctor`), interaction, testing |
 | UI, applications or credentials | Interaction, lifecycle, configuration/commands, testing |
 | Configuration or CLI changes | Configuration/commands and the chapter owning the affected behavior |

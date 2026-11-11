@@ -1,5 +1,6 @@
 # Style, tests and the strict documentation build on every push and pull
-# request. Tests needing bwrap or sshd skip on the runner. Tests run with a
+# request. Tests needing bwrap or sshd skip on the runner; udevmon is
+# installed for its contract tests only. Tests run with a
 # private TMPDIR: installs refuse paths below a group- or world-writable
 # directory such as /tmp, as they must on a real machine.
 name: CI
@@ -32,6 +33,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y keepassxc
       - name: Install
         run: python -m pip install -e '.[docs,dev]'
+      - name: udevmon for the contract tests (not a kp-sync dependency)
+        # Its own environment on the system Python, which has PyGObject
+        # from python3-gi (as with pipx --system-site-packages).
+        run: |
+          sudo apt-get install -y python3-gi python3-pyudev python3-venv
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/udevmon"
+          "$RUNNER_TEMP/udevmon/bin/pip" install 'udevmon>=0.9'
+          echo "$RUNNER_TEMP/udevmon/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/udevmon/bin/udevmon" version
       - name: Style
         run: |
           python -m black --check src tests examples tools docs

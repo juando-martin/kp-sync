@@ -34,6 +34,10 @@ Existing extension points
   --mode main|secondary``, which sends ``up/down`` on the main laptop and
   ``attach/detach`` elsewhere. Preserve physical drive identity and the
   shared keydisk pending-marker/lock invariant described in DESIGN.
+  kp-sync uses udevmon only through its command line and ``--json``
+  output (:mod:`kp_sync.udevmon`, udevmon 0.9.0+ for ``drive-setup``,
+  ``drive-retire`` and ``doctor``), testing feature names rather than
+  versions; it never reads udevmon's files.
 * **rclone credentials:** a separate provider publishes the rclone config;
   kp-sync only reads it and keeps a private per-profile copy
   (:mod:`kp_sync.rclone_credentials`). Run the provider's ``down`` after

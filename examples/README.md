@@ -26,11 +26,14 @@ Check a profile without contacting anything:
 
 ## udevmon actions
 
-These are udevmon drop-ins (udevmon 0.7.0 or later): copy one to
-`~/.config/udevmon/config.d/50-kp-sync.toml`, replace `HOST` and the drive
-identities, then run `udevmon check`. kp-sync's file never touches your
-`config.toml`; put `[daemon] script_dir` there (a drop-in cannot hold it).
-udevmon refuses group- or world-writable configuration files.
+These are udevmon drop-ins (udevmon 0.7.0 or later; `kp-sync
+drive-setup`, `drive-retire` and `doctor` need 0.9.0): copy one to
+`~/.config/udevmon/config.d/50-kp-sync.toml`, replace `HOST`, the path of
+`kp-sync` (`command -v kp-sync`: udevmon's daemon does not search
+`~/.local/bin`) and the drive identities, then run `udevmon check`.
+kp-sync's file never touches your `config.toml`. udevmon refuses group-
+or world-writable configuration files. `kp-sync drive-setup` writes the
+same entries for you.
 
 | File | Shows |
 |---|---|
@@ -61,15 +64,19 @@ on that machine, and nothing here moves or overwrites a database.
    [second-laptop.toml](second-laptop.toml) or
    [main-laptop.toml](main-laptop.toml); check it with
    `kp-sync --profile HOST status` (cached, contacts nothing).
-3. Install udevmon 0.7.0 or later from PyPI as its own tool
+3. Install udevmon 0.9.0 or later from PyPI as its own tool
    (`pipx install --system-site-packages udevmon`, so it uses the
    system's PyGObject from `python3-gi`), then plug each key drive and run
    `kp-sync --profile HOST drive-setup MOUNT NAME` (`--dry-run` first;
    `--rclone` for a drive carrying cloud credentials): it registers the
-   drive and this profile's actions in kp-sync's drop-in and syncs it.
-   By hand instead: copy the matching udevmon example to
-   `~/.config/udevmon/config.d/50-kp-sync.toml` with `--profile HOST`,
-   keeping only its actions, and add each key drive from the plugged
+   drive and this profile's actions in kp-sync's drop-in as one
+   `udevmon apply` (`--dry-run` shows udevmon's diff) and syncs it.
+   It needs a running udevmon (step 6) to attach the drive; without one
+   it saves the configuration and says so. By hand instead: copy the
+   matching udevmon example to
+   `~/.config/udevmon/config.d/50-kp-sync.toml` with `--profile HOST`
+   and the full path of `kp-sync`, keeping only its actions, and add
+   each key drive from the plugged
    drive (`udevmon devices add NAME --from-mountpoint MOUNT --tag keepass
    --file 50-kp-sync`); check with `udevmon check` and
    `udevmon explain mounted`.
@@ -89,8 +96,20 @@ on that machine, and nothing here moves or overwrites a database.
    `udevmon reload`, then `udevmon trigger NAME` for a drive that is
    already plugged in), add `alias kps='kp-sync --profile HOST'` to
    `~/.bashrc` and run `kp-sync completion install --alias kps`.
+   `kp-sync --profile HOST doctor` then checks udevmon too: its version
+   and daemon, the configuration, that each drive action runs this
+   kp-sync and that its last run succeeded.
 
 ## Updating a machine from PyPI
+
+Upgrade udevmon first when the release needs a newer one (see
+CHANGES.md): `PY -m pip install --upgrade udevmon` (or `pipx upgrade
+udevmon`), `udevmon check`, then restart its service with the key
+drives unplugged (`systemctl --user restart udevmon`; an older daemon
+still running makes `udevmon trigger` exit 7). kp-sync's `drive-setup`,
+`drive-retire` and `doctor`'s udevmon checks need udevmon 0.9.0 (since
+the release CHANGES.md names); the drive actions themselves still work
+with 0.7.0.
 
 No checkout is needed: each release's source package on PyPI carries
 its release tool, which takes the release from PyPI again (checking its

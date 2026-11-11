@@ -62,6 +62,58 @@
     provider's drop-in wraps them with `order` 10 (`up`) and 90 (`down`).
     Their order depends only on `order`, not on file names. A drive set
     up while plugged in is attached with `udevmon trigger NAME`.
+  - *How kp-sync uses udevmon (udevmon 0.9.0+).*
+    kp-sync talks to udevmon only through its command line and `--json`
+    output (udevmon README, "Using udevmon from other programs"), never
+    its Python modules, control socket or TOML files.
+    - *Features, not versions.* Each command tests the feature names of
+      `udevmon version --json` it needs and refuses, naming the missing
+      ones, when one is absent. `udevmon --version` is read only to say
+      which version was found when `version --json` itself fails (older
+      than 0.9.0); `MIN_VERSION` (0.9.0) is the version named in that
+      message. udevmon stays a separately installed tool, not a
+      dependency, so there is no pinned range. `drive-retire` works
+      without udevmon (there is then no device to change), but refuses
+      an older one; `doctor` reports a missing udevmon as fine and an
+      older one as a failed check, skipping its udevmon parts.
+    - *Reading.* Devices come from `devices list --json` and actions from
+      `actions list --json`; kp-sync's own entries are those with
+      `dropin == "50-kp-sync"`. A drive's identity on udevmon's side is
+      `devices identify MOUNTPOINT --json` (udisks' `IdUUID` and drive
+      `Serial`, exactly what the actions receive).
+    - *Editing.* All of one command's changes go to udevmon as one
+      `udevmon apply` (all or nothing, one reload, which returns only once
+      the daemon has reloaded: feature `reload-result`). Its `--dry-run`
+      diff is the preview. `apply` exits 0 even when the running daemon
+      refuses the reload (a warning only), so the following `trigger` is
+      what proves the daemon loaded the change.
+    - *Program path.* New actions name kp-sync by the absolute path of the
+      running program (`installed_executable()`, symlinks kept, as for
+      the units), so no `[daemon] script_dir` is needed in the user's
+      `config.toml` and no drop-in `script_dir` (udevmon has no command to
+      set it). An existing kp-sync action whose `program` (from `actions
+      list --json`, feature `action-program`) is `null` gets the same
+      command with that path in the same `apply` (`actions set NAME --
+      ...`); one that runs another kp-sync is left alone and reported
+      (`doctor` flags it).
+    - *Trigger result.* `trigger NAME --wait --json`; each exit status
+      has its own message, and the configuration change stays written
+      (the drive attaches at its next plug, or with `udevmon trigger NAME`
+      once fixed): 3 udevmon is not running (start its service); 4 the
+      daemon has not loaded the device (its reload failed: `udevmon
+      reload` shows why); 5 the daemon uses another configuration file;
+      6 a refusal (paused, ignored, not present, wrong event: udevmon's
+      message); 7 an unreadable answer, normally an older udevmon daemon
+      still running (restart udevmon with the key drives unplugged); 1 an
+      action failed, with its name, exit status, `failure` and `output`
+      lines.
+    - *Identity cross-check.* `drive-setup` refuses when udevmon's
+      identity of the mount point differs from kp-sync's `lsblk` identity
+      (otherwise every `drive-sync` of the drive would fail its own check).
+      `drive-sync` keeps its independent `lsblk` check.
+    - *Not used:* `retry_backoff` (`drive-sync` returns at once), the
+      control socket's `subscribe` (kp-sync keeps the CLI as its
+      interface) and `shutdown` retries.
   - Actions are clients only: they send a request to the daemon and return
     at once (`--no-wait`), so the action's `timeout = 120` and udevmon
     restarts no longer matter. The daemon and the applications run in

@@ -25,6 +25,9 @@ from kp_sync.ui.fake import FakeUI
 from kp_sync.ui.none import NoneUI
 from tests.fixtures import kdbx4_bytes
 from tests.test_credentials import FakeKeyring
+from tests.udevmon_fake import FakeUdevmon
+from tests.udevmon_fake import action as udevmon_action
+from tests.udevmon_fake import device as udevmon_device
 
 DRIVE = "drive:SERIAL1:UUID-1"
 
@@ -298,8 +301,6 @@ class DriveRetireCommandTest(unittest.TestCase):
             "HOME": str(self.home),
             "XDG_RUNTIME_DIR": str(self.home / "run"),
         }
-        self.udevmon_dir = self.home / ".config" / "udevmon"
-        (self.udevmon_dir / "config.d").mkdir(parents=True)
         profiles = self.home / ".config" / "kp-sync"
         profiles.mkdir(parents=True)
         (profiles / "beta.toml").write_text(
@@ -314,36 +315,52 @@ class DriveRetireCommandTest(unittest.TestCase):
             '"SERIAL3:UUID-3" = "Twin"\n'
         )
         self.config = load_config(profile="beta", environ=self.environ)
-        self.calls = []
-
-    def drop_in(self, text, name="config.d/50-kp-sync.toml"):
-        (self.udevmon_dir / name).write_text(text)
-
-    def runner(self, argv, **kwargs):
-        self.calls.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        self.udevmon = FakeUdevmon()
 
     def test_resolution(self):
-        self.drop_in(
-            "[devices.key-extra]\n"
-            'match = { fs_uuid = "UUID-1", drive_serial = "SERIAL1" }\n'
-            'tags = ["keepass", "rclone"]\n'
-            "[devices.loose]\n"
-            'match = { drive_serial = "SERIAL9" }\n'
-        )
+        loose = udevmon_device("loose", "SERIAL9", "x")
+        loose["match"] = {"drive_serial": "SERIAL9"}
+        self.udevmon.devices = [
+            udevmon_device(
+                "key-extra", "SERIAL1", "UUID-1", tags=("keepass", "rclone")
+            ),
+            loose,
+        ]
+
+        def resolved(name):
+            return resolve(self.config, name, runner=self.udevmon)
+
         for name in ("key-extra", "Extra", "SERIAL1:UUID-1", DRIVE):
-            found = resolve(self.config, name, environ=self.environ)
+            found = resolved(name)
             self.assertEqual(found.identity, "SERIAL1:UUID-1")
             self.assertEqual(found.device, "key-extra")
         with self.assertRaisesRegex(DriveRetireError, "both"):
-            resolve(self.config, "loose", environ=self.environ)
-        with self.assertRaisesRegex(DriveRetireError, "several"):
-            resolve(self.config, "Twin", environ=self.environ)
-        with self.assertRaisesRegex(DriveRetireError, "not a udevmon"):
-            resolve(self.config, "nothing", environ=self.environ)
-        self.assertIsNone(
-            resolve(self.config, "SERIAL7:UUID-7", environ=self.environ).device
+            resolved("loose")
+        self.udevmon.devices.append(
+            udevmon_device("colon", "_VENDOR_USB-0:0", "UUID-5")
         )
+        with self.assertRaisesRegex(
+            DriveRetireError, "never a kp-sync drive.*devices remove colon"
+        ):
+            resolved("colon")
+        with self.assertRaisesRegex(DriveRetireError, "several"):
+            resolved("Twin")
+        with self.assertRaisesRegex(DriveRetireError, "not a udevmon"):
+            resolved("nothing")
+        self.assertIsNone(resolved("SERIAL7:UUID-7").device)
+
+    def test_udevmon_missing_or_too_old(self):
+        self.udevmon.installed = False
+        found = resolve(self.config, "Extra", runner=self.udevmon)
+        self.assertEqual(
+            (found.identity, found.device), ("SERIAL1:UUID-1", None)
+        )
+        self.assertTrue(found.no_udevmon)
+        self.udevmon.installed = True
+        self.udevmon.json_version = False
+        self.udevmon.version = "0.8.0"
+        with self.assertRaisesRegex(DriveRetireError, "0.9.0.*found 0.8.0"):
+            resolve(self.config, "Extra", runner=self.udevmon)
 
     class FakeEngine:
         def __init__(self, blockers=()):
@@ -378,19 +395,21 @@ class DriveRetireCommandTest(unittest.TestCase):
             self.config,
             engine,
             drive,
-            runner=self.runner,
-            environ=self.environ,
+            runner=self.udevmon,
             out=lines.append,
             **kwargs,
         )
         return status, "\n".join(lines)
 
     def test_preview_apply_and_device_handling(self):
-        self.drop_in(
-            "[devices.key-extra]\n"
-            'match = { fs_uuid = "UUID-1", drive_serial = "SERIAL1" }\n'
-            'tags = ["keepass-kp-test", "rclone", "backup"]\n'
-        )
+        self.udevmon.devices = [
+            udevmon_device(
+                "key-extra",
+                "SERIAL1",
+                "UUID-1",
+                tags=("keepass-kp-test", "rclone", "backup"),
+            )
+        ]
         engine = self.FakeEngine()
         status, text = self.run_retire(engine)
         self.assertEqual(status, 0)
@@ -398,7 +417,13 @@ class DriveRetireCommandTest(unittest.TestCase):
         self.assertIn("schema 3", text)
         self.assertIn("rclone tag stops too", text)
         self.assertIn("other tags stop too: backup.", text)
-        self.assertEqual(self.calls, [])
+        # The preview shows udevmon's own diff and changes nothing.
+        self.assertIn("-[devices.x]", text)
+        self.assertIn(
+            ["devices", "remove", "key-extra", "--dry-run"],
+            self.udevmon.udevmon_calls(),
+        )
+        self.assertEqual(self.udevmon.edits(), [])
         self.assertEqual(engine.applied, [])
         with self.assertRaisesRegex(DriveRetireError, "exactly"):
             self.run_retire(engine, confirm="SERIAL1:UUID-2")
@@ -408,21 +433,27 @@ class DriveRetireCommandTest(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(engine.applied[0][1]["name"], "key-extra")
         self.assertEqual(
-            self.calls, [["udevmon", "devices", "remove", "key-extra"]]
+            self.udevmon.edits(), [["devices", "remove", "key-extra"]]
         )
         self.assertIn("remove kp/pass.kdbx, the kp-sync/ history", text)
-        self.calls.clear()
+        self.udevmon.calls.clear()
         self.run_retire(engine, confirm="SERIAL1:UUID-1", keep_device=True)
         self.assertEqual(
-            self.calls, [["udevmon", "devices", "ignore", "key-extra"]]
+            self.udevmon.edits(), [["devices", "ignore", "key-extra"]]
         )
 
+    def test_failed_device_change_says_the_marker_is_committed(self):
+        self.udevmon.devices = [
+            udevmon_device("key-extra", "SERIAL1", "UUID-1")
+        ]
+        self.udevmon.edit_status = 1
+        with self.assertRaisesRegex(DriveRetireError, "already committed"):
+            self.run_retire(self.FakeEngine(), confirm="SERIAL1:UUID-1")
+
     def test_blocked_preview_and_foreign_device_file(self):
-        self.drop_in(
-            "[devices.key-extra]\n"
-            'match = { fs_uuid = "UUID-1", drive_serial = "SERIAL1" }\n',
-            name="config.toml",
-        )
+        self.udevmon.devices = [
+            udevmon_device("key-extra", "SERIAL1", "UUID-1", dropin=None)
+        ]
         status, text = self.run_retire(self.FakeEngine(["it is attached"]))
         self.assertEqual(status, 1)
         self.assertIn("Blocked: it is attached.", text)
@@ -430,33 +461,26 @@ class DriveRetireCommandTest(unittest.TestCase):
             self.FakeEngine(), confirm="SERIAL1:UUID-1"
         )
         self.assertEqual(status, 0)
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.udevmon.edits(), [])
         self.assertIn("not kp-sync's drop-in", text)
 
     def test_drive_setup_enables_ignored_device_and_enrols_first(self):
-        self.drop_in(
-            "[devices.key-extra]\n"
-            'match = { fs_uuid = "UUID-1", drive_serial = "SERIAL1" }\n'
-            'tags = ["keepass"]\nstatus = "ignored"\n'
-            '[[actions]]\nname = "a"\ntag = "keepass"\n'
-            'run = ["kp-sync", "--profile", "beta", "drive-sync", "up"]\n'
-            '[[actions]]\nname = "b"\ntag = "keepass"\n'
-            'run = ["kp-sync", "--profile", "beta", "drive-sync", "down"]\n'
-        )
+        program = "/opt/kp/bin/kp-sync"
+        run = [program, "--profile", "beta", "drive-sync"]
+        self.udevmon.devices = [
+            udevmon_device("key-extra", "SERIAL1", "UUID-1", status="ignored")
+        ]
+        self.udevmon.actions = [
+            udevmon_action("a", run + ["up"]),
+            udevmon_action("b", run + ["down"]),
+        ]
         mount = self.home / "media"
         mount.mkdir()
+        self.udevmon.identity[str(mount.resolve())] = ("SERIAL1", "UUID-1")
         order = []
 
-        def runner(argv, **kwargs):
-            if argv[:2] == ["udevmon", "--version"]:
-                return subprocess.CompletedProcess(
-                    argv, 0, "udevmon 0.7.0", ""
-                )
-            order.append(argv[2] if argv[1] == "devices" else argv[1])
-            return subprocess.CompletedProcess(argv, 0, "", "")
-
         def enrol(identity):
-            order.append(("enrol", identity))
+            order.append(("enrol", identity, list(self.udevmon.edits())))
             return {"changed": True}
 
         lines = []
@@ -464,14 +488,20 @@ class DriveRetireCommandTest(unittest.TestCase):
             self.config,
             mount,
             "key-extra",
-            runner=runner,
-            environ=self.environ,
+            runner=self.udevmon,
             identify=lambda _: "SERIAL1:UUID-1",
             out=lines.append,
             enrol=enrol,
+            executable=program,
+        )
+        self.assertEqual(order, [("enrol", "SERIAL1:UUID-1", [])])
+        self.assertEqual(
+            [steps for steps, dry in self.udevmon.applied],
+            [[["devices", "enable", "key-extra"]]],
         )
         self.assertEqual(
-            order, [("enrol", "SERIAL1:UUID-1"), "enable", "trigger"]
+            self.udevmon.edits(),
+            [["apply"], ["trigger", "key-extra", "--wait", "--json"]],
         )
         self.assertIn("enrolled again", "\n".join(lines))
 

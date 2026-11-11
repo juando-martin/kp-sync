@@ -4,28 +4,38 @@
 
 The command never writes a database itself. It checks the plugged
 drive, registers it with udevmon in kp-sync's drop-in (adding this
-profile's attach/detach or up/down actions when they are missing) and
-asks udevmon to run the drive's actions now. The usual attach then
-synchronizes the drive: an empty drive receives the current database
-and history through the engine's normal checked install
-(``RENAME_NOREPLACE``); a drive that already holds a database is
-classified and merged like any other copy, never overwritten.
+profile's attach/detach or up/down actions when they are missing) as
+one ``udevmon apply``, and asks udevmon to run the drive's actions now.
+The usual attach then synchronizes the drive: an empty drive receives
+the current database and history through the engine's normal checked
+install (``RENAME_NOREPLACE``); a drive that already holds a database
+is classified and merged like any other copy, never overwritten.
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable
 
 from kp_sync import udevmon
 from kp_sync.drives import identify_drive
-from kp_sync.log import logged
 
 
 class DriveSetupError(RuntimeError):
     """The drive cannot be set up safely; nothing was changed."""
+
+
+@dataclass
+class Plan:
+    """What ``drive-setup`` will do: lines to show, udevmon steps."""
+
+    device: str
+    lines: list[str] = field(default_factory=list)
+    steps: list[list[str]] = field(default_factory=list)
+    identity: str = ""
 
 
 def _profile_args(config) -> list[str]:
@@ -36,9 +46,12 @@ def _profile_args(config) -> list[str]:
     return []
 
 
-def _selects_profile(run: list, config) -> bool:
+def selects_profile(run, config) -> bool:
+    """Whether a udevmon ``run`` is this profile's ``drive-sync``."""
     from kp_sync.integration import _kp_sync_target
 
+    if not isinstance(run, list) or not all(isinstance(w, str) for w in run):
+        return False
     target = _kp_sync_target(run)
     if target is None or "drive-sync" not in run:
         return False
@@ -50,7 +63,7 @@ def _selects_profile(run: list, config) -> bool:
     return kind == "default"
 
 
-def _key_drive_tag(documents, config) -> str:
+def _key_drive_tag(actions: list[dict], config) -> str:
     """The udevmon tag that selects this profile's drive actions.
 
     A profile keeps the tag its actions already use. Otherwise the
@@ -60,18 +73,25 @@ def _key_drive_tag(documents, config) -> str:
     from kp_sync.integration import _kp_sync_target
 
     others = False
-    for action in udevmon.actions(documents):
+    for action in actions:
         run = action.get("run")
         if not isinstance(run, list) or "drive-sync" not in run:
             continue
+        if not all(isinstance(w, str) for w in run):
+            continue
         if _kp_sync_target(run) is None:
             continue
-        if _selects_profile(run, config):
-            if isinstance(action.get("tag"), str):
-                return action["tag"]
-        elif action.get("tag") == "keepass":
+        tags = action.get("tags") or []
+        if selects_profile(run, config):
+            if len(tags) == 1 and isinstance(tags[0], str):
+                return tags[0]
+        elif "keepass" in tags:
             others = True
     return f"keepass-{config.profile or 'default'}" if others else "keepass"
+
+
+def _same_program(one: str, other: str) -> bool:
+    return os.path.realpath(one) == os.path.realpath(other)
 
 
 def plan(
@@ -81,15 +101,20 @@ def plan(
     *,
     rclone: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    environ: Mapping[str, str] | None = None,
     identify: Callable[[Path], str] | None = None,
-) -> tuple[list[str], list[list[str]]]:
-    """Return what will happen (lines) and the udevmon commands to run.
+    executable: str | None = None,
+) -> Plan:
+    """Return what will happen and the ``udevmon apply`` steps.
+
+    ``executable`` is how actions name kp-sync (default: this program's
+    absolute path, as for the units).
 
     Raises:
         DriveSetupError: When the drive or the installation is not
             suitable; nothing has been changed.
     """
+    from kp_sync.integration import installed_executable
+
     mount = Path(mountpoint).expanduser().resolve()
     if not mount.is_dir():
         raise DriveSetupError(f"not a mounted directory: {mount}")
@@ -103,26 +128,41 @@ def plan(
         )
     if not os.access(mount, os.W_OK):
         raise DriveSetupError(f"the drive is not writable: {mount}")
+    tool = udevmon.Udevmon(runner)
+    try:
+        tool.require(*udevmon.SETUP_FEATURES)
+    except udevmon.UdevmonError as exc:
+        raise DriveSetupError(
+            f"{exc}; or register the drive by hand (examples/README.md) and "
+            "attach it with kp-sync attach"
+        ) from exc
     identity = (identify or (lambda m: identify_drive(m, runner=runner)))(
         mount
     )
     serial, _, fs_uuid = identity.partition(":")
-    found = udevmon.version(runner)
-    if found is None or found < udevmon.MIN_VERSION:
+    try:
+        seen = tool.identify(str(mount))
+        devices = {
+            device["name"]: device
+            for device in tool.devices()
+            if isinstance(device.get("name"), str)
+        }
+        actions = tool.actions()
+    except udevmon.UdevmonError as exc:
+        raise DriveSetupError(str(exc)) from exc
+    theirs = f"{seen.get('drive_serial')}:{seen.get('fs_uuid')}"
+    if theirs != identity:
         raise DriveSetupError(
-            "udevmon "
-            + ".".join(map(str, udevmon.MIN_VERSION))
-            + " or later is needed"
-            + (f" (found {'.'.join(map(str, found))})" if found else "")
-            + "; or register the drive by hand (examples/README.md) and "
-            "attach it with kp-sync attach"
+            f"udevmon identifies the drive at {mount} as {theirs}, but lsblk "
+            f"as {identity}; its actions would pass an identity drive-sync "
+            "refuses, so nothing was changed"
         )
-    documents, problems = udevmon.load(udevmon.config_dir(environ))
-    if problems:
-        raise DriveSetupError("; ".join(problems))
     database = mount / config.drives["directory"] / config.db_name
     mode = "secondary" if config.hub_persistent else "main"
-    lines = [
+    program = executable or installed_executable()
+    result = Plan(device=name, identity=identity)
+    lines, steps = result.lines, result.steps
+    lines += [
         f"Drive {identity} at {mount}.",
         (
             f"It already holds {database.relative_to(mount)}: the first "
@@ -134,8 +174,6 @@ def plan(
             "to it."
         ),
     ]
-    commands: list[list[str]] = []
-    devices = udevmon.devices(documents)
     existing = next(
         (
             device_name
@@ -145,7 +183,7 @@ def plan(
         ),
         None,
     )
-    key_tag = _key_drive_tag(documents, config)
+    key_tag = _key_drive_tag(actions, config)
     tags = [key_tag] + (["rclone"] if rclone else [])
     if existing is None:
         if name in devices:
@@ -153,10 +191,13 @@ def plan(
                 f"udevmon already has a device named {name!r} for another "
                 "drive; choose another name"
             )
-        device_name = name
-        commands.append(
+        if seen.get("match") is None:
+            raise DriveSetupError(
+                f"udevmon cannot make a device from {mount}: "
+                f"{seen.get('problem') or 'no match'}"
+            )
+        steps.append(
             [
-                "udevmon",
                 "devices",
                 "add",
                 name,
@@ -172,19 +213,17 @@ def plan(
             f"config.d/{udevmon.DROP_IN}.toml."
         )
     else:
-        device_name = existing
+        result.device = existing
         status = devices[existing].get("status")
         if status in {"ignored", "disabled"}:
-            commands.append(["udevmon", "devices", "enable", existing])
+            steps.append(["devices", "enable", existing])
             lines.append(
                 f"udevmon: device {existing!r} is {status}; enable it."
             )
         present = set(devices[existing].get("tags") or [])
         missing_tags = [tag for tag in tags if tag not in present]
         if missing_tags:
-            commands.append(
-                ["udevmon", "devices", "tag", existing, *missing_tags]
-            )
+            steps.append(["devices", "tag", existing, *missing_tags])
         lines.append(
             f"udevmon: the drive is already device {existing!r}"
             + (
@@ -195,11 +234,41 @@ def plan(
         )
     profile_actions = [
         action
-        for action in udevmon.actions(documents)
-        if isinstance(action.get("run"), list)
-        and _selects_profile(action["run"], config)
+        for action in actions
+        if selects_profile(action.get("run"), config)
     ]
-    names = {action.get("name") for action in udevmon.actions(documents)}
+    for action in profile_actions:
+        found = action.get("program")
+        if found and _same_program(found, program):
+            continue
+        if found:
+            lines.append(
+                f"udevmon: action {action.get('name')!r} runs {found}, not "
+                f"this kp-sync ({program}); it is left as it is."
+            )
+        elif not os.path.isabs(program):
+            lines.append(
+                f"udevmon: action {action.get('name')!r} leaves kp-sync to "
+                f"its {action.get('program_lookup') or 'lookup'}, and this "
+                "kp-sync's path is unknown; name it by its full path."
+            )
+        elif action.get("dropin") != udevmon.DROP_IN:
+            lines.append(
+                f"udevmon: action {action.get('name')!r} ("
+                f"{action.get('file')}) cannot find kp-sync; it is not in "
+                f"kp-sync's drop-in, so it is left as it is: name {program} "
+                "in it."
+            )
+        else:
+            steps.append(
+                ["actions", "set", action["name"], "--", program]
+                + action["run"][1:]
+            )
+            lines.append(
+                f"udevmon: action {action['name']!r} cannot find kp-sync; "
+                f"name it by its full path, {program}."
+            )
+    names = {action.get("name") for action in actions}
     for event, on, words in (
         (
             "up",
@@ -223,9 +292,8 @@ def plan(
         )
         if action_name in names:
             action_name = f"{base}-{config.profile or 'default'}"
-        commands.append(
+        steps.append(
             [
-                "udevmon",
                 "actions",
                 "add",
                 on,
@@ -241,7 +309,7 @@ def plan(
                 "--file",
                 udevmon.DROP_IN,
                 "--",
-                "kp-sync",
+                program,
                 *_profile_args(config),
                 "drive-sync",
                 event,
@@ -261,12 +329,13 @@ def plan(
         if "up" in action["run"] and "--mode" in action["run"][:-1]
     }
     starts = "main" in up_modes if up_modes else mode == "main"
-    commands.append(["udevmon", "trigger", device_name, "--wait"])
+    if not steps:
+        lines.append("udevmon: nothing to change.")
     lines.append(
-        f"udevmon: run {device_name!r}'s actions now, which attaches it"
+        f"udevmon: run {result.device!r}'s actions now, which attaches it"
         + (" and starts the application." if starts else ".")
     )
-    return lines, commands
+    return result
 
 
 def setup(
@@ -277,43 +346,45 @@ def setup(
     rclone: bool = False,
     dry_run: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    environ: Mapping[str, str] | None = None,
     identify: Callable[[Path], str] | None = None,
     out: Callable[[str], None] = print,
     enrol: Callable[[str], dict] | None = None,
+    executable: str | None = None,
 ) -> int:
     """Plan and (unless ``dry_run``) run the drive setup.
 
     ``enrol`` lifts a decommissioning marker for the drive's identity
     (``SyncEngine.enrol_drive``) before udevmon attaches it; without
     it a decommissioned drive stays untouched.
+
+    Raises:
+        DriveSetupError: When the setup is refused (nothing changed) or
+            udevmon could not attach the drive (its configuration is
+            then saved, as the message says).
     """
-    found: list[str] = []
-    identify_drive_once = identify or (
-        lambda m: identify_drive(m, runner=runner)
-    )
-
-    def remember(mount: Path) -> str:
-        found.append(identify_drive_once(mount))
-        return found[-1]
-
-    lines, commands = plan(
+    planned = plan(
         config,
         mountpoint,
         name,
         rclone=rclone,
         runner=runner,
-        environ=environ,
-        identify=remember,
+        identify=identify,
+        executable=executable,
     )
-    for line in lines:
+    for line in planned.lines:
         out(line)
     if rclone:
         out(
             "Drives tagged rclone also need udevmon's rclone-config "
             "drop-in (contrib/rclone-config in udevmon)."
         )
+    tool = udevmon.Udevmon(runner)
     if dry_run:
+        if planned.steps:
+            try:
+                out(tool.apply(planned.steps, dry_run=True))
+            except udevmon.UdevmonError as exc:
+                raise DriveSetupError(str(exc)) from exc
         out(
             "If the shared history has this drive decommissioned, setup "
             "enrols it again."
@@ -321,22 +392,29 @@ def setup(
         out("Dry run: nothing was changed.")
         return 0
     if enrol is not None:
-        result = enrol(found[-1])
+        result = enrol(planned.identity)
         if result.get("changed"):
             out(
                 "The drive was decommissioned; it is enrolled again in the "
                 "history."
             )
-    for argv in commands:
-        result = logged(runner)(
-            argv, capture_output=True, text=True, timeout=180
-        )
-        if result.returncode != 0:
-            detail = (result.stderr or result.stdout or "").strip()
-            raise DriveSetupError(
-                f"{' '.join(argv[:3])} failed (status {result.returncode})"
-                + (f": {detail}" if detail else "")
+    if planned.steps:
+        try:
+            out(tool.apply(planned.steps))
+        except udevmon.UdevmonError as exc:
+            raise DriveSetupError(str(exc)) from exc
+    problem = udevmon.trigger_problem(tool.trigger(planned.device))
+    if problem is not None:
+        raise DriveSetupError(
+            f"udevmon could not attach the drive: {problem}. "
+            + (
+                "udevmon's configuration is saved; "
+                if planned.steps
+                else "udevmon's configuration was already complete; "
             )
+            + "the drive attaches the next time it is plugged in, or now "
+            f"with udevmon trigger {planned.device} once that is fixed"
+        )
     out(
         "Done. The drive is being synchronized in the background; check "
         "with kp-sync status."

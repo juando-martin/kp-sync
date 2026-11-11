@@ -1,7 +1,8 @@
 # udevmon drop-in for a laptop with a persistent hub
 # (../second-laptop.toml): copy to
-# ~/.config/udevmon/config.d/50-kp-sync.toml (udevmon 0.7.0 or later) and
-# replace HOST with the profile (named after the host). kp-sync owns this
+# ~/.config/udevmon/config.d/50-kp-sync.toml (udevmon 0.7.0 or later;
+# 0.9.0 for kp-sync drive-setup, drive-retire and doctor) and replace
+# HOST with the profile (named after the host). kp-sync owns this
 # file; your config.toml is left alone. Check with `udevmon check` and
 # `udevmon explain mounted`; `udevmon trigger key-daily` then attaches a
 # drive that is already plugged in.
@@ -11,10 +12,10 @@
 # started nor stopped and the hub, on an encrypted disk, stays. Never use
 # --mode main here: that would quit KeePassXC on every unplug.
 #
-# A drop-in cannot hold [daemon]: put the folder where kp-sync is found
-# in config.toml:
-#   [daemon]
-#   script_dir = ["~/.venvs/tools/bin"]
+# Actions name kp-sync by its full path (`command -v kp-sync`; here
+# /home/USER/.local/bin/kp-sync): udevmon's daemon does not search
+# ~/.local/bin, and `kp-sync drive-setup` writes them the same way.
+# `kp-sync doctor` checks that each one runs the kp-sync it is.
 
 # One block per key drive, added from the plugged drive with
 #   udevmon devices add key-daily --from-mountpoint /media/$USER/KEYDRIVE \
@@ -27,7 +28,7 @@ tags = ["keepass"]
 name = "keepass-attach"
 tag = "keepass"
 on = ["startup", "mounted"]
-run = ["kp-sync", "--profile", "HOST", "drive-sync", "up", "--mode", "secondary", "--drive-id", "{drive_serial}:{fs_uuid}", "{mountpoint}"]
+run = ["/home/USER/.local/bin/kp-sync", "--profile", "HOST", "drive-sync", "up", "--mode", "secondary", "--drive-id", "{drive_serial}:{fs_uuid}", "{mountpoint}"]
 lock = "keydisk"
 timeout = 120
 notify_on_failure = true
@@ -36,7 +37,7 @@ notify_on_failure = true
 name = "keepass-detach"
 tag = "keepass"
 on = ["unmounted"]
-run = ["kp-sync", "--profile", "HOST", "drive-sync", "down", "--mode", "secondary", "--drive-id", "{drive_serial}:{fs_uuid}"]
+run = ["/home/USER/.local/bin/kp-sync", "--profile", "HOST", "drive-sync", "down", "--mode", "secondary", "--drive-id", "{drive_serial}:{fs_uuid}"]
 lock = "keydisk"
 timeout = 120
 notify_on_failure = true

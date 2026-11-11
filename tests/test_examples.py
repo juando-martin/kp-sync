@@ -70,8 +70,10 @@ class ExampleTest(unittest.TestCase):
                 commands = []
                 for action in actions:
                     argv = action["run"]
-                    if argv[0] != "kp-sync":
+                    if Path(argv[0]).name != "kp-sync":
                         continue
+                    # udevmon's daemon does not search ~/.local/bin.
+                    self.assertTrue(argv[0].startswith("/"), argv[0])
                     filled = [
                         arg.replace("{drive_serial}", "SERIAL")
                         .replace("{fs_uuid}", "UUID-1")
@@ -90,12 +92,12 @@ class ExampleTest(unittest.TestCase):
                 self.assertIn("mounted", commands[0][2])
                 self.assertEqual(commands[1][2], ["unmounted"])
                 document = tomllib.loads(path.read_text())
-                # A udevmon (0.7.0+) drop-in: no [daemon] table, and
+                # A udevmon drop-in: no [daemon] table, and
                 # kp-sync's actions keep the default order 50, between
                 # the rclone provider's up (10) and down (90).
                 self.assertNotIn("daemon", document)
                 for action in actions:
-                    if action["run"][0] == "kp-sync":
+                    if Path(action["run"][0]).name == "kp-sync":
                         self.assertEqual(action.get("order", 50), 50)
                         self.assertIs(action.get("notify_on_failure"), True)
 

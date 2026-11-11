@@ -104,6 +104,13 @@ def identify_drive(
         if any(
             point and Path(point).resolve() == mount for point in mountpoints
         ):
+            if any(character in serial for character in ":/\\\x00"):
+                raise DriveError(
+                    f"the drive at {mount} has serial {serial.strip()!r}, "
+                    "which contains ':', '/' or '\\'; kp-sync identifies "
+                    "key drives as SERIAL:FS_UUID, so it cannot use this "
+                    "drive"
+                )
             return _validate_identity(f"{serial.strip()}:{fs_uuid.strip()}")
     raise DriveNotMounted(
         f"no filesystem identity found for mount point {mount}"

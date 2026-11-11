@@ -87,6 +87,26 @@ since design chapters refer to them; released items keep one line.
     built-in host hides that cloud on every run until `doctor` flags it,
     so entries should stay few and long-standing. Small; only if a
     provider moves or a new remote type is needed.
+13. **kp-sync on udevmon 0.9's interface.** Implemented, not yet
+    released (`udevmon.py`, `drive_setup.py`, `drive_retire.py`,
+    `udevmon_checks` in `integration.py`; rules in "How kp-sync uses
+    udevmon" under Integration points and the commands table). Tests:
+    a fake udevmon with real 0.9.0 output shapes (`tests/udevmon_fake.py`),
+    contract tests running the installed udevmon against a private
+    configuration (`tests/test_udevmon.py`; CI installs udevmon for
+    them), mutation checks on the identity cross-check, the `dropin`
+    filters, the trigger exit mapping, the program comparison and the
+    daemon-version check. Live (2026-11-11, private `udevmon run`, a
+    stick whose serial contains `:` and so is refused): `drive-setup`
+    refusal with nothing written; real `trigger` exits 1, 3, 4 and 6 with
+    their messages; `doctor`'s checks (programs, daemon, results, a
+    program left to `PATH`); production udevmon files unchanged. Then,
+    with an owner-approved production key drive and kp-test folders
+    only: dry run with udevmon's diff, a real setup (one `apply`, the
+    trigger's attach filled the empty drive with database and history),
+    a second run with nothing to change, `doctor` all OK. Not seen live:
+    a re-plug and a `drive-retire`/re-setup cycle (skipped on the
+    production drive).
 
 ## Deferred and supervised work
 
