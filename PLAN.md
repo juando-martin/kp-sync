@@ -48,12 +48,17 @@ since design chapters refer to them; released items keep one line.
    last two), passwords and protected fields masked, to see what a
    merge or a phone sync changed and to choose a `restore`. Reuses the
    conflict review's masking and comparison code. Medium.
-3. **`kp-sync setup HOST`.** A guided setup of a new machine: write the
-   host-named profile, read the drive identities, merge the udevmon
-   actions, install the units, add the alias and completion, and finish
-   with a dry run and `doctor` (the steps of "Setting up another
-   machine" in `examples/README.md`). Worth it for more machines or a
-   rebuild. Medium to large.
+3. **`kp-sync setup HOST`.** Implemented, not yet released
+   (`setup_host.py`; contract in the commands table): writes the
+   host-named profile, then runs the existing commands in order (units,
+   first sync, key drives, completion, `doctor`), with one confirmation,
+   `--dry-run`, and a resumable stop at the first failure. Live
+   (2026-11-12, a temporary synthetic profile with a local rclone
+   remote, no desktop entries, no drive step): profile written, real
+   units installed, enabled and started, preview and sync run, stop at a
+   pending decision with the `resolve` hint, reruns keeping the profile,
+   `doctor`; shared unit files unchanged afterwards. A green first sync
+   was not reached: see REVIEW F13.
 4. **`kp-sync profile rename OLD NEW`.** Automate the `beta`/`alpha`
    renames: refuse while anything is in flight, move the units and the
    configuration, update the integrations (found by `doctor`'s

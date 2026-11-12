@@ -49,6 +49,7 @@ COMMANDS = (
     ("status", "Show synchronization status"),
     ("doctor", "Check the installation"),
     ("completion", "Install Bash completion for kp-sync and aliases"),
+    ("setup", "Set up this machine for a profile"),
 )
 
 
@@ -291,6 +292,61 @@ def _build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="show what would be done, change nothing",
             )
+        elif name == "setup":
+            command_parser.add_argument(
+                "host", metavar="HOST", help="profile name, normally the host"
+            )
+            hub = command_parser.add_mutually_exclusive_group()
+            hub.add_argument(
+                "--hub",
+                metavar="PATH",
+                help="persistent hub (.kdbx) on an encrypted disk",
+            )
+            hub.add_argument(
+                "--runtime-hub",
+                action="store_true",
+                help="hub in RAM, as on a main laptop",
+            )
+            for option, metavar, text in (
+                ("--key-file", "PATH", "the database's key file"),
+                ("--remote", "REMOTE", "rclone cloud remote, e.g. Drive:kp"),
+                (
+                    "--rclone-config",
+                    "PATH",
+                    "rclone configuration a credentials provider publishes",
+                ),
+                ("--drive-dir", "NAME", "database folder on key drives (kp)"),
+                (
+                    "--history-dir",
+                    "NAME",
+                    "history folder on drives and cloud (kp-sync)",
+                ),
+                ("--alias", "NAME", "also complete this alias, e.g. kps"),
+            ):
+                command_parser.add_argument(option, metavar=metavar, help=text)
+            command_parser.add_argument(
+                "--drive",
+                action="append",
+                default=[],
+                metavar="MOUNT=NAME",
+                help="set up the key drive mounted at MOUNT as udevmon "
+                "device NAME (repeatable)",
+            )
+            command_parser.add_argument(
+                "--no-desktop",
+                action="store_true",
+                help="do not install desktop entries",
+            )
+            command_parser.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="show the plan, change nothing",
+            )
+            command_parser.add_argument(
+                "--yes",
+                action="store_true",
+                help="do not ask before starting (needed without a terminal)",
+            )
         elif name == "completion":
             command_parser.add_argument(
                 "action", choices=("install",), help="what to do"
@@ -439,6 +495,14 @@ def _configure_logging(args) -> None:
     )
 
 
+def _doctor_line(check) -> str:
+    """``NAME: OK|WARNING|ERROR: MESSAGE``, a warning labelled once."""
+    if check.message.startswith("WARNING:"):
+        message = check.message.removeprefix("WARNING:").lstrip()
+        return f"{check.name}: WARNING: {message}"
+    return f"{check.name}: {'OK' if check.ok else 'ERROR'}: {check.message}"
+
+
 def _stderr_is_terminal() -> bool:
     try:
         return sys.stderr.isatty()
@@ -480,6 +544,32 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _dispatch(parser: argparse.ArgumentParser, args) -> int:
+    if args.command == "setup":
+        from kp_sync.setup_host import SetupError, setup
+
+        if args.profile or args.config:
+            error("setup takes the profile as HOST, not --profile/--config")
+            return 2
+        try:
+            return setup(
+                args.host,
+                hub=args.hub,
+                runtime_hub=args.runtime_hub,
+                key_file=args.key_file,
+                remote=args.remote,
+                rclone_config=args.rclone_config,
+                drive_dir=args.drive_dir,
+                history_dir=args.history_dir,
+                drives=args.drive,
+                alias=args.alias,
+                desktop=not args.no_desktop,
+                dry_run=args.dry_run,
+                yes=args.yes,
+                interactive=sys.stdin.isatty() and sys.stdout.isatty(),
+            )
+        except (SetupError, OSError) as exc:
+            error(str(exc))
+            return 1
     if args.command == "completion":
         from kp_sync.completion import install
 
@@ -598,12 +688,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
 
                 checks = doctor(config, self_test=args.self_test)
                 for check in checks:
-                    status = (
-                        "WARNING"
-                        if check.message.startswith("WARNING:")
-                        else "OK" if check.ok else "ERROR"
-                    )
-                    print(f"{check.name}: {status}: {check.message}")
+                    print(_doctor_line(check))
                 return 0 if all(check.ok for check in checks) else 1
             from kp_sync.daemon.client import Client
 

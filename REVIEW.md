@@ -76,7 +76,21 @@ Remaining acceptance gaps belong in PLAN.
 
 ## Open findings
 
-None. Add a code-review finding here (most important first, with
+- **F13 (Confirmed, documentation vs. engine): a first sync does not
+  adopt a lone copy.** `examples/README.md` ("Starting a new database or
+  adopting an existing one", step 4) says that with no history and one
+  copy, the first sync makes it the first version, the copy being in the
+  hub or in the new cloud folder. The engine instead defers with "no
+  distinct unknown copy is available" (`_resolve_unknown_copies` in
+  `engine.py`: on a first run the hub's copy is the source and is
+  excluded from the distinct inputs, and a cloud copy has no local path
+  and is never an input). Seen 2026-11-12 with a fresh profile and
+  either placement, the password cached. Either the engine should record
+  a lone copy as the first version (an owner decision: it is an
+  unknown-copy safeguard) or the README should describe how a first
+  version is made.
+
+Add a code-review finding here (most important first, with
 **Confirmed** if reproduced or traced end to end, **Plausible** if it
 needs a timing window or an uncommon configuration) and remove it when
 it is fixed (the commit records how) or rejected (record why in the

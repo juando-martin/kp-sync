@@ -52,6 +52,11 @@ The `rclone-config` helper and its drop-in (`udevmon.toml.example`, to
 
 The steps used for `beta` and `alpha`; each needs the owner's approval
 on that machine, and nothing here moves or overwrites a database.
+After step 1, `kp-sync setup HOST` does steps 2 to 6 for you (`--dry-run`
+first to see the plan; `--drive MOUNT=NAME` per plugged key drive,
+`--alias kps`): it writes the profile from your answers and runs the
+same commands, stopping at the first that fails. udevmon itself (step 3)
+and the `alias` line stay yours to install.
 
 1. Install a release from PyPI with its own release tool (see
    "Updating a machine from PyPI" below; on the development machine

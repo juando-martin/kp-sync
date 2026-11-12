@@ -708,6 +708,36 @@ Also remove this profile's menu and autostart entries; they are kept
 otherwise.
 .RE
 .TP
+\fBsetup\fR \fIHOST\fR [\fB\-\-hub\fR \fIPATH\fR | \fB\-\-runtime\-hub\fR] [\fB\-\-key\-file\fR \fIPATH\fR] [\fB\-\-remote\fR \fIREMOTE\fR] [\fB\-\-rclone\-config\fR \fIPATH\fR] [\fB\-\-drive\-dir\fR \fINAME\fR] [\fB\-\-history\-dir\fR \fINAME\fR] [\fB\-\-drive\fR \fIMOUNT\fR=\fINAME\fR]... [\fB\-\-alias\fR \fINAME\fR] [\fB\-\-no\-desktop\fR] [\fB\-\-dry\-run\fR] [\fB\-\-yes\fR]
+Set up this machine for profile
+.IR HOST :
+write
+.RI ~/.config/kp\-sync/ HOST .toml
+(kept as it is when it exists), then run, as the commands themselves,
+.BR "service install daemon" " (with " \-\-desktop " unless " \-\-no\-desktop ),
+.BR "service enable daemon \-\-now" ,
+.B sync \-\-dry\-run
+and
+.BR sync ,
+.B drive\-setup
+for each
+.BR \-\-drive ,
+.B completion install
+with
+.BR \-\-alias ,
+and
+.BR doctor .
+Missing answers are asked on a terminal; elsewhere they must be given,
+with
+.BR \-\-yes .
+The whole plan is shown and confirmed once;
+.B \-\-dry\-run
+shows it only. It stops at the first failing step and says what is
+left: run it again after fixing it. It never installs packages, edits
+shell files (it prints the
+.B alias
+line), creates or moves a database, or starts an application itself.
+.TP
 \fBcompletion install\fR [\fB\-\-alias\fR \fINAME\fR]... [\fB\-\-dry\-run\fR]
 Write Bash completion into bash-completion's per-user directory
 .RI ( $BASH_COMPLETION_USER_DIR /completions,

@@ -777,6 +777,21 @@ class IntegrationProfileCheckTest(unittest.TestCase):
         self.assertIn("without --profile", self.check().message)
 
 
+class DoctorLineTest(unittest.TestCase):
+    def test_a_warning_is_labelled_once(self):
+        from kp_sync.cli import _doctor_line
+        from kp_sync.integration import Check
+
+        self.assertEqual(
+            _doctor_line(Check("apps:x", True, "WARNING: two profiles")),
+            "apps:x: WARNING: two profiles",
+        )
+        self.assertEqual(_doctor_line(Check("a", True, "fine")), "a: OK: fine")
+        self.assertEqual(
+            _doctor_line(Check("a", False, "broken")), "a: ERROR: broken"
+        )
+
+
 class AppDiscoveryDoctorTest(unittest.TestCase):
     def test_two_profiles_following_one_keepassxc_are_warned(self):
         from kp_sync.integration import app_discovery_checks

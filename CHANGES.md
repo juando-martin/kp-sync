@@ -39,6 +39,12 @@ hold the details; design decisions live in the `design/` chapters.
   application (`[apps.keepassxc]`) now changes only the keys it sets.
   Earlier releases refuse a profile with `discover`, so remove it before
   going back to one.
+- `kp-sync setup HOST` sets up a machine: it writes the host-named
+  profile from your answers (or keeps an existing one), then runs
+  `service install`/`enable`, a first `sync` (previewed), `drive-setup`
+  for each `--drive`, `completion install` with `--alias`, and `doctor`,
+  after showing the plan once. It stops at the first failing step and
+  can be run again; `--dry-run` shows the plan only.
 - `kp-sync --debug COMMAND` also debugs that request in the running
   daemon: its `DEBUG:` lines appear in your terminal (for commands that
   wait for their result) and in the journal, tagged `[rN]` per request;
@@ -64,6 +70,10 @@ hold the details; design decisions live in the `design/` chapters.
   about a stick without a serial: clones of it cannot be told apart, so
   format each one separately. A serial that already contains `%` gets a
   new identity, so such a drive shows up once as a new copy.
+
+### Fixed
+
+- `doctor` printed its warnings as `WARNING: WARNING: ...`.
 
 ## 0.6.0 (2026-11-11)
 
