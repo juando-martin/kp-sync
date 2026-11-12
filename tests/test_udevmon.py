@@ -191,6 +191,13 @@ class ContractTest(unittest.TestCase):
         report = self.tool.check()
         self.assertTrue(report["ok"])
         self.assertIsInstance(report["warnings"], list)
+        if "check-json-findings" in self.tool.features():
+            # udevmon 0.10.0+: the shape doctor relies on.
+            for finding in report["findings"]:
+                self.assertIn(finding["level"], {"error", "warning", "note"})
+                self.assertIsInstance(finding["message"], str)
+                for subject in finding["subjects"]:
+                    self.assertIn("dropin", subject)
 
     def test_no_daemon(self):
         status = self.tool.status()

@@ -491,6 +491,48 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(systemd.discovery_calls, 2)
         manager.close()
 
+    def test_discover_false_counts_only_instances_this_profile_started(
+        self,
+    ):
+        # Another profile's KeePassXC: found by D-Bus and by process.
+        process = self.root / "proc" / "4242"
+        process.mkdir(parents=True)
+        (process / "comm").write_text("keepassxc\n")
+        (process / "cmdline").write_bytes(b"/usr/bin/keepassxc\0other.kdbx\0")
+        dbus = FakeDBus({KEEPASSXC_NAME: os.getpid()})
+
+        def leases(apps):
+            config = replace(self.config, apps=apps)
+            systemd = FakeSystemd()
+            with patch(
+                "kp_sync.daemon.apps.os.pidfd_open",
+                side_effect=OSError(errno.ENOSYS, "unsupported"),
+                create=True,
+            ):
+                manager = AppManager(
+                    config,
+                    systemd,
+                    dbus,
+                    proc_root=self.root / "proc",
+                    environment={},
+                )
+                found = manager.refresh(force=True)
+                systemd.active.add(app_unit_name(None, "keepassxc"))
+                started = manager.refresh(force=True)
+            manager.close()
+            return found, started, manager.specs["keepassxc"]
+
+        found, _, spec = leases({})
+        self.assertEqual(found, {"app:keepassxc"})
+        self.assertTrue(spec.discover)
+        found, started, spec = leases({"keepassxc": {"discover": False}})
+        self.assertEqual(found, set())
+        self.assertEqual(started, {"app:keepassxc"})
+        # The table changes only discover; the built-in launch stays.
+        self.assertEqual(spec.command, ("keepassxc",))
+        self.assertEqual(spec.processes, ("keepassxc",))
+        self.assertFalse(spec.discover)
+
     def test_process_discovery_uses_pidfd_when_available_and_marks_fallback(
         self,
     ):

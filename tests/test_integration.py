@@ -777,6 +777,29 @@ class IntegrationProfileCheckTest(unittest.TestCase):
         self.assertIn("without --profile", self.check().message)
 
 
+class AppDiscoveryDoctorTest(unittest.TestCase):
+    def test_two_profiles_following_one_keepassxc_are_warned(self):
+        from kp_sync.integration import app_discovery_checks
+
+        with tempfile.TemporaryDirectory() as name:
+            home = Path(name)
+            profiles = home / ".config/kp-sync"
+            profiles.mkdir(parents=True)
+            self.assertEqual(app_discovery_checks(home), [])
+            (profiles / "alpha.toml").write_text("")
+            (profiles / "test.toml").write_text("")
+            (profiles / "broken.toml").write_text("not = [toml")
+            (check,) = app_discovery_checks(home)
+            self.assertTrue(check.ok)
+            self.assertEqual(check.name, "apps:keepassxc")
+            self.assertIn("profiles alpha, test", check.message)
+            self.assertIn("discover = false", check.message)
+            (profiles / "test.toml").write_text(
+                "[apps.keepassxc]\ndiscover = false\n"
+            )
+            self.assertEqual(app_discovery_checks(home), [])
+
+
 class UdevmonDoctorTest(unittest.TestCase):
     PROGRAM = "/opt/kp/bin/kp-sync"
 
@@ -855,6 +878,51 @@ class UdevmonDoctorTest(unittest.TestCase):
         checks, _ = self.checks()
         self.assertFalse(checks["udevmon:config"].ok)
         self.assertIn("bad TOML", checks["udevmon:config"].message)
+
+    def test_warnings_by_source_with_check_json_findings(self):
+        # udevmon 0.10.0: each finding names its entries and files.
+        self.udevmon.features.append("check-json-findings")
+
+        def subject(name, dropin):
+            return {"kind": "device", "name": name, "dropin": dropin}
+
+        self.udevmon.check = {
+            "ok": True,
+            "errors": [],
+            "warnings": ["mine", "theirs", "both"],
+            "findings": [
+                {
+                    "level": "warning",
+                    "message": "device 'x' is weak",
+                    "subjects": [subject("x", "50-kp-sync")],
+                },
+                {
+                    # Names a kp-sync action, but is about another file.
+                    "level": "warning",
+                    "message": "device 'other' overlaps 'keepass-up'",
+                    "subjects": [subject("other", "60-other")],
+                },
+                {
+                    "level": "warning",
+                    "message": "devices 'a' and 'x' overlap",
+                    "subjects": [
+                        subject("a", None),
+                        subject("x", "50-kp-sync"),
+                    ],
+                },
+                {
+                    "level": "note",
+                    "message": "note about 'x'",
+                    "subjects": [subject("x", "50-kp-sync")],
+                },
+            ],
+        }
+        checks, _ = self.checks()
+        message = checks["udevmon:config"].message
+        self.assertIn("device 'x' is weak", message)
+        self.assertIn("devices 'a' and 'x' overlap", message)
+        self.assertNotIn("'other'", message)
+        self.assertNotIn("note about", message)
 
     def test_programs(self):
         self.udevmon.actions[0]["program"] = None

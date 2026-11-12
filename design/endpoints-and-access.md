@@ -80,7 +80,11 @@
       `actions list --json`; kp-sync's own entries are those with
       `dropin == "50-kp-sync"`. A drive's identity on udevmon's side is
       `devices identify MOUNTPOINT --json` (udisks' `IdUUID` and drive
-      `Serial`, exactly what the actions receive).
+      `Serial`, exactly what the actions receive). `doctor` shows the
+      `check --json` warnings about kp-sync's entries: with feature
+      `check-json-findings` (udevmon 0.10.0) those whose `findings`
+      subjects are in its drop-in, otherwise those naming one of its
+      devices or actions.
     - *Editing.* All of one command's changes go to udevmon as one
       `udevmon apply` (all or nothing, one reload, which returns only once
       the daemon has reloaded: feature `reload-result`). Its `--dry-run`

@@ -76,20 +76,7 @@ Remaining acceptance gaps belong in PLAN.
 
 ## Open findings
 
-- **F12 (Confirmed, low): KeePassXC discovery is not per profile.**
-  `AppManager.refresh` (`daemon/apps.py`) counts KeePassXC's D-Bus name
-  owner and any process named like it as this profile's `app:keepassxc`
-  lease, whatever database it has open. With two profiles on one
-  machine (seen live 2026-11-11: a `kp-test` daemon beside the
-  production profile's KeePassXC), the second profile holds an app lease
-  it did not start: it keeps its runtime hub after `down` ("hub retained
-  while applications ... still need it") and does not reach
-  `idle_exit` while the other KeePassXC runs. It fails safe: only this
-  profile's `kp-sync-app-PROFILE-*` units are ever stopped, so the other
-  window is never quit. A fix would count a discovered KeePassXC only
-  when it has this profile's hub open (its command line or open files).
-
-Add a code-review finding here (most important first, with
+None. Add a code-review finding here (most important first, with
 **Confirmed** if reproduced or traced end to end, **Plausible** if it
 needs a timing window or an uncommon configuration) and remove it when
 it is fixed (the commit records how) or rejected (record why in the

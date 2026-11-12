@@ -589,6 +589,7 @@ def load_config(
             "process",
             "reloads",
             "single_instance",
+            "discover",
         }
         if unknown_app:
             raise ConfigError(
@@ -606,6 +607,9 @@ def load_config(
             raise ConfigError(
                 f"apps.{name}.process must be an array of strings"
             )
+        for flag in ("reloads", "single_instance", "discover"):
+            if flag in app and not isinstance(app[flag], bool):
+                raise ConfigError(f"apps.{name}.{flag} must be true or false")
 
     ssh_sessions = _parse_named_services(
         raw.get("ssh_sessions", {}), "ssh_sessions"

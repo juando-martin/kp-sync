@@ -11,6 +11,7 @@ import re
 import select
 import subprocess
 import time
+import dataclasses
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -109,6 +110,8 @@ class AppSpec:
     processes: tuple[str, ...]
     reloads: bool
     single_instance: bool
+    # Follow an instance started outside kp-sync (D-Bus name, process).
+    discover: bool = True
 
 
 def app_specs(config: Any) -> dict[str, AppSpec]:
@@ -129,12 +132,23 @@ def app_specs(config: Any) -> dict[str, AppSpec]:
         ),
     }
     for name, value in config.apps.items():
+        # A predefined application keeps the keys a table does not set.
+        base = specs.get(name)
         specs[name] = AppSpec(
             name=name,
-            command=tuple(value.get("command", ())),
-            processes=tuple(value.get("process", ())),
-            reloads=bool(value.get("reloads", False)),
-            single_instance=bool(value.get("single_instance", False)),
+            command=tuple(value.get("command", base.command if base else ())),
+            processes=tuple(
+                value.get("process", base.processes if base else ())
+            ),
+            reloads=bool(
+                value.get("reloads", base.reloads if base else False)
+            ),
+            single_instance=bool(
+                value.get(
+                    "single_instance", base.single_instance if base else False
+                )
+            ),
+            discover=bool(value.get("discover", True)),
         )
     return specs
 
@@ -192,12 +206,8 @@ class AppManager:
         self._keepassxc_reload_warning = ""
         keepassxc = self.specs["keepassxc"]
         if keepassxc.reloads and not self._keepassxc_reload_enabled():
-            self.specs["keepassxc"] = AppSpec(
-                keepassxc.name,
-                keepassxc.command,
-                keepassxc.processes,
-                False,
-                keepassxc.single_instance,
+            self.specs["keepassxc"] = dataclasses.replace(
+                keepassxc, reloads=False
             )
             self._keepassxc_reload_warning = (
                 "KeePassXC automatic external reload is disabled or "
@@ -330,6 +340,9 @@ class AppManager:
         )
         if due:
             discovered = self.dbus.discover()
+            if not self.specs["keepassxc"].discover:
+                # Count only the KeePassXC this profile started.
+                discovered.pop(KEEPASSXC_NAME, None)
             if KEEPASSXC_NAME in discovered:
                 self._dbus_owner_active = True
             else:
@@ -349,7 +362,7 @@ class AppManager:
             self._started_units.update(self._active_units & known_units)
             self._process_pids = {name: set() for name in self.specs}
             for app_name, spec in self.specs.items():
-                if spec.processes:
+                if spec.processes and spec.discover:
                     self._process_pids[app_name] = self._scan_processes(
                         spec.processes
                     )

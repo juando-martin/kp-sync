@@ -50,6 +50,19 @@
     followed with a pidfd.
   This works once the daemon is running (any request, a drive, or a hub
   save through the path unit).
+  Neither the D-Bus name nor the process tells which database is open
+  (KeePassXC is one instance for every database; it keeps no file open
+  and writes no lock file; its command line shows only the first
+  database), so with several profiles on one machine each would count
+  the same KeePassXC as its own application: harmless (only this
+  profile's `kp-sync-app-PROFILE-*` units are ever stopped) but it keeps
+  that profile's runtime hub and daemon alive. A profile that never uses
+  the desktop application (a test profile, an extra database) sets
+  `[apps.keepassxc] discover = false`: it then counts only the instances
+  it started itself. `doctor` warns when two profiles on the machine
+  both discover the same application. Launching is unchanged: a
+  single-instance application started by such a profile still joins a
+  running instance.
 - **Updates of the hub while an application has it open**:
   - KeePassXC with "automatically reload the database when modified
     externally" on (`reloads = true`; the daemon and `doctor` check

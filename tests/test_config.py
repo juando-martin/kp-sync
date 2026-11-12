@@ -440,6 +440,19 @@ class ConfigTest(unittest.TestCase):
                     path, environ={"HOME": name, "XDG_RUNTIME_DIR": name}
                 )
 
+    def test_app_discover_must_be_boolean(self):
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "config.toml"
+            environ = {"HOME": name, "XDG_RUNTIME_DIR": name}
+            path.write_text("[apps.keepassxc]\ndiscover = false\n")
+            self.assertEqual(
+                load_config(path, environ=environ).apps,
+                {"keepassxc": {"discover": False}},
+            )
+            path.write_text('[apps.keepassxc]\ndiscover = "no"\n')
+            with self.assertRaisesRegex(ConfigError, "discover must be"):
+                load_config(path, environ=environ)
+
     def test_negative_daemon_debounce_is_rejected(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "config.toml"

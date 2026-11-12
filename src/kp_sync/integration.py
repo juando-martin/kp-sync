@@ -24,6 +24,7 @@ from kp_sync.config import (
     Config,
     ConfigError,
     baseline_store_problems,
+    load_config,
     require_encrypted_hub,
 )
 from kp_sync.daemon.systemd import SystemdError, SystemdUser
@@ -316,6 +317,57 @@ def integration_check(
     )
 
 
+def app_discovery_checks(home: Path) -> list[Check]:
+    """Warn when several profiles follow the same running application.
+
+    Each profile counts a running KeePassXC (or another application it
+    uses, with ``discover``) as its own, whatever database it has open;
+    see "Applications started another way" in the interaction
+    design chapter. Unreadable profiles are skipped.
+    """
+    from kp_sync.daemon.apps import app_specs
+
+    profiles = home / ".config" / "kp-sync"
+    followers: dict[str, list[str]] = {}
+    for path in sorted(profiles.glob("*.toml")) if profiles.is_dir() else []:
+        try:
+            if path.name == "config.toml":
+                loaded, label = (
+                    load_config(path, environ=_home(home)),
+                    "default",
+                )
+            else:
+                loaded = load_config(profile=path.stem, environ=_home(home))
+                label = path.stem
+        except (ConfigError, OSError, ValueError):
+            continue
+        # Only applications the profile uses: its default and its own.
+        used = {loaded.launch.get("default_app", "keepassxc"), *loaded.apps}
+        for name, spec in app_specs(loaded).items():
+            if name in used and spec.discover:
+                followers.setdefault(name, []).append(label)
+    shared = {
+        name: labels for name, labels in followers.items() if len(labels) > 1
+    }
+    return [
+        Check(
+            f"apps:{name}",
+            True,
+            f"WARNING: profiles {', '.join(labels)} all count a running "
+            f"{name} as their own; set [apps.{name}] discover = false in "
+            "those that never use it",
+        )
+        for name, labels in sorted(shared.items())
+    ]
+
+
+def _home(home: Path) -> dict[str, str]:
+    return {
+        "HOME": str(home),
+        "XDG_RUNTIME_DIR": os.environ.get("XDG_RUNTIME_DIR", "/run"),
+    }
+
+
 def udevmon_checks(
     config: Config,
     runner: Callable = subprocess.run,
@@ -370,16 +422,31 @@ def udevmon_checks(
     except udevmon.UdevmonError as exc:
         checks.append(Check("udevmon:config", False, str(exc)))
     else:
-        quoted = names | {
-            device.get("name")
-            for device in _udevmon_devices(tool)
-            if device.get("dropin") == udevmon.DROP_IN
-        }
-        warnings = [
-            str(warning)
-            for warning in report.get("warnings") or []
-            if any(f"'{name}'" in str(warning) for name in quoted if name)
-        ]
+        if "check-json-findings" in tool.features():
+            # udevmon 0.10.0+ says which entries each finding is about.
+            warnings = [
+                str(finding.get("message"))
+                for finding in report.get("findings") or []
+                if isinstance(finding, dict)
+                and finding.get("level") == "warning"
+                and any(
+                    isinstance(subject, dict)
+                    and subject.get("dropin") == udevmon.DROP_IN
+                    for subject in finding.get("subjects") or []
+                )
+            ]
+        else:
+            # Older udevmon: find kp-sync's entries by name in the text.
+            quoted = names | {
+                device.get("name")
+                for device in _udevmon_devices(tool)
+                if device.get("dropin") == udevmon.DROP_IN
+            }
+            warnings = [
+                str(warning)
+                for warning in report.get("warnings") or []
+                if any(f"'{name}'" in str(warning) for name in quoted if name)
+            ]
         errors = [str(error) for error in report.get("errors") or []]
         checks.append(
             Check(
@@ -1160,6 +1227,7 @@ def doctor(
     )
 
     checks.extend(_rclone_checks(config, runner, runtime_dir))
+    checks.extend(app_discovery_checks(root))
     udevmon_found, udevmon_actions = udevmon_checks(config, runner)
     checks.extend(udevmon_found)
     checks.append(

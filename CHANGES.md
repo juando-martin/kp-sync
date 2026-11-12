@@ -29,10 +29,20 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Added
 
+- `[apps.NAME] discover = false`: the profile counts only the
+  application instances it started itself. With several profiles on one
+  machine, each used to count any running KeePassXC as its own (whatever
+  database it had open), which kept the other profiles' runtime hubs and
+  daemons alive; set it in profiles that never use the desktop
+  application, such as a test profile. `doctor` warns when several
+  profiles follow the same application. A table for a predefined
+  application (`[apps.keepassxc]`) now changes only the keys it sets.
 - `doctor` checks udevmon: its daemon runs the installed version, the
   configuration loads (warnings about kp-sync's entries are shown), each
   of this profile's drive actions runs this kp-sync, and their last runs
-  since udevmon started succeeded.
+  since udevmon started succeeded. With udevmon 0.10.0 it picks the
+  warnings about kp-sync's entries by their source file instead of by
+  name.
 
 - USB sticks without a serial number can be key drives. udev reports
   them as `VENDOR_MODEL-0:0`, whose `:` kp-sync refused before ("invalid
