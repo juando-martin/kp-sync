@@ -162,8 +162,14 @@ history, publishes the history and fills the other places.
 3. Put the file in one place: the hub path on a laptop with a persistent
    hub, or the new cloud folder
    (`rclone copyto work.kdbx GoogleDrive:kp-work/pass.kdbx`).
-4. `kp-sync --profile beta-work sync`: with no history and one copy, it
-   becomes the first version; empty places are filled as they are reached.
+4. `kp-sync --profile beta-work sync` on a terminal: with no history and
+   one copy, it asks whether to record that copy as the first version,
+   naming the history folders it found empty (answer no if the database
+   already has a history, for example under another folder name); empty
+   places are then filled as they are reached. It does this only while
+   the cloud is reachable (a profile without a cloud needs a writable key
+   drive plugged in); without a terminal the question waits for
+   `kp-sync resolve`.
 5. Continue with "Setting up another machine" (units, `drive-setup`,
    alias).
 

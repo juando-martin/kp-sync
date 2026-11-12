@@ -3127,6 +3127,92 @@ class SyncEngine:
             output_key_file,
         )
 
+    def _first_version_blocker(self, state: HistoryState) -> str | None:
+        """Why history might exist out of sight, or None.
+
+        See "Unknown copies" in the history design chapter: only a
+        reached, empty cloud history store (or, without one, an
+        attached drive's) proves the database is new.
+        """
+        if state.versions:
+            return "history already exists"
+        baseline = getattr(self, "_baseline", None)
+        if baseline is None:
+            return "the shared history was not read"
+        reached = {store.name for store in baseline.available}
+        if any(baseline.snapshots.get(name) is not None for name in reached):
+            return "a history store already holds history"
+        clouds = [store for store in baseline.stores if store.cloud]
+        if clouds:
+            unreached = sorted(
+                store.name for store in clouds if store.name not in reached
+            )
+            if unreached:
+                return (
+                    "the cloud history (" + ", ".join(unreached) + ") "
+                    "cannot be reached now, so history kept there cannot "
+                    "be ruled out"
+                )
+            return None
+        if not any(not store.cloud for store in baseline.available):
+            return (
+                "no history store was reached; plug in a writable key "
+                "drive (there is no cloud history store)"
+            )
+        return None
+
+    def _first_version(self, source: Observation, state: HistoryState):
+        """Record a lone copy as the first version, if it is safe."""
+
+        def wait(reason):
+            return (None, (), reason, "sync", None, None)
+
+        blocker = self._first_version_blocker(state)
+        if blocker is not None:
+            return wait(
+                "no history yet, so this copy could become the first "
+                f"version, but {blocker}"
+            )
+        password, key_file = self._request_credentials()
+        if password is None or key_file is None:
+            return wait(
+                "the first version needs the password and a readable key "
+                "file; copies were left unchanged"
+            )
+        try:
+            verification = verify_candidate(
+                source.local_path,
+                password=password,
+                key_file=key_file,
+                require_keepassxc=True,
+                max_entry_drop=self.config.verify["max_entry_drop"],
+                min_entry_drop=self.config.verify["min_entry_drop"],
+            )
+        except VerificationError as exc:
+            return wait(f"the copy cannot become the first version: {exc}")
+        if not verification.verified:
+            return wait(
+                "the copy cannot become the first version yet: "
+                + "; ".join(verification.pending_reasons)
+            )
+        # Name the folders found empty: a mistyped [baseline] dir would
+        # otherwise make an existing database look new.
+        checked = ", ".join(
+            _store_location(store) for store in self._baseline.available
+        )
+        answer = self.ui.confirm(
+            f"No history was found in {checked}. Record the copy in "
+            f"{source.identity} (version {source.sha256[:12]}) as the "
+            "first version? Answer no if this database already has a "
+            "history, for example under another folder name.",
+            default=False,
+        )
+        if answer is not True:
+            return wait(
+                "the first version awaits confirmation (kp-sync resolve)"
+            )
+        return (source, (), None, "sync", password, key_file)
+
     def _resolve_unknown_copies(
         self,
         temporary: Path,
@@ -3213,6 +3299,13 @@ class SyncEngine:
             item.sha256: (item, observation) for item, observation in distinct
         }
         if not unique_inputs:
+            if (
+                first_run
+                and source_override is None
+                and source_observation is not None
+            ):
+                # No history and one content: the first version.
+                return self._first_version(source_observation, state)
             return (
                 source_override,
                 (current,) if current else (),
@@ -4711,6 +4804,20 @@ def _readable_age(value: object) -> str:
     if seconds < 86400:
         return f"{seconds // 3600}h ago"
     return f"{seconds // 86400}d ago"
+
+
+def _store_location(store) -> str:
+    """Where a history store keeps its history, for messages."""
+    remote_path = getattr(
+        getattr(store, "endpoint", None), "remote_path", None
+    )
+    if getattr(store, "cloud", False) and remote_path is not None:
+        try:
+            return str(remote_path(store.directory))
+        except (AttributeError, TypeError, ValueError):
+            pass
+    root = getattr(store, "root", None)
+    return str(root) if root is not None else str(store.name)
 
 
 def _merge_input_key(

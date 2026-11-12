@@ -605,7 +605,20 @@ that host too.
      it.
    **Unknown copies** (`new`: a drive never seen, or seen before its
    version was pruned; also the very first run, with no history at all). If
-   all copies are identical, record them as the first version. Otherwise
+   all copies are identical, record them as the first version, but only
+   when no history can exist out of sight: no history in the runtime
+   cache or any store reached; every cloud history store configured was
+   reached during this run and found empty (unreachable cloud: defer,
+   since kp-sync publishes its history there whenever it can, so only a
+   reached, empty cloud proves the database is new); without a cloud
+   store, at least one attached writable drive's history store was read
+   and found empty. The copy may be in the hub, on a drive or in the
+   cloud folder. It is opened with the password and key file
+   (`keepassxc-cli`), and the user confirms ("Record this copy as the
+   first version?", safe answer: wait); without a UI the decision stays
+   pending for `kp-sync resolve`. The question names the history folders
+   found empty, since a mistyped `[baseline] dir` would otherwise make an
+   existing database look new and start a second history. Otherwise
    the `new` copy is compared with the current version entry by entry
    (needs the password; left pending if not available):
    - it is **outdated** if every entry in it is equal to or older (by

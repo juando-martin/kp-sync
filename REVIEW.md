@@ -76,19 +76,20 @@ Remaining acceptance gaps belong in PLAN.
 
 ## Open findings
 
-- **F13 (Confirmed, documentation vs. engine): a first sync does not
-  adopt a lone copy.** `examples/README.md` ("Starting a new database or
-  adopting an existing one", step 4) says that with no history and one
-  copy, the first sync makes it the first version, the copy being in the
-  hub or in the new cloud folder. The engine instead defers with "no
-  distinct unknown copy is available" (`_resolve_unknown_copies` in
-  `engine.py`: on a first run the hub's copy is the source and is
-  excluded from the distinct inputs, and a cloud copy has no local path
-  and is never an input). Seen 2026-11-12 with a fresh profile and
-  either placement, the password cached. Either the engine should record
-  a lone copy as the first version (an owner decision: it is an
-  unknown-copy safeguard) or the README should describe how a first
-  version is made.
+- **F14 (Confirmed, behaviour vs. documentation): an empty cloud folder
+  is never filled.** A cloud remote whose database file is absent raises
+  `EndpointMissing`, a kind of `EndpointUnavailable`, so the engine
+  skips it as unreachable, while an attached drive without a database
+  raises `EndpointAbsent` and receives the current version. A database
+  started in the hub (or adopted from a drive) therefore never reaches a
+  new cloud folder by itself, although "Starting a new database" in
+  `examples/README.md` says empty places are filled as they are reached;
+  the history is published there, only the database is not. Seen
+  2026-11-12 in the PLAN 15 live test (`doctor`'s probe fails until the
+  file is copied by hand). Filling it would need a rule for when an
+  absent cloud file is safe to create (an owner decision: it may also
+  mean a wrong remote path), e.g. only when its history store was
+  reached and holds this history.
 
 Add a code-review finding here (most important first, with
 **Confirmed** if reproduced or traced end to end, **Plausible** if it

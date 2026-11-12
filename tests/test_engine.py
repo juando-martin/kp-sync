@@ -1809,6 +1809,119 @@ class EngineTest(unittest.TestCase):
                 merged.entries[0].url, "https://new-key.example.test"
             )
 
+    def _first_version_engine(self, stores, confirm=True, password=None):
+        """A hub holding the only database; nothing else, no history."""
+        from tests.test_baseline import FakeStore
+
+        key_file = self.root / "first.keyx"
+        key_file.write_bytes(b"first-version key file")
+        create_database(
+            str(self.hub_path), password="test-password", keyfile=str(key_file)
+        )
+        test = self
+
+        class Credentials:
+            def cached_password(self):
+                return password or "test-password"
+
+            def password(self, ui):
+                return password or "test-password"
+
+            def key_file(self, ui):
+                return key_file
+
+            def cache_password(self, value):
+                return None
+
+        built = []
+        for kind in stores:
+            if kind == "cloud":
+                built.append(FakeStore(self.root / "history-cloud"))
+            elif kind == "offline":
+                store = FakeStore(self.root / "history-offline")
+                store.online = False
+                built.append(store)
+            elif kind == "drive":
+                built.append(
+                    FakeStore(
+                        self.root / "history-drive",
+                        name="drive:synthetic",
+                        cloud=False,
+                    )
+                )
+        ui = FakeUI(confirmations=(confirm,))
+        engine = SyncEngine(
+            replace(test.config, key_file=key_file),
+            (self.endpoint_a,),
+            run_directory=self.run_dir,
+            baseline_stores=tuple(built),
+            ui=ui,
+            credentials=Credentials(),
+        )
+        return engine, ui, built
+
+    def _questions(self, ui):
+        return [payload for event, payload in ui.events if event == "confirm"]
+
+    def test_first_version_from_a_lone_copy_with_an_empty_cloud(self):
+        engine, ui, (cloud,) = self._first_version_engine(["cloud"])
+        result = engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+        (question,) = self._questions(ui)
+        self.assertIn("first version", str(question))
+        # The question names the history folder it found empty.
+        self.assertIn(str(cloud.root), str(question))
+        state = HistoryState.load(self.run_dir / "state.json")
+        version = state.versions[state.copies[engine.hub_identity].version]
+        self.assertEqual(version.parents, ())
+        # And the cloud history now holds it.
+        published = HistoryState.load(cloud.root / "state.json")
+        self.assertEqual(set(published.versions), set(state.versions))
+
+    def test_first_version_waits_for_the_users_answer(self):
+        before = self.hub_path
+        engine, ui, _ = self._first_version_engine(["cloud"], confirm=False)
+        result = engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertIn("awaits confirmation", result.pending)
+        self.assertEqual(
+            HistoryState.load(self.run_dir / "state.json").versions, {}
+        )
+        self.assertFalse((self.root / "history-cloud/state.json").exists())
+        self.assertTrue(before.exists())
+
+    def test_first_version_refused_without_a_reached_cloud(self):
+        engine, ui, _ = self._first_version_engine(["offline", "drive"])
+        result = engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertIn("cloud history", result.pending)
+        self.assertIn("cannot be reached", result.pending)
+        self.assertEqual(self._questions(ui), [])
+        self.assertEqual(
+            HistoryState.load(self.run_dir / "state.json").versions, {}
+        )
+
+    def test_first_version_without_cloud_needs_an_attached_drive(self):
+        engine, ui, _ = self._first_version_engine([])
+        result = engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertIn("plug in a writable key drive", result.pending)
+        engine, ui, _ = self._first_version_engine(["drive"])
+        result = engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+
+    def test_first_version_needs_the_right_password(self):
+        engine, ui, _ = self._first_version_engine(
+            ["cloud"], password="wrong-password"
+        )
+        result = engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertIn("cannot become the first version", result.pending)
+        self.assertEqual(self._questions(ui), [])
+        self.assertEqual(
+            HistoryState.load(self.run_dir / "state.json").versions, {}
+        )
+
     def test_first_run_reviews_differing_unknown_copies(self):
         class TestCredentials:
             def __init__(self, key_file):

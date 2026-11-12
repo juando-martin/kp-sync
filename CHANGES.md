@@ -73,6 +73,13 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- A first sync records a lone database copy as the first version, as
+  "Starting a new database" in `examples/README.md` describes; before,
+  it waited with "no distinct unknown copy is available". It does so only
+  while the cloud history can be reached and is empty (without a cloud,
+  with a writable key drive plugged in), after opening the copy with the
+  password, and only when you confirm; the question names the history
+  folders it found empty.
 - `doctor` printed its warnings as `WARNING: WARNING: ...`.
 
 ## 0.6.0 (2026-11-11)

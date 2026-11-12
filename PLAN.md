@@ -135,6 +135,16 @@ since design chapters refer to them; released items keep one line.
     device enabled, attached) and `doctor`, all as designed. It also
     showed REVIEW F12.
 
+15. **First version from a lone copy (was REVIEW F13).** Implemented,
+    not yet released; live 2026-11-12 (a temporary profile: the question
+    named the empty history folder, the copy became the first version,
+    then `kp-sync setup` ran green once the cloud file was copied by
+    hand, see REVIEW F14); approved 2026-11-12 (rules in "Unknown copies", history chapter): with no
+    history anywhere, identical copies become the first version only
+    when every cloud history store was reached and found empty (or,
+    without a cloud store, an attached drive's), after opening them
+    with the password and the user's confirmation. Small to medium.
+
 ## Deferred and supervised work
 
 - Old-script retirement on `alpha`: compare feature parity, then obtain
