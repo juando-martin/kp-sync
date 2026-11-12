@@ -20,6 +20,7 @@ from kp_sync.daemon.protocol import (
 )
 from kp_sync.paths import ensure_run_dir
 from kp_sync.ui.factory import create_ui
+from kp_sync import log
 from kp_sync.log import logged
 
 
@@ -201,7 +202,11 @@ class Client:
             :exc:`kp_sync.daemon.protocol.ProtocolError`:
                 Malformed reply.
         """
-        for attempt in range(2):
+        debugged = log.debug_enabled() and "debug" not in fields
+        if debugged:
+            fields = {**fields, "debug": True}
+        # Two connection attempts, plus one repeat without "debug".
+        for attempt in range(3):
             try:
                 return self._request_once(
                     command,
@@ -210,6 +215,19 @@ class Client:
                     activate=activate,
                     **fields,
                 )
+            except ClientError as exc:
+                # A daemon from before per-request debugging refuses
+                # the field before doing anything: repeat without it.
+                if not (debugged and str(exc) == "unknown request field"):
+                    raise
+                fields = {k: v for k, v in fields.items() if k != "debug"}
+                debugged = False
+                log.debug(
+                    "this daemon predates per-request debugging, so its "
+                    "work is not debugged; restart it on this release, or "
+                    "run kp-sync daemon --debug (see kp-sync(1))"
+                )
+                continue
             except (EOFError, ConnectionResetError, BrokenPipeError) as exc:
                 if (
                     attempt
@@ -260,6 +278,11 @@ class Client:
                             "answer": answer,
                         }
                     )
+                elif reply.get("type") == "log":
+                    line = reply.get("message")
+                    if not fields.get("debug") or not isinstance(line, str):
+                        raise ProtocolError("unexpected daemon log line")
+                    log.relayed(line)
                 elif reply.get("type") == "error":
                     raise ClientError(
                         reply.get("message", "daemon request failed")

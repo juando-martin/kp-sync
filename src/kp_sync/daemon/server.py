@@ -51,6 +51,7 @@ from kp_sync.drives import (
 from kp_sync.engine import SyncEngine, endpoints_from_config
 from kp_sync.endpoints.base import EndpointChanged
 from kp_sync.endpoints.file import _fsync_directory, _rename_noreplace
+from kp_sync import log
 from kp_sync.log import debug, error, info, logged, set_log_file
 from kp_sync.lock import file_lock
 from kp_sync.paths import ensure_private_directory, ensure_run_dir
@@ -326,6 +327,7 @@ class Controller:
         )
         self.queued_sync = None
         self.queued_request: dict = {}
+        self.queued_debug: list = []
         self.inflight = 0
         self.last_written = file_hash(config.hub)
         # Hub hash a failed run left; not re-triggered until it changes.
@@ -655,7 +657,9 @@ class Controller:
             or request.get("ui") == "tty"
             or request.get("command") == "restore"
         ):
-            return self.pool.submit(self.sync, request, connection)
+            return self.pool.submit(
+                log.carried(self.sync), request, connection
+            )
         request = dict(request or {})
         with self.guard:
             if self.queued_sync is not None:
@@ -667,11 +671,19 @@ class Controller:
                     if "ui" in request:
                         queued["ui"] = request["ui"]
                 joined = self.queued_sync
+                # A debugged request joining the run is debugged in it.
+                self.queued_debug.extend(
+                    request
+                    for request in log.current_requests()
+                    if request not in self.queued_debug
+                )
             else:
                 joined = None
                 future = concurrent.futures.Future()
                 self.queued_sync = future
                 self.queued_request = request
+                listeners = list(log.current_requests())
+                self.queued_debug = listeners
         if joined is not None:
             debug("sync request joined the already queued run")
             return joined
@@ -685,7 +697,7 @@ class Controller:
                 error(f"daemon sync failed: {exc}")
                 future.set_exception(exc)
 
-        task = self.pool.submit(execute)
+        task = self.pool.submit(log.run_for, listeners, execute)
         debug(
             "sync queued"
             + (f" for {request['command']}" if "command" in request else "")
@@ -1595,7 +1607,7 @@ class Controller:
             if retry is not None and (retry is True or now < retry):
                 continue
             self.closing_sessions[record.id] = True
-            self.requests.submit(self._close_dead_session, record)
+            self.requests.submit(log.carried(self._close_dead_session), record)
         for session_id in set(self.closing_sessions) - {
             record.id for record in records
         }:
@@ -1923,6 +1935,7 @@ class Server:
         self.stop_event = threading.Event()
         self.clients = set()
         self.clients_lock = threading.Lock()
+        self.request_numbers = itertools.count(1)
         self.slots = threading.BoundedSemaphore(32)
 
     def listen(self):
@@ -2033,19 +2046,42 @@ class Server:
         owner = str(id(connection))
         with self.clients_lock:
             self.clients.add(sock)
+        traced = None
+        token = None
         try:
             while not self.stop_event.is_set():
                 request = validate_request(connection.receive())
                 for key, value in request.get("environment", {}).items():
                     os.environ[key] = value
                 sock.settimeout(None)
-                if not request.get("wait", True):
+                waiting = request.get("wait", True)
+                if request.get("debug"):
+                    # Debug this request only: its lines go to the
+                    # journal tagged, and to a waiting client.
+                    traced = log.RequestDebug(
+                        next(self.request_numbers),
+                        (
+                            (
+                                lambda line: connection.send(
+                                    {"type": "log", "message": line}
+                                )
+                            )
+                            if waiting
+                            else None
+                        ),
+                    )
+                    token = log.set_requests([traced])
+                    debug(f"request {request['command']} (debugged)")
+                if not waiting:
                     if request.get("ui") == "tty":
                         raise ProtocolError(
                             "terminal UI requires a waiting client"
                         )
                     future = self.controller.requests.submit(
-                        self.controller.handle, request, None, owner
+                        log.carried(self.controller.handle),
+                        request,
+                        None,
+                        owner,
                     )
                     future.add_done_callback(self._report_background_error)
                     connection.send(
@@ -2053,7 +2089,12 @@ class Server:
                     )
                     break
                 result = self.controller.handle(request, connection, owner)
+                if traced is not None:
+                    traced.close()
                 connection.send({"type": "result", "result": result})
+                if token is not None:
+                    log.reset_requests(token)
+                    traced = token = None
         except EOFError:
             pass
         except (
@@ -2063,6 +2104,8 @@ class Server:
             concurrent.futures.CancelledError,
         ) as exc:
             error(f"daemon request failed: {exc}")
+            if traced is not None:
+                traced.close()
             try:
                 connection.send({"type": "error", "message": str(exc)})
             except OSError:
@@ -2073,6 +2116,8 @@ class Server:
                 f"daemon request failed unexpectedly: {type(exc).__name__}: "
                 f"{exc}"
             )
+            if traced is not None:
+                traced.close()
             try:
                 connection.send(
                     {
@@ -2085,6 +2130,10 @@ class Server:
             except OSError:
                 pass
         finally:
+            if traced is not None:
+                traced.close()
+            if token is not None:
+                log.reset_requests(token)
             self.controller.disconnect(owner)
             with self.clients_lock:
                 self.clients.discard(sock)

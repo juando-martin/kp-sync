@@ -260,9 +260,19 @@ it is handled.
   option names, since their text can quote database content. It
   replaces `KEEPASSDB_DEBUG`. Logging never carries passwords, stdin or
   command output, so secrets belong in files or stdin, never in
-  configured arguments. A client's
-  `--debug` does not reach the daemon (the client prints a `DEBUG:` note
-  saying so before a daemon request); debug a daemon by running
+  configured arguments. A client's `--debug` also debugs its request in
+  the daemon (PLAN 8): the request carries `"debug": true`, and every
+  `DEBUG:` line written while the daemon works for it (its handling,
+  and a sync run it starts, waits for or joins) goes to the journal
+  tagged `[rN]` with the request's number, and, for a waiting client, to
+  its terminal as `log` messages. A run shared by several requests is
+  debugged if any of them asked, and its lines go to each of them;
+  concurrent requests without `--debug` add no `DEBUG:` lines. The flag
+  is a per-request context (`contextvars`) carried into the threads that
+  work for the request; relaying stops when the request's reply is
+  sent. A daemon from before PLAN 8 refuses the field: the client then
+  repeats the request without it and prints a `DEBUG:` note that the
+  daemon is not debugged. A whole daemon is still debugged by running
   `kp-sync daemon --debug` with the service stopped, or by setting
   `KP_SYNC_DEBUG=1` on its unit. `daemon --foreground` is accepted for
   compatibility and the client's fallback start: the daemon never

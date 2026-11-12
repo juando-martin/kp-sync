@@ -16,6 +16,10 @@ command is a short client that sends it a request over a Unix socket.
   JSON lines with a protocol version and a small fixed set of requests
   (`sync`, `attach`, `detach`, `run`, `up`, `down`, `eject`, `lease`,
   `release`, `status`, `resolve`, `restore`, `access-op`, `ui-reply`).
+  Any request may carry `"debug": true` (a client's `--debug`; see
+  Logging in the architecture chapter); a waiting client then also
+  receives `{"type": "log", "message": "DEBUG: ..."}` lines before its
+  reply.
   Each message is bounded to 1 MiB; unexpected fields, non-finite
   JSON numbers and invalid argument shapes are rejected. A client of
   another version is refused with a

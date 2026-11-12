@@ -176,6 +176,7 @@ def validate_request(message: dict) -> dict:
         "source_kind",
         "source_value",
         "restore_mode",
+        "debug",
     }
     if set(message) - allowed:
         raise ProtocolError("unknown request field")
@@ -204,7 +205,7 @@ def validate_request(message: dict) -> dict:
         for field, commands in specific.items()
     ):
         raise ProtocolError("field is not valid for this request")
-    for flag in ("wait", "dry_run", "interactive"):
+    for flag in ("wait", "dry_run", "interactive", "debug"):
         if flag in message and type(message[flag]) is not bool:
             raise ProtocolError(f"{flag} must be boolean")
     ui = message.get("ui", "none")

@@ -8,10 +8,13 @@ routine diagnostics with the same ``INFO:`` prefix; an interactive
 terminal command hides them unless ``--verbose`` or debugging is on,
 while the daemon, hooks and non-terminal callers always write them.
 ``debug`` explains decisions with a ``DEBUG:`` prefix and is written
-only with ``--debug`` or ``KP_SYNC_DEBUG``. No kind ever carries
-passwords, command argument lists or command output.
+only with ``--debug`` or ``KP_SYNC_DEBUG``, or in the daemon while it
+works for a request that asked for it (``RequestDebug``). No kind ever
+carries passwords, command argument lists or command output.
 """
 
+import contextvars
+import functools
 import shlex
 import sys
 import os
@@ -28,6 +31,84 @@ _debug = False
 
 DEBUG_VARIABLE = "KP_SYNC_DEBUG"
 """Environment variable that enables debug messages when set."""
+
+RELAY_LIMIT = 16384
+"""Longest debug line relayed to a client, in characters."""
+
+
+class RequestDebug:
+    """A daemon request whose ``DEBUG:`` lines are wanted.
+
+    Lines go to the journal tagged ``[rN]`` and, with ``relay``, to the
+    waiting client. ``close`` stops relaying before the reply is sent.
+    """
+
+    def __init__(self, number: int, relay=None):
+        self.number = number
+        self._relay = relay
+        self._lock = threading.Lock()
+        self.closed = False
+
+    def send(self, line: str) -> None:
+        """Relay one line; a client that has gone stops relaying."""
+        with self._lock:
+            if self.closed or self._relay is None:
+                return
+            try:
+                self._relay(line[:RELAY_LIMIT])
+            except Exception:
+                self._relay = None
+
+    def close(self) -> None:
+        """Stop relaying (the request's reply is about to be sent)."""
+        with self._lock:
+            self.closed = True
+
+
+# The debugged requests the current context works for. A list, so a
+# request joining a queued sync run can add itself to the run's list.
+_requests: contextvars.ContextVar[list] = contextvars.ContextVar(
+    "kp_sync_debug_requests", default=[]
+)
+
+
+def current_requests() -> list:
+    """The debugged requests this context works for (shared list)."""
+    return _requests.get()
+
+
+def set_requests(requests: list) -> contextvars.Token:
+    """Work for ``requests`` in this context; undo with ``reset``."""
+    return _requests.set(requests)
+
+
+def reset_requests(token: contextvars.Token) -> None:
+    """Undo ``set_requests``."""
+    _requests.reset(token)
+
+
+def run_for(requests: list, function, *args, **kwargs):
+    """Run ``function`` in a copy of this context working for
+    ``requests``; pass it to a thread pool to carry debugging along."""
+
+    def run():
+        _requests.set(requests)
+        return function(*args, **kwargs)
+
+    return contextvars.copy_context().run(run)
+
+
+def carried(function):
+    """Bind ``function`` to a copy of the current context, so a thread
+    pool runs it for the same debugged requests: call this in the
+    submitting thread (``pool.submit(log.carried(fn), ...)``)."""
+    return functools.partial(contextvars.copy_context().run, function)
+
+
+def _active() -> list:
+    return [
+        request for request in tuple(_requests.get()) if not request.closed
+    ]
 
 
 def debug_requested(environ: Mapping[str, str] | None = None) -> bool:
@@ -76,7 +157,7 @@ def restore_settings(saved: tuple[bool, bool]) -> None:
 
 def debug_enabled() -> bool:
     """Return whether ``debug`` messages are currently written."""
-    return _debug
+    return _debug or bool(_active())
 
 
 def set_log_file(path: Path | None) -> None:
@@ -148,9 +229,23 @@ def detail(message: str, *, stream: TextIO | None = None) -> None:
 
 
 def debug(message: str, *, stream: TextIO | None = None) -> None:
-    """Write a DEBUG message when debugging is enabled."""
-    if _debug:
-        _write(f"DEBUG: {message}", stream)
+    """Write a DEBUG message when debugging is enabled.
+
+    In the daemon, a message written for debugged requests is tagged
+    with their numbers and relayed to their waiting clients.
+    """
+    active = _active()
+    if not (_debug or active):
+        return
+    tags = "".join(f"[r{request.number}]" for request in active)
+    _write(f"DEBUG: {tags + ' ' if tags else ''}{message}", stream)
+    for request in active:
+        request.send(f"DEBUG: {message}")
+
+
+def relayed(line: str) -> None:
+    """Write a debug line the daemon relayed to this client."""
+    _write(line, None)
 
 
 def debug_command(argv, *, hide_text: bool = False) -> None:
@@ -160,7 +255,7 @@ def debug_command(argv, *, hide_text: bool = False) -> None:
     program and its ``--option`` names are shown; use it for dialogs
     and notifications, whose text can quote database content.
     """
-    if not _debug:
+    if not debug_enabled():
         return
     words = [str(arg) for arg in argv]
     if hide_text and words:

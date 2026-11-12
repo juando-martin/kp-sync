@@ -719,6 +719,97 @@ class DaemonTest(unittest.TestCase):
         self.assertTrue(saved)
         self.assertTrue(opened)
 
+    def test_debugged_request_joining_a_queued_run_gets_its_lines(self):
+        from kp_sync import log
+
+        controller = self.controller()
+        started, go = threading.Event(), threading.Event()
+
+        def sync(request, connection=None, queued=None):
+            started.set()
+            go.wait(5)
+            log.debug("inside the shared run")
+            return {"action": "synced"}
+
+        relayed = []
+        with patch.object(controller, "sync", side_effect=sync):
+            first = controller.queue_sync({"command": "sync"})
+            started.wait(5)
+            token = log.set_requests([log.RequestDebug(3, relayed.append)])
+            try:
+                joined = controller.queue_sync({"command": "sync"})
+            finally:
+                log.reset_requests(token)
+            self.assertIs(joined, first)
+            go.set()
+            self.assertEqual(first.result(5), {"action": "synced"})
+        self.assertEqual(
+            relayed,
+            [
+                "DEBUG: sync request joined the already queued run",
+                "DEBUG: inside the shared run",
+            ],
+        )
+
+    def test_client_prints_relayed_lines_and_falls_back_for_old_daemons(self):
+        from kp_sync import log
+        from kp_sync.daemon.client import Client
+
+        def daemon(replies):
+            a, b = socket.socketpair()
+            server, client = Connection(a), Connection(b)
+            seen = []
+
+            def serve():
+                seen.append(server.receive())
+                for reply in replies:
+                    server.send(reply)
+                server.close()
+
+            threading.Thread(target=serve, daemon=True).start()
+            return client, seen
+
+        result = {"type": "result", "result": {"action": "unchanged"}}
+        new, new_seen = daemon(
+            [{"type": "log", "message": "DEBUG: from the daemon"}, result]
+        )
+        old, old_seen = daemon(
+            [{"type": "error", "message": "unknown request field"}]
+        )
+        retry, retry_seen = daemon([result])
+        saved = log.settings()
+        log.configure(debug=True, environ={})
+        try:
+            client = Client(self.config)
+            stderr = io.StringIO()
+            with (
+                patch.object(client, "connect", side_effect=[new]),
+                contextlib.redirect_stderr(stderr),
+            ):
+                self.assertEqual(
+                    client.request("sync", ui="none"), {"action": "unchanged"}
+                )
+            self.assertTrue(new_seen[0]["debug"])
+            self.assertIn("DEBUG: from the daemon", stderr.getvalue())
+            stderr = io.StringIO()
+            with (
+                patch.object(client, "connect", side_effect=[old, retry]),
+                contextlib.redirect_stderr(stderr),
+            ):
+                self.assertEqual(
+                    client.request("sync", ui="none"), {"action": "unchanged"}
+                )
+            self.assertTrue(old_seen[0]["debug"])
+            self.assertNotIn("debug", retry_seen[0])
+            self.assertIn("predates per-request debugging", stderr.getvalue())
+        finally:
+            log.restore_settings(saved)
+        # A log line nobody asked for is a protocol error.
+        stray, _ = daemon([{"type": "log", "message": "DEBUG: x"}, result])
+        with patch.object(client, "connect", side_effect=[stray]):
+            with self.assertRaises(ProtocolError):
+                client.request("sync", ui="none")
+
     def test_terminal_secret_values_are_masked_and_slot_is_released(self):
         a, b = socket.socketpair()
         server_connection, client_connection = Connection(a), Connection(b)

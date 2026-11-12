@@ -65,12 +65,14 @@ since design chapters refer to them; released items keep one line.
    checked once per attachment; Baseline store).
 7. **Pendrive setup (`kp-sync drive-setup`).** Released in 0.4.0; it
    fills an empty drive since 0.5.0.
-8. **Debugging a running daemon for one request.** A client's `--debug`
-   asks the daemon to log `DEBUG:` lines for that request only, in the
-   journal (today it prints a note that the daemon is not affected).
-   Needs a protocol field and a per-request log level in the daemon;
-   relaying the lines to the client's terminal is a further option.
-   Medium.
+8. **Debugging a running daemon for one request.** Implemented, not
+    yet released; live-tested 2026-11-12 with `kp-test` (relayed lines,
+    `[rN]` tags, no lines for plain requests, fallback against a 0.6.0
+    daemon). Rules in Logging, architecture chapter: a client's
+    `--debug` sends `"debug": true`; the daemon writes that request's
+    `DEBUG:` lines to the journal tagged `[rN]` and relays them to a
+    waiting client's terminal; older daemons refuse the field and the
+    client retries without it. Medium.
 9. **Idle sync while offline.** Released in 0.5.1 (`idle.py`, `sync
    --idle`; "Idle sync while offline" in Lifecycle).
 10. **`kp-sync drive-retire DRIVE`.** Released in 0.5.0

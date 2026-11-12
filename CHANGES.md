@@ -37,6 +37,14 @@ hold the details; design decisions live in the `design/` chapters.
   application, such as a test profile. `doctor` warns when several
   profiles follow the same application. A table for a predefined
   application (`[apps.keepassxc]`) now changes only the keys it sets.
+  Earlier releases refuse a profile with `discover`, so remove it before
+  going back to one.
+- `kp-sync --debug COMMAND` also debugs that request in the running
+  daemon: its `DEBUG:` lines appear in your terminal (for commands that
+  wait for their result) and in the journal, tagged `[rN]` per request;
+  other requests at the same time are not affected. Before, `--debug`
+  only reached the client. With a daemon from an earlier release the
+  client says so and carries on.
 - `doctor` checks udevmon: its daemon runs the installed version, the
   configuration loads (warnings about kp-sync's entries are shown), each
   of this profile's drive actions runs this kp-sync, and their last runs
