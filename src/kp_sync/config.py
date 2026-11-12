@@ -904,7 +904,12 @@ def _validate_values(
         if not isinstance(identity, str) or not _DRIVE_IDENTITY.fullmatch(
             identity
         ):
-            raise ConfigError(f"invalid drives.aliases identity: {identity!r}")
+            from kp_sync.drives import identity_hint
+
+            raise ConfigError(
+                f"invalid drives.aliases identity: {identity!r}"
+                + identity_hint(identity)
+            )
         if (
             not isinstance(alias, str)
             or not alias.strip()

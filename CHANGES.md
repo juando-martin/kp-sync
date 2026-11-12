@@ -41,7 +41,8 @@ hold the details; design decisions live in the `design/` chapters.
   (`_VENDOR_USB-0%3A0:D676-A452`); other serials are unchanged, and
   earlier releases read such identities in the shared history (but
   cannot attach such a stick). Use this form in `--drive-id`,
-  `drive-retire`, `--confirm` and `[drives.aliases]`. `drive-setup` warns
+  `drive-retire`, `--confirm` and `[drives.aliases]`; given the raw form
+  there, kp-sync names the encoded one. `drive-setup` warns
   about a stick without a serial: clones of it cannot be told apart, so
   format each one separately. A serial that already contains `%` gets a
   new identity, so such a drive shows up once as a new copy.

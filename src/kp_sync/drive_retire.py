@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable
 
 from kp_sync import udevmon
-from kp_sync.drives import DriveError, drive_identity
+from kp_sync.drives import DriveError, drive_identity, identity_hint
 
 _IDENTITY = re.compile(r"[^:/\\\x00]+:[A-Za-z0-9-]+\Z")
 
@@ -105,7 +105,7 @@ def resolve(
     if not candidates:
         raise DriveRetireError(
             f"{drive!r} is not a udevmon device, a drives.aliases name or a "
-            "SERIAL:FS_UUID identity"
+            f"SERIAL:FS_UUID identity{identity_hint(drive)}"
         )
     if len(candidates) > 1:
         raise DriveRetireError(

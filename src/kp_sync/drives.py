@@ -96,6 +96,24 @@ def raw_drive_identity(raw: str) -> str:
     return drive_identity(serial, fs_uuid)
 
 
+def identity_hint(text: object) -> str:
+    """Suggest the encoded form of a raw ``SERIAL:FS_UUID``, or ``""``.
+
+    For messages that refuse an identity typed as udevmon shows it,
+    such as ``_VENDOR_USB-0:0:UUID``.
+    """
+    if not isinstance(text, str):
+        return ""
+    raw = text.removeprefix("drive:")
+    try:
+        encoded = raw_drive_identity(raw)
+    except DriveError:
+        return ""
+    if encoded == raw:
+        return ""
+    return f"; write ':', '/', '\\' and '%' in the serial as %XX: {encoded}"
+
+
 def has_no_serial(serial: str) -> bool:
     """Whether a raw serial is udev's stand-in for a missing one."""
     return bool(_NO_SERIAL.fullmatch((serial or "").strip()))
@@ -271,7 +289,9 @@ def detach_drive(
 
 def _validate_identity(identity: str) -> str:
     if not isinstance(identity, str) or not _IDENTITY.fullmatch(identity):
-        raise DriveError(f"invalid drive identity: {identity!r}")
+        raise DriveError(
+            f"invalid drive identity: {identity!r}{identity_hint(identity)}"
+        )
     return identity
 
 

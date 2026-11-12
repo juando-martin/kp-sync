@@ -191,6 +191,17 @@ class DriveTest(unittest.TestCase):
                     drive_identity(serial, fs_uuid)
         with self.assertRaises(DriveError):
             raw_drive_identity("no-separator")
+        # A raw identity typed where the encoded one is expected.
+        from kp_sync.drives import identity_hint, register_drive
+
+        self.assertIn(
+            "_VENDOR_USB-0%3A0:U-1", identity_hint("_VENDOR_USB-0:0:U-1")
+        )
+        self.assertEqual(identity_hint("SERIAL:U-1"), "")
+        self.assertEqual(identity_hint("not an identity"), "")
+        with tempfile.TemporaryDirectory() as name:
+            with self.assertRaisesRegex(DriveError, "%XX: _V-0%3A0:U-1"):
+                register_drive(name, name, "_V-0:0:U-1")
         self.assertTrue(has_no_serial("_PHILIPS_USB-0:0"))
         self.assertTrue(has_no_serial("SanDisk_Cruzer-0:1"))
         self.assertFalse(has_no_serial("0123456789ABCDEF"))

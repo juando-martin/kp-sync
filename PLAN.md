@@ -7,8 +7,10 @@ Keep only current status, unfinished work and lessons with continuing value.
 
 ## Current status
 
-Release `v0.5.1` (2026-11-10) is current, deployed on the owner's two
-laptops (`alpha`, the main one, and `beta`). Phases 0-6, 8 and 9 of
+Release `v0.6.0` (2026-11-11, the first on PyPI) is current: `beta`
+runs it, `alpha` (the main laptop) still runs 0.5.0 until its update.
+`main` also holds the unreleased PLAN 13 (udevmon 0.9 interface) and 14
+(drive serials encoded), which need udevmon 0.9.0. Phases 0-6, 8 and 9 of
 "Implementation phases" in `design/development.md` are implemented,
 with the later post-release work: maintenance commands (`cleanup`,
 `repair-history`, `service`), cold offline pendrive startup, session
@@ -23,7 +25,7 @@ needs the owner's approval.
 | Core, merge, cloud and shared history | Synthetic regression and isolated cloud/exFAT acceptance passed |
 | Main laptop (`alpha`) daemon and desktop integration | Deployed; save propagation, physical drive cycles, launch, progress/Hide and the offline launch warning accepted |
 | Second laptop (`beta`, the owner's first) | Deployed (profile `beta`, persistent ZFS-encrypted hub); menu/login launch, edit propagation and the key drives accepted |
-| Key drives: setup, fill, decommissioning | Live `kp-test` cycles, also through udevmon with `udisksctl` plug/unplug |
+| Key drives: setup, fill, decommissioning | Live `kp-test` cycles, also through udevmon with `udisksctl` plug/unplug; with udevmon 0.9 (PLAN 13) and a stick without a serial (PLAN 14) through a private udevmon |
 | SSH sessions | Read-only refusal, read-write propagation/deletion, cleanup and confined self-test passed with test data |
 | kp-access and restore | Test-profile Windows save/END, SSH cleanup and restore preservation passed |
 | Production kp-access | BEGIN/open and save propagation accepted; final owner END cleanup and production restore not observed |

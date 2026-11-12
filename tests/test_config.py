@@ -431,6 +431,14 @@ class ConfigTest(unittest.TestCase):
                             path,
                             environ={"HOME": name, "XDG_RUNTIME_DIR": name},
                         )
+            # Typed raw, as udevmon shows it: suggest the encoded form.
+            path.write_text('[drives.aliases]\n"_V_USB-0:0:UUID-1" = "x"\n')
+            with self.assertRaisesRegex(
+                ConfigError, "%XX: _V_USB-0%3A0:UUID-1"
+            ):
+                load_config(
+                    path, environ={"HOME": name, "XDG_RUNTIME_DIR": name}
+                )
 
     def test_negative_daemon_debounce_is_rejected(self):
         with tempfile.TemporaryDirectory() as name:

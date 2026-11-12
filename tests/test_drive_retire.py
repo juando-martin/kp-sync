@@ -347,6 +347,8 @@ class DriveRetireCommandTest(unittest.TestCase):
             resolved("Twin")
         with self.assertRaisesRegex(DriveRetireError, "not a udevmon"):
             resolved("nothing")
+        with self.assertRaisesRegex(DriveRetireError, "%XX: _V-0%3A0:U-9"):
+            resolved("_V-0:0:U-9")
         self.assertIsNone(resolved("SERIAL7:UUID-7").device)
 
     def test_udevmon_missing_or_too_old(self):
