@@ -40,7 +40,11 @@ jobs:
           sudo apt-get install -y python3-gi python3-pyudev python3-venv
           /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/udevmon"
           "$RUNNER_TEMP/udevmon/bin/pip" install 'udevmon>=0.9'
-          echo "$RUNNER_TEMP/udevmon/bin" >> "$GITHUB_PATH"
+          # Only the command: its bin directory also holds a python,
+          # which would replace the matrix version in later steps.
+          mkdir "$RUNNER_TEMP/udevmon-command"
+          ln -s "$RUNNER_TEMP/udevmon/bin/udevmon" "$RUNNER_TEMP/udevmon-command/"
+          echo "$RUNNER_TEMP/udevmon-command" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/udevmon/bin/udevmon" version
       - name: Style
         run: |
