@@ -53,7 +53,9 @@ Rules:
     this run's history, receives no publication and no database (its
     endpoint is skipped for the run, reported, without a pending
     decision): "LOCATION holds the history of another database: wrong
-    `remote` or `[baseline] dir`?". A store with this database's record
+    `remote` or `[baseline] dir`?". An endpoint left out this way (or
+    for its copy, below) is not re-checked before the run's writes,
+    and with `on_unavailable = "fail"` it stops the run instead. A store with this database's record
     needs no lineage test before an empty cloud folder is filled (PLAN
     16); one without a record keeps it.
   - *Two histories of one database* (the same UUID, no common version,

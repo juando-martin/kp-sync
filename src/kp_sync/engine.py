@@ -1039,6 +1039,7 @@ class SyncEngine:
         self._foreign_skipped: dict[str, str] = {}
         self._copy_failures: dict[str, str] = {}
         self._absent: set[str] = set()
+        self._left_out: set[str] = set()
         self._refilled: set[str] = set()
         # Versions whose lost base stopped this run publishing history.
         self._unpublished_lost: set[str] = set()
@@ -1661,6 +1662,9 @@ class SyncEngine:
             self._baseline.check(temporary, max_age=RECHECK_WINDOW)
             # The baseline check listed remotes; reuse it.
             for observation in observations:
+                if observation.identity in self._left_out:
+                    # Not read: its bytes are not this run's to check.
+                    continue
                 self._check_unchanged(observation, temporary, cached=True)
 
             if candidate_sha not in state.versions:
@@ -2011,6 +2015,8 @@ class SyncEngine:
         self._absent: set[str] = set()
         # Absent cloud copies that had a record: refilled with a notice.
         self._refilled: set[str] = set()
+        # Left out as another database's (PLAN 17): never targets.
+        self._left_out: set[str] = set()
         foreign_stores = {
             store.endpoint.identity: root
             for store in self._baseline.stores
@@ -2131,9 +2137,18 @@ class SyncEngine:
         """
         from kp_sync.log import info
 
-        info(f"{reason}; skipped")
         if pending:
             self._foreign_skipped[endpoint.identity] = reason
+        if endpoint.on_unavailable == "fail":
+            # Kept unchanged either way; a required endpoint stops the
+            # run, a copy keeping its decision.
+            if pending and not self._dry_run:
+                PendingStore(self.run_directory).save(
+                    f"foreign:{endpoint.identity}", reason, {}
+                )
+            raise SyncError(f"{reason}; not synchronized")
+        info(f"{reason}; skipped")
+        self._left_out.add(endpoint.identity)
         if not endpoint.optional:
             missing.append(endpoint.identity)
         observations.append(

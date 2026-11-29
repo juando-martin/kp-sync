@@ -270,6 +270,66 @@ class DatabaseIdentityTest(unittest.TestCase):
             PendingStore(engine.run_directory).load()["decisions"]
         )
 
+    def test_left_out_store_does_not_stop_a_commit(self):
+        # Its copy is left out unread; the check before the write must
+        # not take that copy for one that changed during the run.
+        self.learned()
+        self.foreign_drive_history()
+        drive = (self.mount / "pass.kdbx").read_bytes()
+        engine = self.engine("left", drive=True)
+        self.edit(engine.config.hub, username="left out")
+        result = engine.sync()
+        self.assertEqual(result.action, "committed")
+        self.assertEqual(result.restarted, 0)
+        self.assertIn("drive:serial:uuid", result.missing)
+        self.assertEqual(
+            self.cloud_db.read_bytes(), engine.config.hub.read_bytes()
+        )
+        self.assertEqual((self.mount / "pass.kdbx").read_bytes(), drive)
+
+    def test_store_of_another_database_fails_a_required_endpoint(self):
+        from kp_sync.engine import SyncError
+
+        self.learned()
+        self.foreign_drive_history()
+        drive = (self.mount / "pass.kdbx").read_bytes()
+        engine = self.engine(
+            "left", drive=True, drive_options={"on_unavailable": "fail"}
+        )
+        self.edit(engine.config.hub, username="required")
+        cloud = self.cloud_db.read_bytes()
+        with self.assertRaisesRegex(SyncError, "another database"):
+            engine.sync()
+        self.assertEqual(self.cloud_db.read_bytes(), cloud)
+        self.assertEqual((self.mount / "pass.kdbx").read_bytes(), drive)
+
+    def test_foreign_copy_fails_a_required_endpoint_and_stays_pending(self):
+        from kp_sync.engine import SyncError
+
+        self.learned()
+        shutil.copyfile(self.other_database(), self.cloud_db)
+        foreign = self.cloud_db.read_bytes()
+        engine = self.engine("left", cloud_options={"on_unavailable": "fail"})
+        with self.assertRaisesRegex(SyncError, "another database"):
+            engine.sync()
+        self.assertEqual(self.cloud_db.read_bytes(), foreign)
+        self.assertIn(
+            "foreign:cloud:fake",
+            PendingStore(engine.run_directory).load()["decisions"],
+        )
+
+    def test_left_out_foreign_copy_does_not_stop_a_commit(self):
+        engine = self.learned()
+        shutil.copyfile(self.other_database(), self.cloud_db)
+        foreign = self.cloud_db.read_bytes()
+        self.assertIn("another database", engine.sync().pending or "")
+        self.edit(engine.config.hub, username="left out")
+        result = engine.sync()
+        self.assertEqual(result.action, "committed")
+        self.assertEqual(result.restarted, 0)
+        self.assertIn("another database", result.pending or "")
+        self.assertEqual(self.cloud_db.read_bytes(), foreign)
+
     def test_changed_cloud_copy_of_another_database_is_skipped_pending(self):
         engine = self.learned()
         hub = engine.config.hub.read_bytes()

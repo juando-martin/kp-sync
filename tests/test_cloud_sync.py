@@ -245,6 +245,7 @@ class CloudSyncTest(unittest.TestCase):
         extra=(),
         remote="fake",
         cloud_options=None,
+        drive_options=None,
     ):
         home = self.root / host
         home.mkdir(exist_ok=True)
@@ -272,6 +273,7 @@ class CloudSyncTest(unittest.TestCase):
                 "pass.kdbx",
                 "serial:uuid",
                 identity_resolver=lambda mount: "serial:uuid",
+                **(drive_options or {}),
             )
             endpoints.append(pendrive)
             stores.append(DriveStore(pendrive, "kp-sync"))

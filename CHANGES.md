@@ -3,6 +3,20 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Fixed
+
+- A sync no longer fails with "copies kept changing during sync" when a
+  change must be written while an endpoint is left out as another
+  database's (its history store or its copy): the check before writing
+  took that unread copy for one that changed, and restarted until the
+  limit.
+- `on_unavailable = "fail"` now also stops the run when an endpoint is
+  left out as another database's; that endpoint is still neither read
+  nor written, and a copy of another database keeps its pending
+  decision.
+
 ## 0.7.0 (2026-11-29)
 
 ### Changed (needs udevmon 0.9.0)
