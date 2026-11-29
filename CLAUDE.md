@@ -216,6 +216,11 @@ architecture chapter).
   materialized by KeePassXC; real changes still require timestamp checks.
   This includes empty AutoType DefaultSequence and case-equivalent group
   boolean/null settings. Restore defers until changed/unknown copies sync.
+  A history records its database's root group UUID ("Database
+  identity"): another database's store is left out unread and
+  unpublished; a copy of another database opened with the password is
+  never merged or overwritten (remembered in `foreign-copies.json`,
+  pending); two histories of one database stop the run at load.
   Access END reacquires expired leases and retains unfinished uploads;
   upload creation and END cleanup share access-op.lock.
 - **Safety rules spread across sections**: verify without password walks

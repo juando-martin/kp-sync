@@ -141,7 +141,8 @@ class SetupHostTest(unittest.TestCase):
         statuses = {("sync", "--dry-run"): 4, ("sync",): 4}
         status, text = self.full(run=run)
         self.assertEqual(status, 0, text)
-        self.assertIn("Note: some copies are not reachable now.", text)
+        self.assertIn("Note: some copies are not reachable now (", text)
+        self.assertIn("`rclone mkdir REMOTE:PATH` first", text)
         self.assertEqual(self.ran[-1][-1], "doctor")
         # The preview may foresee a decision; the real sync stops on it.
         self.ran.clear()

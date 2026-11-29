@@ -9,7 +9,11 @@ import uuid
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from kp_sync.endpoints.base import EndpointError, EndpointUnavailable
+from kp_sync.endpoints.base import (
+    EndpointAbsent,
+    EndpointError,
+    EndpointUnavailable,
+)
 from kp_sync.endpoints.rclone import EndpointMissing, RcloneEndpoint
 
 
@@ -197,8 +201,6 @@ class RcloneEndpointTest(unittest.TestCase):
                     if isinstance(missing, int)
                     else None
                 )
-                self.assertIsNone(self.endpoint.probe())
-                self.assertTrue(self.endpoint.available())
                 self.assertIsNone(self.endpoint.stat("GoogleDrive:missing"))
                 self.assertEqual(
                     self.endpoint.list_files("GoogleDrive:missing"), []
@@ -210,8 +212,81 @@ class RcloneEndpointTest(unittest.TestCase):
                     )
                 )
                 self.assertFalse(destination.exists())
+
+    def test_an_empty_root_listing_proves_the_database_absent(self):
+        self.runner.objects = []
+        self.assertIsNone(self.endpoint.probe())
+        self.assertTrue(self.endpoint.available())
+        destination = self.root / "missing"
+        with self.assertRaises(EndpointAbsent):
+            self.endpoint.fetch(destination)
+        self.assertFalse(destination.exists())
+        self.endpoint.check_root()
+        # Read-only or custom-probe endpoints cannot install: missing.
+        for endpoint in (
+            RcloneEndpoint(
+                "cloud", "GoogleDrive", readonly=True, runner=self.runner
+            ),
+            RcloneEndpoint(
+                "cloud",
+                "GoogleDrive",
+                probe=["inspect", "{remote}"],
+                runner=self.runner,
+            ),
+        ):
+            with self.assertRaises(EndpointMissing) as raised:
+                endpoint.fetch(destination)
+            self.assertNotIsInstance(raised.exception, EndpointAbsent)
+
+    def test_a_missing_root_folder_is_unreachable_not_empty(self):
+        endpoint = RcloneEndpoint(
+            "cloud", "GoogleDrive:kp-wrok", runner=self.runner
+        )
+        for status in (3, 4):
+            with self.subTest(status=status):
+                endpoint.forget_observations()
+                self.runner.calls.clear()
+                self.runner.failure = subprocess.CalledProcessError(
+                    status, ["rclone"]
+                )
+                with self.assertRaises(EndpointMissing) as raised:
+                    endpoint.probe()
+                self.assertIn(
+                    "rclone mkdir GoogleDrive:kp-wrok", str(raised.exception)
+                )
+                self.assertFalse(endpoint.available())
+                with self.assertRaises(EndpointMissing) as raised:
+                    endpoint.fetch(self.root / "missing")
+                self.assertNotIsInstance(raised.exception, EndpointAbsent)
                 with self.assertRaises(EndpointMissing):
-                    self.endpoint.fetch(destination)
+                    endpoint.check_root()
+                calls = len(self.runner.calls)
+                # The missing root is remembered for the run.
+                with self.assertRaises(EndpointMissing):
+                    endpoint.probe_cached()
+                self.assertEqual(len(self.runner.calls), calls)
+                # A recent listing is reused too.
+                with self.assertRaises(EndpointMissing):
+                    endpoint.probe_recent(60)
+                self.assertEqual(len(self.runner.calls), calls)
+                self.runner.failure = None
+                self.assertIsNotNone(endpoint.probe())
+
+    def test_root_check_without_a_shared_listing_lists_the_root(self):
+        endpoint = RcloneEndpoint(
+            "cloud",
+            "GoogleDrive:kp",
+            probe=["inspect", "{remote}"],
+            runner=self.runner,
+        )
+        endpoint.check_root()
+        argv = self.runner.calls[-1][0]
+        self.assertEqual(argv[:2], ["rclone", "lsjson"])
+        self.assertEqual(argv[-1], "GoogleDrive:kp")
+        self.runner.failure = subprocess.CalledProcessError(3, ["rclone"])
+        with self.assertRaises(EndpointMissing) as raised:
+            endpoint.check_root()
+        self.assertIn("rclone mkdir GoogleDrive:kp", str(raised.exception))
 
     def test_unavailable_timeout_and_missing_executable(self):
         for error in (

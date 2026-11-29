@@ -1125,6 +1125,15 @@ def _print_status(result, *, long=False, versions=()):
         f"{pending_decisions} "
         "pending decisions"
     )
+    database = result.get("database") or {}
+    if database.get("root_uuid"):
+        print(
+            f"Database: root group {database['root_uuid']} (recorded "
+            f"{str(database.get('recorded_at', ''))[:10]} by "
+            f"{database.get('host', '?')})."
+        )
+    else:
+        print("Database: not recorded yet (learned at the next commit).")
     for identity, contact in sorted(result.get("cloud", {}).items()):
         if isinstance(contact, dict) and contact.get("description"):
             print(f"Cloud {identity}: {contact['description']}.")

@@ -174,7 +174,12 @@ def steps(
             profile + ("sync", "--dry-run"),
             (
                 (PENDING, "the sync will need a decision"),
-                (UNREACHABLE, "some copies are not reachable now"),
+                (
+                    UNREACHABLE,
+                    "some copies are not reachable now (kp-sync never "
+                    "creates the cloud folder: a new one needs `rclone "
+                    "mkdir REMOTE:PATH` first)",
+                ),
             ),
         ),
         Step(

@@ -48,9 +48,22 @@ FAST_ARGON2 = {"I": 2, "M": 1024 * 1024, "P": 1}
 
 
 def create_database(
-    filename, password=None, keyfile=None, transformed_key=None
+    filename,
+    password=None,
+    keyfile=None,
+    transformed_key=None,
+    *,
+    another_database=False,
 ):
-    """``pykeepass.create_database`` with a light key derivation."""
+    """``pykeepass.create_database`` with a light key derivation.
+
+    pykeepass copies one template, so every database it creates has the
+    same root group UUID: they are all "the same database" to PLAN 17.
+    ``another_database=True`` draws a fresh root UUID, as KeePassXC does
+    for a new database.
+    """
+    import uuid
+
     from pykeepass import create_database as create
 
     database = create(
@@ -62,8 +75,14 @@ def create_database(
     parameters = (
         database.kdbx.header.value.dynamic_header.kdf_parameters.data.dict
     )
+    changed = False
     if all(name in parameters for name in FAST_ARGON2):
         for name, value in FAST_ARGON2.items():
             parameters[name].value = value
+        changed = True
+    if another_database:
+        database.root_group.uuid = uuid.uuid4()
+        changed = True
+    if changed:
         database.save()
     return database

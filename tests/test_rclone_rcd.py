@@ -493,10 +493,15 @@ class EndpointTransportTest(unittest.TestCase):
                 if expected is EndpointUnavailable:
                     self.assertNotIsInstance(raised.exception, EndpointMissing)
         self.assertEqual(self.runner.calls, [])
-        # A missing listing is an absent copy (lsjson's status 3).
+        # A missing root listing (lsjson's status 3) is a missing
+        # remote folder, never an empty one (PLAN 16).
         endpoint = self.endpoint(
             FakeTransport(outputs=[RcdError("x", missing=True)])
         )
+        with self.assertRaises(EndpointMissing) as raised:
+            endpoint.probe()
+        self.assertIn("rclone mkdir", str(raised.exception))
+        endpoint = self.endpoint(FakeTransport(outputs=[{"list": []}]))
         self.assertIsNone(endpoint.probe())
 
     def test_an_rcd_timeout_ends_the_endpoint_for_the_run(self):

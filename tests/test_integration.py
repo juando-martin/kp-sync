@@ -612,17 +612,26 @@ class IntegrationTest(unittest.TestCase):
                         item for item in checks if item.name == "reach:cloud"
                     ).message,
                 )
-                database = (
-                    "Drive:kp/vault.kdbx"
-                    if "kp" in remote
-                    else "Drive:vault.kdbx"
+                # An empty listing: installed by the next sync.
+                self.assertIn(
+                    "WARNING: no vault.kdbx in",
+                    next(
+                        item for item in checks if item.name == "rclone:cloud"
+                    ).message,
                 )
+                root = "Drive:kp" if "kp" in remote else "Drive:"
                 self.assertIn(
                     [
                         "rclone",
                         "lsjson",
                         "--hash",
-                        database,
+                        "-R",
+                        "--files-only",
+                        "--max-depth",
+                        "1",
+                        "--include",
+                        "/vault.kdbx",
+                        root,
                         "--config",
                         str(
                             run_dir(None, xdg_runtime_dir=self.runtime)
@@ -634,6 +643,64 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(external.read_text(encoding="utf-8"), "[Drive]\n")
         self.assertTrue(locked)
         self.assertTrue(all(locked))
+
+    def test_doctor_tells_a_missing_remote_folder_from_an_empty_one(self):
+        paths = InstallPaths(
+            self.home / ".config/systemd/user",
+            self.home / ".local/share/applications",
+            self.home / ".config/autostart",
+        )
+        listing = {}
+
+        def runner(argv, **kwargs):
+            if argv[0] == "systemctl":
+                return subprocess.CompletedProcess(argv, 0, "enabled\n", "")
+            if argv[1:2] == ["listremotes"]:
+                return subprocess.CompletedProcess(argv, 0, "Drive:\n", "")
+            if "lsjson" in argv:
+                return subprocess.CompletedProcess(
+                    argv, listing["status"], listing["output"], ""
+                )
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        database = json.dumps(
+            [{"Path": "pass.kdbx", "Name": "pass.kdbx", "Size": 1}]
+        )
+        for status, output, ok, text in (
+            (0, database, True, "its database probe work"),
+            (0, "[]", True, "a sync installs the current version there once"),
+            (3, "", False, "`rclone mkdir Drive:kp-wrok`"),
+            (5, "", False, "remote probe failed"),
+        ):
+            with self.subTest(status=status, output=output):
+                listing.update(status=status, output=output)
+                configured = replace(
+                    self.config,
+                    endpoints=(
+                        EndpointConfig(
+                            "cloud", "rclone", remote="Drive:kp-wrok"
+                        ),
+                    ),
+                )
+                checks = doctor(
+                    configured,
+                    home=self.home,
+                    paths=paths,
+                    runtime_dir=self.runtime,
+                    runner=runner,
+                    socket_probe=lambda path: (True, "protocol version 1"),
+                    keyring_probe=lambda: (True, "ok"),
+                    swap_probe=lambda: (True, "none"),
+                )
+                check = next(
+                    item for item in checks if item.name == "rclone:cloud"
+                )
+                self.assertEqual(check.ok, ok, check.message)
+                self.assertIn(text, check.message)
+                # No reach check after a failed probe.
+                self.assertEqual(
+                    any(item.name == "reach:cloud" for item in checks), ok
+                )
 
     def test_doctor_reports_unpublished_rclone_credentials(self):
         configured = replace(

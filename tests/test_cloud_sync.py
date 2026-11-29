@@ -236,7 +236,16 @@ class CloudSyncTest(unittest.TestCase):
         self.mount.mkdir()
         (self.mount / "pass.kdbx").write_bytes(self.initial)
 
-    def engine(self, host, *, drive=False, ui=None, extra=()):
+    def engine(
+        self,
+        host,
+        *,
+        drive=False,
+        ui=None,
+        extra=(),
+        remote="fake",
+        cloud_options=None,
+    ):
         home = self.root / host
         home.mkdir(exist_ok=True)
         runtime = home / "runtime"
@@ -251,9 +260,11 @@ class CloudSyncTest(unittest.TestCase):
             key_file=self.key,
             ui=config.ui | {"ask_first": False},
         )
-        cloud = RcloneEndpoint("cloud", "fake", runner=self.runner)
+        cloud = RcloneEndpoint(
+            "cloud", remote, runner=self.runner, **(cloud_options or {})
+        )
         endpoints = [cloud, *extra]
-        stores = [CloudStore(cloud, "kp-sync")]
+        stores = [] if cloud.readonly else [CloudStore(cloud, "kp-sync")]
         if drive:
             pendrive = DriveEndpoint(
                 "pendrive",
@@ -286,7 +297,10 @@ class CloudSyncTest(unittest.TestCase):
         self,
     ):
         left, right = self.engine("left"), self.engine("right")
-        self.assertEqual(left.sync().action, "committed")
+        result = left.sync()
+        self.assertEqual(result.action, "committed")
+        # The missing hub was filled.
+        self.assertEqual(result.classifications["hub:left"], "installed")
         result = right.sync()
         self.assertEqual(result.action, "committed", result.pending)
         self.edit(left.config.hub, username="left-user")
@@ -1027,6 +1041,325 @@ class CloudSyncTest(unittest.TestCase):
                 {path.stem for path in (mount / "kp-sync/bases").iterdir()},
                 set(shared.versions),
             )
+
+    # PLAN 16: filling an empty cloud folder (REVIEW F14).
+
+    @staticmethod
+    def cloud(engine):
+        return next(
+            endpoint
+            for endpoint in engine.endpoints
+            if isinstance(endpoint, RcloneEndpoint)
+        )
+
+    def hub_first(self, host, folder, **options):
+        """An engine whose hub holds the database, the cloud nothing."""
+        engine = self.engine(host, remote=f"fake:{folder}", **options)
+        engine.config.hub.write_bytes(self.initial)
+        engine.config.hub.chmod(0o600)
+        return engine
+
+    def test_new_cloud_folder_receives_the_hub_database(self):
+        (self.remote / "new").mkdir()
+        engine = self.hub_first("left", "new", ui=FakeUI(confirmations=[True]))
+        result = engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+        self.assertEqual(
+            (self.remote / "new" / "pass.kdbx").read_bytes(), self.initial
+        )
+        state = HistoryState.load(
+            self.remote / "new" / "kp-sync" / "state.json"
+        )
+        self.assertEqual(
+            state.copies["cloud:fake:new"].version, self.initial_sha
+        )
+        self.assertNotIn("cloud:fake:new", result.missing)
+        self.assertEqual(result.classifications["cloud:fake:new"], "installed")
+        # Now an ordinary known copy.
+        self.assertEqual(engine.sync().action, "unchanged")
+
+    def test_mistyped_cloud_folder_is_reported_and_never_created(self):
+        engine = self.hub_first("left", "kp-wrok")
+        messages = []
+        with (
+            patch("kp_sync.engine.info", side_effect=messages.append),
+            patch("kp_sync.baseline.info", side_effect=messages.append),
+        ):
+            result = engine.sync()
+        self.assertNotEqual(result.action, "committed")
+        self.assertIn("cloud:fake:kp-wrok", result.missing)
+        self.assertFalse((self.remote / "kp-wrok").exists())
+        self.assertFalse(
+            any(
+                argv[1] in {"copyto", "copy"}
+                and any(arg.startswith("fake:kp-wrok") for arg in argv[2:])
+                for argv in self.runner.calls
+            )
+        )
+        self.assertTrue(
+            any("rclone mkdir fake:kp-wrok" in item for item in messages),
+            messages,
+        )
+        self.assertEqual(engine.config.hub.read_bytes(), self.initial)
+
+    def test_mistyped_folder_of_a_custom_probe_cloud_is_never_created(self):
+        # No shared listing: the history store checks the root itself.
+        engine = self.hub_first(
+            "left",
+            "kp-wrok",
+            ui=FakeUI(confirmations=[True]),
+            cloud_options={
+                "probe": ["rclone", "lsjson", "--hash", "{remote}"]
+            },
+        )
+        result = engine.sync()
+        self.assertNotEqual(result.action, "committed")
+        self.assertFalse((self.remote / "kp-wrok").exists())
+
+    def test_deleted_cloud_database_is_refilled_with_a_notice(self):
+        notices = []
+
+        class NoticeUI(FakeUI):
+            def notify(self, message):
+                notices.append(message)
+
+        engine = self.engine("left", ui=NoticeUI())
+        self.assertEqual(engine.sync().action, "committed")
+        self.cloud_db.unlink()
+        result = engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+        self.assertEqual(self.cloud_db.read_bytes(), self.initial)
+        self.assertEqual(len(notices), 1, notices)
+        self.assertIn("cloud database was missing", notices[0])
+        self.assertIn(self.initial_sha[:12], notices[0])
+        self.assertEqual(engine.sync().action, "unchanged")
+        self.assertEqual(len(notices), 1)
+
+    def test_folder_of_another_history_does_not_receive_the_database(self):
+        other = self.remote / "other" / "kp-sync"
+        (other / "bases").mkdir(parents=True)
+        foreign = self.root / "foreign.kdbx"
+        create_database(foreign, password="test-password", keyfile=self.key)
+        unrelated = inspect_kdbx(foreign).sha256
+        shutil.copyfile(foreign, other / "bases" / f"{unrelated}.kdbx")
+        state = HistoryState()
+        state.commit(
+            unrelated,
+            (),
+            "seed",
+            ("cloud:fake:other",),
+            size=foreign.stat().st_size,
+        )
+        state.save(other / "state.json")
+        # The hub holds this test's history, unrelated to that folder's.
+        left = self.engine("left")
+        self.assertEqual(left.sync().action, "committed")
+        engine = self.engine("left", remote="fake:other")
+        messages = []
+        with patch("kp_sync.log.info", side_effect=messages.append):
+            result = engine.sync()
+        self.assertFalse((self.remote / "other" / "pass.kdbx").exists())
+        self.assertIn("cloud:fake:other", result.missing)
+        self.assertTrue(
+            any("unrelated to the current one" in item for item in messages),
+            messages,
+        )
+        # Not published to either, or the next run would find this
+        # database's record there and install it.
+        self.assertEqual(
+            HistoryState.load(other / "state.json").to_dict(),
+            state.to_dict(),
+        )
+        engine.sync()
+        self.assertFalse((self.remote / "other" / "pass.kdbx").exists())
+        self.assertIsNone(HistoryState.load(other / "state.json").database)
+
+    def test_refused_empty_folder_still_fails_a_required_endpoint(self):
+        from kp_sync.engine import SyncError
+
+        engine = self.engine("left")
+        self.assertEqual(engine.sync().action, "committed")
+        (self.remote / "other").mkdir()
+        strict = self.engine(
+            "left",
+            remote="fake:other",
+            cloud_options={"on_unavailable": "fail"},
+        )
+        # No history store is read for that folder, so the install is
+        # refused, and the endpoint's "fail" policy stops the run.
+        strict.baseline_stores = ()
+        with self.assertRaisesRegex(SyncError, "not installing it there"):
+            strict.sync()
+        self.assertFalse((self.remote / "other" / "pass.kdbx").exists())
+
+    def test_readonly_and_custom_probe_clouds_never_become_absent(self):
+        (self.remote / "new").mkdir()
+        for options in (
+            {"readonly": True},
+            {"probe": ["rclone", "lsjson", "--hash", "{remote}"]},
+        ):
+            with self.subTest(options=options):
+                engine = self.hub_first(
+                    f"host-{len(options)}-{sorted(options)[0]}",
+                    "new",
+                    cloud_options=options,
+                )
+                result = engine.sync()
+                self.assertIn("cloud:fake:new", result.missing)
+                self.assertFalse((self.remote / "new" / "pass.kdbx").exists())
+
+    def test_dry_run_plans_the_install_without_writing(self):
+        engine = self.engine("left")
+        self.assertEqual(engine.sync().action, "committed")
+        self.cloud_db.unlink()
+        messages = []
+        with patch("kp_sync.log.info", side_effect=messages.append):
+            result = engine.sync(dry_run=True)
+        self.assertIn("promote", result.action)
+        self.assertFalse(self.cloud_db.exists())
+        self.assertEqual(result.classifications["cloud:fake"], "missing")
+        self.assertTrue(
+            any("would install the current version" in m for m in messages),
+            messages,
+        )
+
+    def test_failed_upload_into_an_empty_folder_is_skipped(self):
+        engine = self.engine("left")
+        self.assertEqual(engine.sync().action, "committed")
+        self.cloud_db.unlink()
+        runner = self.runner
+
+        def failing(argv, **kwargs):
+            if argv[1] == "copyto" and argv[-1] == "fake:pass.kdbx":
+                raise subprocess.CalledProcessError(5, argv)
+            return runner(argv, **kwargs)
+
+        self.cloud(engine)._runner = failing
+        result = engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+        self.assertFalse(self.cloud_db.exists())
+        # Not written: still reported as observed.
+        self.assertEqual(result.classifications["cloud:fake"], "missing")
+        self.cloud(engine)._runner = runner
+        self.assertEqual(engine.sync().action, "committed")
+        self.assertEqual(self.cloud_db.read_bytes(), self.initial)
+
+    def test_failed_install_in_a_cloud_folder_is_not_a_pendrive_question(
+        self,
+    ):
+        from kp_sync.pending import PendingStore
+
+        engine = self.engine("left")
+        self.assertEqual(engine.sync().action, "committed")
+        self.cloud_db.unlink()
+        runner = self.runner
+
+        def failing(argv, **kwargs):
+            if argv[1] == "copyto" and argv[-1] == "fake:pass.kdbx":
+                raise subprocess.CalledProcessError(5, argv)
+            return runner(argv, **kwargs)
+
+        self.cloud(engine)._runner = failing
+        engine.ui = FakeUI()
+        engine.sync()
+        prompts = [
+            value for kind, value in engine.ui.events if kind == "confirm"
+        ]
+        self.assertTrue(
+            any("empty cloud folder" in prompt for prompt in prompts), prompts
+        )
+        self.assertFalse(any("pendrive" in prompt for prompt in prompts))
+        decisions = PendingStore(engine.run_directory).load()["decisions"]
+        self.assertIn("cloud-copy:cloud:fake", decisions)
+        self.assertNotIn("drive-copy:cloud:fake", decisions)
+
+    def test_failed_upload_that_left_a_file_fails_the_run(self):
+        engine = self.engine("left")
+        self.assertEqual(engine.sync().action, "committed")
+        self.cloud_db.unlink()
+        other = self.root / "other.kdbx"
+        other.write_bytes(self.initial)
+        self.edit(other, username="other-user")
+        runner = self.runner
+
+        def partial(argv, **kwargs):
+            if argv[1] == "copyto" and argv[-1] == "fake:pass.kdbx":
+                shutil.copyfile(other, self.cloud_db)
+                raise subprocess.CalledProcessError(5, argv)
+            return runner(argv, **kwargs)
+
+        self.cloud(engine)._runner = partial
+        with self.assertRaises(Exception) as raised:
+            engine.sync()
+        self.assertIn("command failed", str(raised.exception))
+        self.assertEqual(self.cloud_db.read_bytes(), other.read_bytes())
+
+    def test_database_created_before_the_install_restarts_the_run(self):
+        engine = self.engine("left")
+        self.assertEqual(engine.sync().action, "committed")
+        self.cloud_db.unlink()
+        cloud = self.cloud(engine)
+        original = cloud.probe_recent
+        calls = []
+
+        def creator(max_age):
+            if not calls:
+                # A phone saves the database in the empty folder now,
+                # after the last reusable listing.
+                self.cloud_db.write_bytes(self.initial)
+                cloud.forget_observations()
+            calls.append(max_age)
+            return original(max_age)
+
+        with patch.object(cloud, "probe_recent", side_effect=creator):
+            result = engine.sync()
+        self.assertGreaterEqual(result.restarted, 1)
+        self.assertEqual(self.cloud_db.read_bytes(), self.initial)
+        self.assertFalse(
+            any(
+                argv[1] == "copyto" and argv[-1] == "fake:pass.kdbx"
+                for argv in self.runner.calls
+            )
+        )
+
+    def test_racing_creator_after_the_install_is_caught(self):
+        engine = self.engine("left")
+        self.assertEqual(engine.sync().action, "committed")
+        self.cloud_db.unlink()
+        other = self.root / "other.kdbx"
+        other.write_bytes(self.initial)
+        self.edit(other, username="phone-user")
+        runner = self.runner
+        uploads = []
+
+        def racing(argv, **kwargs):
+            result = runner(argv, **kwargs)
+            if argv[1] == "copyto" and argv[-1] == "fake:pass.kdbx":
+                uploads.append(argv)
+                if len(uploads) == 1:
+                    # The phone's save lands right after ours.
+                    shutil.copyfile(other, self.cloud_db)
+            return result
+
+        self.cloud(engine)._runner = racing
+        result = engine.sync()
+        self.assertGreaterEqual(result.restarted, 1)
+
+        def duplicated(argv, **kwargs):
+            result = runner(argv, **kwargs)
+            if argv[1] == "lsjson" and "-R" in argv and result.stdout:
+                objects = json.loads(result.stdout)
+                twins = [
+                    item for item in objects if item["Path"] == "pass.kdbx"
+                ]
+                result.stdout = json.dumps(objects + twins)
+            return result
+
+        self.cloud_db.unlink()
+        self.cloud(engine)._runner = duplicated
+        with self.assertRaises(Exception) as raised:
+            engine.sync()
+        self.assertIn("resolve by hand", str(raised.exception))
 
 
 class BatchedBaseTransferTest(unittest.TestCase):

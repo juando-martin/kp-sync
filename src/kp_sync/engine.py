@@ -22,6 +22,7 @@ from kp_sync.baseline import (
     BaselineChanged,
     MissingBases,
     BaselineManager,
+    store_location as _store_location,
     stores_from_endpoints,
 )
 from kp_sync.classify import (
@@ -48,6 +49,7 @@ from kp_sync.endpoints.file import _RenameUnsupported
 from kp_sync.history import (
     CopyRecord,
     Version,
+    ancestors,
     copy_record_order,
     current_version,
     is_ancestor,
@@ -58,6 +60,7 @@ from kp_sync.kdbx import KdbxError, inspect_kdbx
 from kp_sync.lock import acquire_lock, file_lock
 from kp_sync.log import debug, debug_enabled, error, info
 from kp_sync.merge import (
+    ForeignDatabaseError,
     MergeCredentialError,
     MergeError,
     check_foreign_descent,
@@ -77,6 +80,8 @@ from kp_sync.state import (
     DRIVE_ENROLLED,
     HistoryState,
     StateError,
+    database_record,
+    merge_states,
 )
 from kp_sync.ui.base import UI, UIUnavailable
 from kp_sync.ui.factory import create_ui
@@ -152,6 +157,8 @@ class SyncResult:
     # Per cloud identity: when this machine last reached it, and when
     # its copy was last synchronized (status only; see cloud_contact).
     cloud: dict[str, dict[str, object]] = field(default_factory=dict)
+    # The history's database record (status only; PLAN 17).
+    database: dict[str, str] = field(default_factory=dict)
 
     @property
     def consistent(self) -> bool:
@@ -177,6 +184,8 @@ class SyncError(RuntimeError):
 # This does not widen the unavoidable
 # check-then-write window of remotes without compare-and-swap.
 RECHECK_WINDOW = 5.0
+# Result label of a copy proven empty and filled by this run.
+INSTALLED = "installed"
 
 
 def _drive_copy_identity(identity: str) -> str:
@@ -309,6 +318,11 @@ class SyncEngine:
             self._browser_attempted = False
             self._browser_credentials = None
             self._transient_passwords: set[str] = set()
+            # Copies found to be another database (PLAN 17), by
+            # identity; kept across restarts and runs. Loaded before
+            # the UI wrapper and the credential hook, so a damaged
+            # file leaves nothing to undo.
+            self._foreign_copies = self._load_foreign_copies()
             original_ui = self.ui
             self.ui = _UnlockedUI(
                 original_ui,
@@ -321,11 +335,19 @@ class SyncEngine:
             try:
                 for attempt in range(self.config.sync["max_restarts"] + 1):
                     try:
-                        result = self._sync_once(
-                            state_path,
-                            dry_run=dry_run,
-                            restarted=attempt,
-                            restore=restore,
+                        try:
+                            result = self._sync_once(
+                                state_path,
+                                dry_run=dry_run,
+                                restarted=attempt,
+                                restore=restore,
+                            )
+                        except _ForeignPending as exc:
+                            result = self._foreign_pending(
+                                exc, attempt, dry_run=dry_run
+                            )
+                        result = self._report_foreign_skipped(
+                            result, dry_run=dry_run
                         )
                         if not dry_run:
                             stored = HistoryState.load(state_path)
@@ -509,6 +531,15 @@ class SyncEngine:
             sessions=sessions,
             summary=summary,
             cloud=cloud,
+            database=(
+                {
+                    "root_uuid": state.database.root_uuid,
+                    "recorded_at": state.database.recorded_at,
+                    "host": state.database.host,
+                }
+                if state.database is not None
+                else {}
+            ),
         )
 
     def _exclude_decommissioned(self, identities: set[str]) -> None:
@@ -658,7 +689,9 @@ class SyncEngine:
             dir=self.run_directory, prefix="decommission-preview-"
         ) as temporary_name:
             baseline = BaselineManager(
-                self.run_directory, self.baseline_stores
+                self.run_directory,
+                self.baseline_stores,
+                keep_days=self.config.baseline["keep_days"],
             )
             state = baseline.load(Path(temporary_name), read_only=True)
         return self._drive_report(
@@ -751,7 +784,9 @@ class SyncEngine:
                 ) as temporary_name:
                     temporary = Path(temporary_name)
                     baseline = BaselineManager(
-                        self.run_directory, self.baseline_stores
+                        self.run_directory,
+                        self.baseline_stores,
+                        keep_days=self.config.baseline["keep_days"],
                     )
                     state = baseline.load(temporary)
                     # Never publish to an attached decommissioned drive.
@@ -829,7 +864,9 @@ class SyncEngine:
                 ) as temporary_name:
                     temporary = Path(temporary_name)
                     baseline = BaselineManager(
-                        self.run_directory, self.baseline_stores
+                        self.run_directory,
+                        self.baseline_stores,
+                        keep_days=self.config.baseline["keep_days"],
                     )
                     state = baseline.load(temporary)
                     if (
@@ -922,7 +959,9 @@ class SyncEngine:
             dir=self.run_directory, prefix="retirement-preview-"
         ) as temporary_name:
             baseline = BaselineManager(
-                self.run_directory, self.baseline_stores
+                self.run_directory,
+                self.baseline_stores,
+                keep_days=self.config.baseline["keep_days"],
             )
             state = baseline.load(Path(temporary_name), read_only=True)
 
@@ -995,8 +1034,12 @@ class SyncEngine:
     ) -> SyncResult:
         self._ensure_runtime_dirs()
         # Drive copies this run could not write, by identity.
+        self._dry_run = dry_run
+        # Endpoints skipped this run as another database: reason.
+        self._foreign_skipped: dict[str, str] = {}
         self._copy_failures: dict[str, str] = {}
         self._absent: set[str] = set()
+        self._refilled: set[str] = set()
         # Versions whose lost base stopped this run publishing history.
         self._unpublished_lost: set[str] = set()
         self._verification_reference_credentials = None
@@ -1017,7 +1060,9 @@ class SyncEngine:
             self._temporary = temporary
             self._check_drive_stores(dry_run=dry_run)
             self._baseline = BaselineManager(
-                self.run_directory, self.baseline_stores
+                self.run_directory,
+                self.baseline_stores,
+                keep_days=self.config.baseline["keep_days"],
             )
             state = self._baseline.load(temporary)
             self._exclude_decommissioned(state.decommissioned())
@@ -1601,6 +1646,10 @@ class SyncEngine:
                 )
             if password is not None:
                 self._cache_selected_password(password)
+            # PLAN 17: never promote a copy of another database.
+            self._check_candidate_database(
+                verification, source, parents, state
+            )
 
             candidate_sha = verification.info.sha256
             candidate_size = verification.info.size
@@ -1656,9 +1705,15 @@ class SyncEngine:
                         keep=self.config.backups["keep"],
                     )
                 # Re-check immediately before the write.
-                self._check_unchanged(
-                    fresh_target, temporary, max_age=RECHECK_WINDOW
-                )
+                if (
+                    self._is_cloud(target.endpoint)
+                    and target.identity in self._absent
+                ):
+                    self._still_absent(fresh_target)
+                else:
+                    self._check_unchanged(
+                        fresh_target, temporary, max_age=RECHECK_WINDOW
+                    )
                 try:
                     if isinstance(target.endpoint, FileEndpoint):
                         target.endpoint.store_if_unchanged(
@@ -1850,11 +1905,21 @@ class SyncEngine:
             self._finish_write_race()
             self._forget_copy_passwords()
             self._confirm_replica_failures(set(copy_keys))
+            self._report_refilled(candidate_sha, copy_keys)
             return SyncResult(
                 current=current,
                 action="committed",
                 classifications={
-                    key: value.state.value for key, value in classified.items()
+                    # A copy observed missing (an empty drive or cloud
+                    # folder, a missing hub) and written now was
+                    # installed.
+                    key: (
+                        INSTALLED
+                        if key in copy_keys
+                        and value.state == CopyState.MISSING
+                        else value.state.value
+                    )
+                    for key, value in classified.items()
                 },
                 changed=tuple(
                     sorted(
@@ -1941,9 +2006,34 @@ class SyncEngine:
     ) -> list[Observation]:
         observations = []
         # Writable copies proven empty (an attached drive without a
-        # database): install targets, not unreachable endpoints.
+        # database, an empty cloud folder of this history): install
+        # targets, not unreachable endpoints.
         self._absent: set[str] = set()
+        # Absent cloud copies that had a record: refilled with a notice.
+        self._refilled: set[str] = set()
+        foreign_stores = {
+            store.endpoint.identity: root
+            for store in self._baseline.stores
+            for name, root in self._baseline.foreign.items()
+            if store.name == name
+        }
         for index, endpoint in enumerate((*self.endpoints, *self._recovered)):
+            if (
+                endpoint.identity in foreign_stores
+                and endpoint.identity != self.hub_identity
+            ):
+                # Its history is another database's (PLAN 17): its
+                # database is neither read nor written.
+                self._skip_foreign(
+                    endpoint,
+                    observations,
+                    missing,
+                    f"{endpoint.name}: its history store holds another "
+                    "database (root group "
+                    f"{foreign_stores[endpoint.identity]})",
+                    pending=False,
+                )
+                continue
             try:
                 observation = self._observe(
                     endpoint,
@@ -1957,8 +2047,35 @@ class SyncEngine:
                     raise SyncError(str(exc)) from exc
                 from kp_sync.log import info
 
-                info(f"{exc}; installing the current version")
+                refusal = self._cloud_absence_refusal(endpoint, state)
+                if refusal is not None:
+                    # Not proven a folder of this history: unreachable.
+                    message = f"{exc}; not installing it there: {refusal}"
+                    if endpoint.on_unavailable == "fail":
+                        raise SyncError(message) from exc
+                    info(message)
+                    if not endpoint.optional:
+                        missing.append(endpoint.identity)
+                    observations.append(
+                        Observation(
+                            endpoint.identity, endpoint, None, None, None, None
+                        )
+                    )
+                    continue
+                info(
+                    f"{exc}; "
+                    + (
+                        "would install the current version"
+                        if self._dry_run
+                        else "installing the current version"
+                    )
+                )
                 self._absent.add(endpoint.identity)
+                if (
+                    self._is_cloud(endpoint)
+                    and endpoint.identity in state.copies
+                ):
+                    self._refilled.add(endpoint.identity)
                 observations.append(
                     Observation(
                         endpoint.identity, endpoint, None, None, None, None
@@ -1987,8 +2104,197 @@ class SyncEngine:
                     )
                 )
                 continue
+            foreign = self._foreign_copies.get(endpoint.identity)
+            if foreign is not None and endpoint.identity != self.hub_identity:
+                if observation.sha256 == foreign["sha256"]:
+                    self._skip_foreign(
+                        endpoint,
+                        observations,
+                        missing,
+                        f"{endpoint.name} holds another database (root "
+                        f"group {foreign['root_uuid']}, not "
+                        f"{foreign['expected']}); kept unchanged",
+                    )
+                    continue
+                # Its bytes changed: judge the copy afresh.
+                self._forget_foreign_copy(endpoint.identity)
             observations.append(observation)
         return observations
+
+    def _skip_foreign(
+        self, endpoint, observations, missing, reason, *, pending=True
+    ) -> None:
+        """Leave an endpoint of another database out of this run.
+
+        A copy opened with the password keeps a pending decision; a
+        store recognised without one is only reported.
+        """
+        from kp_sync.log import info
+
+        info(f"{reason}; skipped")
+        if pending:
+            self._foreign_skipped[endpoint.identity] = reason
+        if not endpoint.optional:
+            missing.append(endpoint.identity)
+        observations.append(
+            Observation(endpoint.identity, endpoint, None, None, None, None)
+        )
+
+    def _foreign_copies_path(self) -> Path:
+        return self.run_directory / "foreign-copies.json"
+
+    def _load_foreign_copies(self) -> dict[str, dict[str, str]]:
+        try:
+            payload = json.loads(self._foreign_copies_path().read_text())
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as exc:
+            raise SyncError(f"cannot read foreign-copies.json: {exc}") from exc
+        if not isinstance(payload, dict) or not all(
+            isinstance(record, dict)
+            and all(
+                isinstance(record.get(key), str)
+                for key in ("sha256", "root_uuid", "expected")
+            )
+            for record in payload.values()
+        ):
+            raise SyncError("foreign-copies.json is malformed")
+        return payload
+
+    def _save_foreign_copies(self) -> None:
+        if self._dry_run:
+            return
+        path = self._foreign_copies_path()
+        if self._foreign_copies:
+            atomic_write(
+                path,
+                json.dumps(self._foreign_copies, sort_keys=True, indent=2)
+                + "\n",
+            )
+        else:
+            path.unlink(missing_ok=True)
+
+    def _forget_foreign_copy(self, identity: str) -> None:
+        if self._foreign_copies.pop(identity, None) is not None:
+            self._save_foreign_copies()
+            if not self._dry_run:
+                PendingStore(self.run_directory).resolve(f"foreign:{identity}")
+
+    def _refuse_foreign(
+        self,
+        identity: str | None,
+        sha256: str | None,
+        root_uuid: str,
+        expected: str,
+    ):
+        """A copy of another database was found: skip it or stop.
+
+        A configured endpoint's copy is remembered (by its bytes) and
+        skipped from a restarted run on; the hub, or a copy that is not
+        an endpoint's, stops the run with a pending decision. Nothing is
+        merged or overwritten either way.
+        """
+        from kp_sync.log import error
+
+        message = (
+            f"{identity or 'a copy'} holds another database (root group "
+            f"{root_uuid}, not {expected}); it is kept unchanged. Move it "
+            "aside or give that database its own profile and folders"
+        )
+        error(message)
+        endpoint_ids = {endpoint.identity for endpoint in self.endpoints}
+        if (
+            identity is None
+            or sha256 is None
+            or identity == self.hub_identity
+            or identity not in endpoint_ids
+        ):
+            raise _ForeignPending(identity, message)
+        self._foreign_copies[identity] = {
+            "sha256": sha256,
+            "root_uuid": root_uuid,
+            "expected": expected,
+        }
+        self._save_foreign_copies()
+        raise _RestartSync
+
+    def _refuse_foreign_merge(self, exc: ForeignDatabaseError):
+        """Refuse a merge's foreign copy, found by its endpoint."""
+        identity = self._path_identities.get(exc.path)
+        sha256 = None
+        if identity is not None:
+            try:
+                sha256 = inspect_kdbx(exc.path).sha256
+            except (OSError, KdbxError):
+                sha256 = None
+        self._refuse_foreign(identity, sha256, exc.root_uuid, exc.expected)
+
+    def _check_candidate_database(
+        self,
+        verification: Verification,
+        source: Observation,
+        parents: tuple[str, ...],
+        state: HistoryState,
+    ) -> None:
+        """Refuse a candidate of another database; learn the identity.
+
+        The reference opened by the verification is a version of this
+        history, so it is this database; with no history yet (a first
+        version) the candidate defines it. Only opens that already
+        happened are used: without a password nothing is compared.
+        """
+        found = verification.root_uuid
+        reference = verification.reference_root_uuid
+        recorded = state.database.root_uuid if state.database else None
+        if recorded and reference and reference != recorded:
+            raise SyncError(
+                f"the history's database record ({recorded}) disagrees "
+                f"with its version's root group ({reference}); "
+                "`kp-sync history` shows the record and every history "
+                "store of another database"
+            )
+        expected = recorded or reference
+        if found is None:
+            return
+        if expected is None:
+            if not parents and not state.versions:
+                state.database = database_record(found, self.config.host)
+            return
+        if found != expected:
+            self._refuse_foreign(
+                source.identity, source.sha256, found, expected
+            )
+        if recorded is None:
+            state.database = database_record(expected, self.config.host)
+
+    def _foreign_pending(self, exc, attempt: int, *, dry_run: bool):
+        if not dry_run:
+            PendingStore(self.run_directory).save(
+                f"foreign:{exc.identity or 'copy'}", exc.reason, {}
+            )
+        return SyncResult(
+            current=None,
+            action="pending",
+            classifications={},
+            changed=(),
+            missing=(),
+            pending=exc.reason,
+            restarted=attempt,
+        )
+
+    def _report_foreign_skipped(self, result, *, dry_run: bool):
+        """Keep a pending decision for each skipped foreign endpoint."""
+        if not self._foreign_skipped:
+            return result
+        if not dry_run:
+            store = PendingStore(self.run_directory)
+            for identity, reason in sorted(self._foreign_skipped.items()):
+                store.save(f"foreign:{identity}", reason, {})
+        if result.pending:
+            return result
+        return replace(
+            result, pending="; ".join(sorted(self._foreign_skipped.values()))
+        )
 
     def _observe(
         self,
@@ -3036,6 +3342,8 @@ class SyncEngine:
                         or current_path
                     ),
                 )
+            except ForeignDatabaseError as exc:
+                self._refuse_foreign_merge(exc)
             except (MergeCredentialError, MergeError) as exc:
                 return (
                     None,
@@ -3200,10 +3508,15 @@ class SyncEngine:
         checked = ", ".join(
             _store_location(store) for store in self._baseline.available
         )
+        root = (
+            f", database root group {verification.root_uuid}"
+            if verification.root_uuid
+            else ""
+        )
         answer = self.ui.confirm(
             f"No history was found in {checked}. Record the copy in "
-            f"{source.identity} (version {source.sha256[:12]}) as the "
-            "first version? Answer no if this database already has a "
+            f"{source.identity} (version {source.sha256[:12]}{root}) as "
+            "the first version? Answer no if this database already has a "
             "history, for example under another folder name.",
             default=False,
         )
@@ -3376,6 +3689,8 @@ class SyncEngine:
                     credential_resolver=self._resolve_alternate_credentials,
                     force_review=first_run,
                 )
+            except ForeignDatabaseError as exc:
+                self._refuse_foreign_merge(exc)
             except (MergeCredentialError, MergeError) as exc:
                 return (
                     None,
@@ -3544,6 +3859,8 @@ class SyncEngine:
                     recorded_at=state.versions[item.record.version].time,
                     credential_resolver=self._resolve_alternate_credentials,
                 )
+            except ForeignDatabaseError as exc:
+                self._refuse_foreign_merge(exc)
             except MergeError as exc:
                 return (
                     None,
@@ -3917,16 +4234,125 @@ class SyncEngine:
             )
         }
 
+    @staticmethod
+    def _is_cloud(endpoint: Endpoint) -> bool:
+        from kp_sync.endpoints.rclone import RcloneEndpoint
+
+        return isinstance(endpoint, RcloneEndpoint)
+
+    def _cloud_absence_refusal(
+        self, endpoint: Endpoint, state: HistoryState
+    ) -> str | None:
+        """Return why an empty cloud folder must not get the database.
+
+        ``None`` (install) only when the cloud's own history store was
+        read in this run and is empty or shares the current version's
+        lineage. The current version is taken from the runtime cache
+        and the other stores, without that store and its own copy
+        record, which would otherwise vouch for themselves. A store
+        refused for unrelated versions is also withheld from this run's
+        publication. Other endpoints (drives) are not restricted here.
+        """
+        if not self._is_cloud(endpoint):
+            return None
+        store = next(
+            (
+                item
+                for item in self._baseline.available
+                if item.cloud and item.endpoint is endpoint
+            ),
+            None,
+        )
+        if store is None:
+            return "its history store was not read in this run"
+        store_state = self._baseline.states[store.name]
+        versions = set(store_state.versions)
+        if not versions:
+            return None
+        if store_state.database is not None:
+            # A store of another database was left out at load; one
+            # naming this database needs no lineage test (PLAN 17).
+            return None
+        reference = merge_states(
+            [
+                self._baseline.cache,
+                *(
+                    item
+                    for name, item in self._baseline.states.items()
+                    if name != store.name
+                ),
+            ]
+        )
+        copies = {
+            key: record
+            for key, record in reference.copies.items()
+            if key != endpoint.identity
+        }
+        current = current_version(reference.versions, copies)
+        if current is None:
+            # Nothing else to compare with: that store is the history.
+            return None
+        lineage = ancestors(current, state.versions)
+        if versions & lineage or any(
+            current in ancestors(sha, state.versions) for sha in versions
+        ):
+            return None
+        # Publishing this history there would give the store this
+        # database's record, and the next run would then trust it.
+        self._baseline.withhold(store.name, "unrelated history")
+        return (
+            "its history store holds only versions unrelated to the "
+            "current one (the folder of another database?); its history "
+            "is not published to either"
+        )
+
+    def _report_refilled(self, committed: str, copy_keys) -> None:
+        """Report each recorded cloud database installed again."""
+        names = {
+            endpoint.identity: endpoint.name for endpoint in self.endpoints
+        }
+        for identity in sorted(self._refilled & set(copy_keys)):
+            self.ui.notify(
+                f"{names.get(identity, identity)}: cloud database was "
+                f"missing; installed version {committed[:12]}; remove the "
+                "endpoint from the configuration to stop syncing there"
+            )
+
+    def _still_absent(self, observation: Observation) -> None:
+        """Require an empty cloud target to be still absent.
+
+        Raises _RestartSync when a database appeared or the folder can
+        no longer be listed: a plain ``copyto`` cannot refuse to
+        replace.
+        """
+        try:
+            fingerprint = observation.endpoint.probe_recent(RECHECK_WINDOW)
+        except EndpointUnavailable as exc:
+            raise _RestartSync from exc
+        if fingerprint is not None:
+            raise _RestartSync
+
     def _unwritten_drive_copy(self, observation: Observation) -> bool:
-        """Return whether a failed drive write left the copy unchanged.
+        """Return whether a failed write left the copy unchanged.
 
         Only a pendrive copy whose bytes still match the pre-write
-        observation, or an empty drive that still has no database after
-        a failed install, may be skipped; anything else (other endpoint
-        types, a changed, missing or unreadable copy, a replaced drive)
-        keeps failing the run.
+        observation, or an empty drive or cloud folder that a fresh
+        look shows still without a database after a failed install, may
+        be skipped; anything else (other endpoint types, a changed,
+        missing or unreadable copy, a replaced drive) keeps failing the
+        run.
         """
         endpoint = observation.endpoint
+        if (
+            self._is_cloud(endpoint)
+            and observation.sha256 is None
+            and observation.identity in self._absent
+        ):
+            try:
+                return endpoint.probe() is None
+            except Exception:
+                # Not proven still absent: keep failing the run.
+                return False
         if not isinstance(endpoint, DriveEndpoint):
             return False
         if observation.sha256 is None:
@@ -4159,8 +4585,10 @@ class SyncEngine:
 
         Covers drive history left outdated (``drive-history:``) and
         drive database copies that could not be written
-        (``drive-copy:``). Runs after the hub and required history store
-        are committed, so nothing is rolled back. Acceptance is kept
+        (``drive-copy:``), and an empty cloud folder that could not
+        receive the database (``cloud-copy:``). Runs after the hub and
+        required history store are committed, so nothing is rolled
+        back. Acceptance is kept
         privately until that drive is next current; a refusal or a
         missing UI leaves a pending decision, which the next run
         re-evaluates. The sync result itself stays consistent.
@@ -4178,7 +4606,18 @@ class SyncEngine:
         ).items():
             failures[f"drive-history:{name}"] = (name, "history", reason)
         for identity, reason in getattr(self, "_copy_failures", {}).items():
-            failures[f"drive-copy:{identity}"] = (identity, "copy", reason)
+            if identity.startswith("cloud:"):
+                failures[f"cloud-copy:{identity}"] = (
+                    identity,
+                    "cloud",
+                    reason,
+                )
+            else:
+                failures[f"drive-copy:{identity}"] = (
+                    identity,
+                    "copy",
+                    reason,
+                )
         lost = sorted(
             set(getattr(self._baseline, "lost_bases", ()))
             | getattr(self, "_unpublished_lost", set())
@@ -4193,7 +4632,7 @@ class SyncEngine:
                 return True
             if kind == "history-bases":
                 return False
-            if kind == "drive-copy":
+            if kind in ("drive-copy", "cloud-copy"):
                 return name not in current_copies
             outcome = outcomes.get(name, "")
             return not (
@@ -4231,6 +4670,17 @@ class SyncEngine:
                     "Continue without updating it?"
                 )
                 summary = f"history on pendrive {label} could not be updated"
+            elif kind == "cloud":
+                question = (
+                    f"The database could not be installed in the empty "
+                    f"cloud folder {label} ({reason}). The other copies are "
+                    "synchronized, but that folder stays without a "
+                    "database until a later sync can write it. "
+                    "Continue without it?"
+                )
+                summary = (
+                    f"database could not be installed in cloud folder {label}"
+                )
             else:
                 question = (
                     f"The database on pendrive {label} could not be "
@@ -4476,6 +4926,15 @@ class _RestartSync(Exception):
     """Signal that endpoint observations must be refreshed."""
 
     pass
+
+
+class _ForeignPending(Exception):
+    """A copy of another database that cannot be skipped (the hub)."""
+
+    def __init__(self, identity: str | None, reason: str) -> None:
+        super().__init__(reason)
+        self.identity = identity
+        self.reason = reason
 
 
 class _UnlockedUI(UI):
@@ -4748,7 +5207,12 @@ def _read_replica_acknowledgements(path: Path) -> dict[str, str]:
         if payload.get("schema_version") != 1 or not all(
             isinstance(key, str)
             and key.startswith(
-                ("drive-history:", "drive-copy:", "history-bases:")
+                (
+                    "drive-history:",
+                    "drive-copy:",
+                    "cloud-copy:",
+                    "history-bases:",
+                )
             )
             and isinstance(value, str)
             for key, value in stores.items()
@@ -4804,20 +5268,6 @@ def _readable_age(value: object) -> str:
     if seconds < 86400:
         return f"{seconds // 3600}h ago"
     return f"{seconds // 86400}d ago"
-
-
-def _store_location(store) -> str:
-    """Where a history store keeps its history, for messages."""
-    remote_path = getattr(
-        getattr(store, "endpoint", None), "remote_path", None
-    )
-    if getattr(store, "cloud", False) and remote_path is not None:
-        try:
-            return str(remote_path(store.directory))
-        except (AttributeError, TypeError, ValueError):
-            pass
-    root = getattr(store, "root", None)
-    return str(root) if root is not None else str(store.name)
 
 
 def _merge_input_key(

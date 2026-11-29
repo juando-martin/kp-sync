@@ -29,6 +29,17 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Added
 
+- The shared history records which database it belongs to: the UUID of
+  the database's root group, which KeePassXC draws when it creates a
+  database and keeps on every save (kp-sync writes nothing into the
+  database). It is learned at the next commit made with the password.
+  Then a history folder or key drive holding another database's history
+  is no longer merged into this one, published to or given the
+  database; a copy of another database (a mistyped folder, a database
+  created anew under the same name) is never merged or overwritten, but
+  kept, reported and left pending; and two separate histories of one
+  database (a first version recorded twice) stop the sync until one is
+  removed. `status` and `history` show the recorded database.
 - `[apps.NAME] discover = false`: the profile counts only the
   application instances it started itself. With several profiles on one
   machine, each used to count any running KeePassXC as its own (whatever
@@ -73,6 +84,19 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- An empty cloud folder now receives the database, as "Starting a new
+  database" in `examples/README.md` describes: a database started in
+  the hub or on a key drive reaches a new cloud folder by itself, and a
+  cloud database deleted by hand is installed again with a notice.
+  This happens only when the folder's own listing succeeded, the
+  endpoint is writable and uses the built-in probe, and the folder's
+  history is empty or this database's. kp-sync never creates the cloud
+  folder itself (before, the first upload did): create a new one with
+  `rclone mkdir REMOTE:PATH`. A missing folder, for example a mistyped
+  `remote`, is reported as unreachable with that hint, and receives
+  neither the database nor the history. `doctor` tells the two apart:
+  a database not yet in an existing folder is a warning, a missing
+  folder an error.
 - A first sync records a lone database copy as the first version, as
   "Starting a new database" in `examples/README.md` describes; before,
   it waited with "no distinct unknown copy is available". It does so only

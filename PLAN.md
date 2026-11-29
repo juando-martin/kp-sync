@@ -41,6 +41,11 @@ for implementation until its design decisions are recorded in the
 owning `design/` chapter and the owner agrees. Numbers stay stable,
 since design chapters refer to them; released items keep one line.
 
+Order of work (owner, 2026-11-20): one implementation item at a time.
+First release what `main` holds, then 16, 17 and 18; later 2, 4, 12
+and the lineage marker (end of 17). New ideas join this list as one
+line and wait their turn.
+
 1. **Cloud staleness warnings.** Released in 0.4.0 (`cloud_contact.py`,
    the launch dialog, `cloud_warning_hours`; Lifecycle).
 2. **`kp-sync diff [OLD] [NEW]`.** List the entries and groups added,
@@ -139,11 +144,105 @@ since design chapters refer to them; released items keep one line.
     not yet released; live 2026-11-12 (a temporary profile: the question
     named the empty history folder, the copy became the first version,
     then `kp-sync setup` ran green once the cloud file was copied by
-    hand, see REVIEW F14); approved 2026-11-12 (rules in "Unknown copies", history chapter): with no
+    hand, fixed by item 16); approved 2026-11-12 (rules in "Unknown
+    copies", history chapter): with no
     history anywhere, identical copies become the first version only
     when every cloud history store was reached and found empty (or,
     without a cloud store, an attached drive's), after opening them
     with the password and the user's confirmation. Small to medium.
+
+16. **Filling an empty cloud folder (was REVIEW F14).** Implemented on
+    branch `cloud-fill`, not yet released; approved
+    2026-11-20 with options (a) automatic fill, (b) no root folder
+    created, (c) refill with a notice (rules marked "PLAN 16" in step 2
+    of the sync algorithm and "Save" in the baseline store, history
+    chapter; `doctor` row in the commands table). A writable rclone
+    endpoint with the generated listing whose root listing succeeded
+    without a database file is an install target when its history store
+    was read in this run and is empty or shares the current version's
+    lineage (current taken without that store and its own record); a
+    missing root folder is unreachable, reported with the `rclone mkdir`
+    hint, and neither the database nor publication creates it. Synthetic
+    tests cover the fake's empty folder, missing folder (exits 3 and 4,
+    the rcd's missing error), an unrelated store, racing creators before
+    and after the install (restart, duplicate objects), a failed upload
+    still absent or leaving a file, readonly and custom-probe endpoints,
+    `--dry-run`, refill with its notice and `doctor`; mutation checks on
+    the root test, the lineage test, the still-absent pre-write check,
+    the failed-install check and the history store's root check.
+    PLAN 17 closes the publication gap for stores carrying a database
+    record; a refused store without one (written only by releases
+    before PLAN 17) still receives this history's publication.
+    Live 2026-11-20 with real rclone 1.75.2 on a local remote (a
+    temporary synthetic profile in runtime storage, `--no-daemon`): a
+    new empty folder received the hub's first version and history; a
+    database deleted by hand was refilled with the notice, `doctor`
+    warning before; a mistyped folder was refused with the `rclone
+    mkdir` hint, nothing created, the first version pending (exit 3),
+    `doctor` failing; after `rclone mkdir` the next sync filled it.
+    The same on Google Drive (temporary `kp-tests-p16`, removed
+    afterwards): a missing folder exits 3 there too and was refused,
+    nothing created; after `rclone mkdir` the hub's first version was
+    installed (summary `installed`), then refilled after a deletion by
+    hand. Not yet seen: duplicate names on Drive and the PLAN 15 path
+    through `kp-sync setup`.
+
+17. **Database identity from the root group UUID.** Implemented on
+    branch `cloud-fill`, not yet released; approved 2026-11-20 (rules in
+    "Database identity" in the baseline store, history chapter). The
+    history records the root group UUID of its database (nothing is
+    written into the database), learned at the first commit verified
+    with the password or set by the first version. Without a password:
+    another database's history store is left out (not merged, no
+    publication, no database, its endpoint skipped and reported), and
+    two histories of one database closer than `keep_days` stop the run
+    at load. With the password (every merge and each commit's
+    verification, no extra opens): a copy of another database is never
+    merged or overwritten; an endpoint's copy is remembered by its bytes
+    (`foreign-copies.json`) and skipped with a pending decision, the hub
+    stops the run. `status` and `history` show the record. Not helped:
+    F12, and everything decided without the password (stale/changed/
+    diverged, races). Synthetic tests (`tests/test_database_identity.py`)
+    cover the record, learn-on-commit, an old store dropping it, the
+    first version, a store and copies (cloud changed, unknown drive,
+    hub) of another database, two histories and a pruned-old one;
+    mutation checks on the merge comparison, store exclusion, split
+    detection and its retention gap, the commit check, the remembered
+    copy and the first-version record. pykeepass-created fixtures share
+    one template root UUID; `create_database(..., another_database=True)`
+    makes another database. Not done: `doctor`'s store check (doctor
+    reads no history store today; to decide whether it should). Root
+    group UUID kept (2026-11-21, the cloud file's revisions): one edit
+    each from KeePassXC 2.6.6, 2.7.10 and the one phone app that saves
+    the database. Live 2026-11-20 with kp-test's
+    credentials, a private runtime and `--no-daemon`, the key drive
+    kp-test's key drive (registered as the daemon would) and temporary Google
+    Drive folders: a database adopted from the drive filled a new cloud
+    folder (PLAN 16's drive case) and its first version recorded the
+    root UUID in both stores; a cloud copy replaced by another database
+    was kept, skipped with a pending decision and not reopened, then
+    synced again once restored; a `remote`/`[baseline] dir` pointing at
+    another database's history left that folder untouched; a twin
+    history of the same database on the drive stopped the run at load;
+    a hub or unknown drive copy of another database was kept and left
+    pending. All temporary folders removed, kp-test's files unchanged.
+    Separate, later idea: a lineage marker in `Meta/CustomData` (a write
+    ID per version kp-sync builds, giving the foreign descent check a
+    known base); needs the password on every write and a manual test of
+    which apps keep CustomData first.
+
+18. **Loop-device acceptance harness.** Proposed, not approved. An
+    opt-in harness (like the session harness) that creates small exFAT
+    and vfat images, attaches them with `udisksctl loop-setup` (allowed
+    for the active session without a password) and tests on a real
+    filesystem what fakes cover today: displace-then-install without
+    `RENAME_EXCHANGE`, a full drive, a read-only drive, several drives.
+    A loop device has no serial, so udevmon and `drive_identity` refuse
+    it: the udevmon chain stays on real sticks, and the harness needs a
+    test-only way to reach the drive endpoint (to be designed, without
+    weakening the identity check in the product). An emulated USB stick
+    (`dummy_hcd` and the mass-storage gadget, root) would cover the
+    whole chain; its feasibility is unchecked. Small to medium.
 
 ## Deferred and supervised work
 

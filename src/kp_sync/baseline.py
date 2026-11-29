@@ -233,8 +233,17 @@ class CloudStore:
             cached=self._cached_state(),
             max_age=max_age,
         )
+        if not found:
+            self._check_root()
         self._remember_state(destination.read_bytes() if found else None)
         return found
+
+    def _check_root(self) -> None:
+        # An empty store must not be a missing remote root folder:
+        # publishing there would create it (PLAN 16, "Save").
+        check_root = getattr(self.endpoint, "check_root", None)
+        if check_root is not None:
+            check_root()
 
     def fetch_read_only(self, relative: str, destination: Path) -> bool:
         """Fetch state without changing the persistent history cache."""
@@ -244,12 +253,15 @@ class CloudStore:
                 destination,
                 check_metadata=False,
             )
-        return self.endpoint.download_file(
+        found = self.endpoint.download_file(
             self._remote(relative),
             destination,
             cached=None,
             max_age=None,
         )
+        if not found:
+            self._check_root()
+        return found
 
     def put(self, relative: str, source: Path) -> None:
         """Upload a file and refresh the private cache when needed."""
@@ -338,7 +350,13 @@ class BaselineManager:
     # re-check and one remote call; leftovers cost storage.
     PRUNE_BATCH = 8
 
-    def __init__(self, runtime: Path, stores: Iterable[Store] = ()) -> None:
+    def __init__(
+        self,
+        runtime: Path,
+        stores: Iterable[Store] = (),
+        *,
+        keep_days: int = 180,
+    ) -> None:
         self.runtime = runtime
         self.prune_batch = self.PRUNE_BATCH
         self.stores = tuple(stores)
@@ -359,6 +377,14 @@ class BaselineManager:
         # Retained versions whose base exists nowhere, found while their
         # store's history was already current (nothing to publish).
         self.lost_bases: set[str] = set()
+        # The runtime history cache as it was before this load.
+        self.cache = HistoryState()
+        # Retention (``[baseline] keep_days``): two histories of one
+        # database further apart than this may just have been pruned.
+        self.keep_days = keep_days
+        # Stores holding another database's history (PLAN 17), by name:
+        # their root group UUID. Not read further, not published to.
+        self.foreign: dict[str, str] = {}
 
     def _read(
         self,
@@ -382,6 +408,16 @@ class BaselineManager:
                 return None
             return HistoryState.load(path)
 
+    def withhold(self, store_name: str, reason: str) -> None:
+        """Keep a loaded store out of this run's publication.
+
+        Its state stays readable for this run; nothing is written to it.
+        """
+        self.available = [
+            store for store in self.available if store.name != store_name
+        ]
+        self.publication_outcomes[store_name] = reason
+
     def load(
         self, temporary: Path, *, read_only: bool = False
     ) -> HistoryState:
@@ -391,12 +427,15 @@ class BaselineManager:
         stores are skipped; snapshots support checks.
         """
         cache = HistoryState.load(self.runtime / "state.json")
+        self.cache = cache
         self.available = []
         self.states = {}
         self.snapshots = {}
         self.publication_outcomes = {}
         self.replica_failures = {}
         self.lost_bases = set()
+        self.foreign = {}
+        loaded = []
         for store in self.stores:
             try:
                 state = self._read(store, temporary, read_only=read_only)
@@ -404,12 +443,48 @@ class BaselineManager:
                 info(f"baseline {store.name} is unavailable: {exc}")
                 self.publication_outcomes[store.name] = "unavailable"
                 continue
+            loaded.append((store, state))
+        # This run's database: the cache's, else the first store's in
+        # priority order (PLAN 17, "Database identity").
+        identity = cache.database or next(
+            (
+                state.database
+                for _, state in loaded
+                if state is not None and state.database is not None
+            ),
+            None,
+        )
+        for store, state in loaded:
+            if (
+                identity is not None
+                and state is not None
+                and state.database is not None
+                and state.database.root_uuid != identity.root_uuid
+            ):
+                error(
+                    f"{store_location(store)} holds the history of another "
+                    "database (root group "
+                    f"{state.database.root_uuid}, not "
+                    f"{identity.root_uuid}): wrong `remote` or "
+                    "`[baseline] dir`? It is neither read nor published to."
+                )
+                self.foreign[store.name] = state.database.root_uuid
+                self.publication_outcomes[store.name] = "another database"
+                continue
             self.available.append(store)
             self.publication_outcomes[store.name] = "awaiting publication"
             self.snapshots[store.name] = (
                 state.to_dict() if state is not None else None
             )
             self.states[store.name] = state or HistoryState()
+        _refuse_split_histories(
+            [("runtime cache", cache)]
+            + [
+                (store_location(store), self.states[store.name])
+                for store in self.available
+            ],
+            keep_days=self.keep_days,
+        )
         return merge_states([cache, *self.states.values()])
 
     def check(
@@ -741,6 +816,62 @@ def _delete_bases(store: Store, names: list[str], temporary) -> None:
             store.delete_base(name)
     else:
         batch(names, temporary)
+
+
+def store_location(store) -> str:
+    """Where a history store keeps its history, for messages."""
+    if getattr(store, "cloud", False):
+        try:
+            return str(store.endpoint.remote_path(store.directory))
+        except (AttributeError, TypeError, ValueError):
+            pass
+    root = getattr(store, "root", None)
+    return str(root) if root is not None else str(store.name)
+
+
+def _refuse_split_histories(
+    named: list[tuple[str, HistoryState]], *, keep_days: int
+) -> None:
+    """Stop when one database has two separate histories (PLAN 17).
+
+    Two histories with the same root group UUID but no common version
+    were started twice (for example a first version recorded in a
+    mistyped folder). A copy record pins the version its copy held for
+    ``keep_days`` after that copy's last sync, so a history whose newest
+    version is less than ``keep_days`` older than the other history's
+    newest one cannot have been pruned away from it. Only a history
+    whose newest version is older than that (a pendrive left unused, for
+    example) may just have been pruned; those are merged as before.
+    """
+
+    from kp_sync.history import _timestamp_key
+
+    def newest(state: HistoryState) -> float:
+        return max(
+            _timestamp_key(version.time) for version in state.versions.values()
+        )
+
+    with_versions = [
+        (name, state)
+        for name, state in named
+        if state.versions and state.database is not None
+    ]
+    for index, (left_name, left) in enumerate(with_versions):
+        for right_name, right in with_versions[index + 1 :]:
+            if left.database.root_uuid != right.database.root_uuid or (
+                left.versions.keys() & right.versions.keys()
+            ):
+                continue
+            left_last, right_last = newest(left), newest(right)
+            gap = keep_days * 86400
+            if left_last + gap < right_last or right_last + gap < left_last:
+                continue
+            raise StateError(
+                f"{left_name} and {right_name} hold two separate histories "
+                f"of one database (root group {left.database.root_uuid}): "
+                "remove the wrong one (for example a folder named by "
+                "mistake) before syncing again"
+            )
 
 
 def check_drive_history(

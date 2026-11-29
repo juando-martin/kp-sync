@@ -31,9 +31,66 @@ Rules:
   needed for this run that are not already cached. A base is named by its
   SHA-256, so its integrity is checked on download. A `state.json` with an
   unknown schema version is not used (error, no guessing).
+- **Database identity** (PLAN 17). A history belongs to one database,
+  identified by the UUID of its root group: random when KeePassXC (or
+  another app) creates a database and kept by every save, so kp-sync
+  writes nothing into the database. `state.json` has a top-level
+  `database` record (`root_uuid`, `recorded_at`, `host`); in a merge of
+  stores the earliest record of one UUID wins and two UUIDs are an
+  error (another database's store is left out first, see below). It is
+  set when the first version is recorded (from the copy, whose UUID the
+  first-version question names) and learned for an older history at the
+  first commit verified with the password: that verification opens the
+  candidate and a known version (the reference), and the known version
+  is provably this database. An old release publishing without the
+  record drops it from that store; it is learned again, so no schema
+  change is needed. Databases made by pykeepass's `create_database`
+  all share its template's root UUID (KeePassXC draws a new one), so
+  they count as one database.
+  - *Stores*, compared without a password: this run's database is the
+    runtime cache's record, else the first loaded store's in priority
+    order. A store whose record names another UUID is not merged into
+    this run's history, receives no publication and no database (its
+    endpoint is skipped for the run, reported, without a pending
+    decision): "LOCATION holds the history of another database: wrong
+    `remote` or `[baseline] dir`?". A store with this database's record
+    needs no lineage test before an empty cloud folder is filled (PLAN
+    16); one without a record keeps it.
+  - *Two histories of one database* (the same UUID, no common version,
+    for example a first version recorded twice, once in a mistyped
+    folder) stop the run at load, before anything is written or
+    published, until the user removes one. A copy record pins the
+    version its copy held for `keep_days` after that copy's last sync,
+    so a history may only have been pruned (and is merged as before)
+    when its newest version is more than `keep_days` older than the
+    other history's newest version, for example a pendrive left unused;
+    comparing with the other history's oldest version would refuse
+    that pendrive whenever another copy still pins an old version.
+  - *Copies*, compared where they are already opened with the password:
+    every merge (`merge_databases`, unknown-copy comparison, foreign
+    descent check and stale-cache filter, restore) compares each copy
+    with the known version it opened, and a commit compares the
+    verified candidate with the record (or the reference). A copy whose
+    root UUID differs is another database: never merged, never
+    overwritten (not even as outdated), kept unchanged and reported. A
+    configured endpoint's copy is remembered by its bytes in the
+    runtime file `foreign-copies.json` and its endpoint skipped (from a
+    restarted run on, and in later runs without opening it again) with
+    a pending decision `foreign:IDENTITY`; the record is dropped once
+    the copy's bytes change. The hub, or a copy that is no endpoint's,
+    stops the run with that pending decision instead. Without a
+    password nothing is compared (stale/changed/diverged decisions,
+    races). KeePassXC keeps the root group UUID through saves, an XML
+    export and re-import and a merge into it; only a database created
+    anew has another one. Such a database is not adopted into an
+    existing history: it gets its own profile and folders.
 - **Save** (step 7 of the sync): upload new bases first, then `state.json`.
   Use the primary reachable cloud and every available writable configured
-  pendrive store. Base files never
+  pendrive store. A cloud store whose remote root folder does not exist
+  is unavailable, not empty (PLAN 16): kp-sync does not create it
+  (`copyto` would), so a mistyped `remote` neither starts a second
+  history nor receives the database; the first-version rule ("Unknown
+  copies") then defers like for an unreachable cloud. Base files never
   change once written, so they are only ever added or deleted. `state.json`
   is replaced in place with `rclone copyto`. Before overwriting it, its
   `generation` is checked again; if another machine committed in between,
@@ -404,6 +461,52 @@ that host too.
    no file is skipped like any unwritable drive copy. Other missing files
    (configured file endpoints, whose mount point may simply be empty)
    stay unreachable.
+
+   A writable `rclone` endpoint is `absent` too (PLAN 16), and
+   receives the current version, when this run proved it empty rather
+   than unreachable:
+   - its own filtered listing of the remote root succeeded (rclone exit
+     0) and named no database file. A root folder that does not exist
+     (exit 3 on Google Drive and other backends with real folders) is
+     not proof: kp-sync never creates the remote's root folder, so a
+     mistyped `remote` (`GoogleDrive:kp-wrok`) is reported as "remote
+     folder does not exist: create it with `rclone mkdir REMOTE` or
+     correct `remote`" and the endpoint stays unreachable. Bucket
+     backends (S3, B2) list a missing prefix as empty, so there the
+     check cannot catch a typo; that is the accepted limit;
+   - the endpoint uses the generated listing (no custom `probe`
+     command, whose failure cannot tell a missing file from a failed
+     query); `command` endpoints never become absent;
+   - the cloud's history store was read in this run, and it is empty
+     or shares the current version's lineage (holds it, an ancestor or
+     a descendant). The current version for this test comes from the
+     runtime cache and the other stores, without that store and its own
+     copy record, which would otherwise vouch for themselves; with
+     nothing else to compare, that store is the history. A store
+     holding only unrelated versions (the folder of another database)
+     is reported, and the database is not installed there. Once that
+     store carries a database record, "Database identity" (PLAN 17)
+     decides instead: another database's store is left out entirely,
+     a store of this database needs no lineage test.
+   The install is a plain `copyto` (rclone has no create-only write:
+   `--immutable` and `--ignore-existing` are check-then-act too). Its
+   pre-write check repeats the listing within `RECHECK_WINDOW` and
+   requires the file to be still absent; the post-write check lists
+   afresh and requires one object with the candidate's checksum. A
+   concurrent creator (a phone saving at that moment) can still win or
+   leave two files of that name on Drive; the post-write check then
+   restarts the run or stops at "duplicate remote objects; resolve by
+   hand", as for any race without compare-and-swap. A failed upload
+   that a fresh listing shows still absent is skipped like a failed
+   drive install. A readonly cloud stays unreachable when absent. The
+   rule does not depend on the cloud's copy record: a record whose file
+   disappeared (deleted by hand, or by an app that saves by delete and
+   re-create) is refilled and reported once ("cloud database was
+   missing; installed version …; remove the endpoint from the
+   configuration to stop syncing there"), since the deleted bytes are
+   either a recorded version or in the provider's trash, never only in
+   that file. The root-folder rule also applies to publication (see
+   "Save" in the baseline store).
 3. **Classify** the hub and every endpoint (see "Endpoint states"). A file
    whose bytes changed but whose content hash (computed when the password is
    cached: entries, groups, fields, attachments, deleted objects, ignoring

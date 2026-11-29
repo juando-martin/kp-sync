@@ -159,14 +159,17 @@ history, publishes the history and fills the other places.
    profile `beta-work` with `remote = "GoogleDrive:kp-work"`,
    `[drives] directory = "kp-work"` and its own `hub` and `key_file`
    (`db_name` if the file is not `pass.kdbx`).
-3. Put the file in one place: the hub path on a laptop with a persistent
-   hub, or the new cloud folder
+3. Create the cloud folder (`rclone mkdir GoogleDrive:kp-work`): kp-sync
+   never creates it, so a mistyped `remote` is reported instead of
+   starting a second history. Put the file in one place: the hub path on
+   a laptop with a persistent hub, or the new cloud folder
    (`rclone copyto work.kdbx GoogleDrive:kp-work/pass.kdbx`).
 4. `kp-sync --profile beta-work sync` on a terminal: with no history and
    one copy, it asks whether to record that copy as the first version,
    naming the history folders it found empty (answer no if the database
    already has a history, for example under another folder name); empty
-   places are then filled as they are reached. It does this only while
+   places, the new cloud folder included, are then filled as they are
+   reached. It does this only while
    the cloud is reachable (a profile without a cloud needs a writable key
    drive plugged in); without a terminal the question waits for
    `kp-sync resolve`.

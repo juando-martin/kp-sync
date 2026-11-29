@@ -28,7 +28,8 @@ from kp_sync.config import (
     require_encrypted_hub,
 )
 from kp_sync.daemon.systemd import SystemdError, SystemdUser
-from kp_sync.endpoints.rclone import RcloneEndpoint
+from kp_sync.endpoints.base import EndpointUnavailable
+from kp_sync.endpoints.rclone import EndpointMissing, RcloneEndpoint
 from kp_sync.paths import atomic_write, run_dir
 from kp_sync.pending import PendingError, PendingStore
 from kp_sync.log import logged
@@ -1671,34 +1672,13 @@ def _rclone_checks(
                     raise RuntimeError(
                         f"configured remote {configured} is unavailable"
                     )
-                database_remote = RcloneEndpoint(
-                    endpoint.name,
-                    remote,
-                    database_name=config.db_name,
-                ).database_remote
-                probe = list(
-                    endpoint.probe
-                    or ("rclone", "lsjson", "--hash", "{remote}")
-                )
-                probe = [
-                    arg.replace("{remote}", database_remote) for arg in probe
-                ]
-                if config_path is not None:
-                    probe.extend(("--config", config_path))
-                probed = _run(runner, probe, timeout=endpoint.timeout)
-                if probed.returncode:
-                    raise RuntimeError(
-                        "remote probe failed "
-                        f"(exit status {probed.returncode})"
-                    )
                 checks.append(
-                    Check(
-                        f"rclone:{endpoint.name}",
-                        True,
-                        f"rclone remote {configured} and its database "
-                        "probe work",
+                    _rclone_probe_check(
+                        endpoint, config, configured, config_path, runner
                     )
                 )
+                if not checks[-1].ok:
+                    continue
                 reach = _reach_doctor_check(endpoint, config_path)
                 if reach is not None:
                     checks.append(reach)
@@ -1723,6 +1703,76 @@ def _rclone_checks(
             Check("rclone", True, "no enabled rclone endpoint is configured")
         )
     return checks
+
+
+def _rclone_probe_check(
+    endpoint, config: Config, configured: str, config_path, runner
+) -> Check:
+    """Probe the database as a sync does, telling an empty folder apart.
+
+    A generated probe lists the remote root (PLAN 16): a database not
+    yet in an existing folder is a warning (a sync installs it only
+    under the conditions in step 2 of the sync algorithm),
+    a missing folder fails with the ``rclone mkdir`` hint. A custom
+    probe command is only run.
+    """
+    name = f"rclone:{endpoint.name}"
+    probe = RcloneEndpoint(
+        endpoint.name,
+        endpoint.remote,
+        database_name=config.db_name,
+        rclone_config=config_path,
+        probe=endpoint.probe,
+        runner=runner,
+        timeout=endpoint.timeout,
+        readonly=endpoint.readonly,
+    )
+    if endpoint.probe is not None:
+        argv = [
+            arg.replace("{remote}", probe.database_remote)
+            for arg in endpoint.probe
+        ]
+        if config_path is not None:
+            argv.extend(("--config", config_path))
+        probed = _run(runner, argv, timeout=endpoint.timeout)
+        if probed.returncode:
+            raise RuntimeError(
+                f"remote probe failed (exit status {probed.returncode})"
+            )
+        return Check(
+            name,
+            True,
+            f"rclone remote {configured} and its database probe work",
+        )
+    try:
+        found = probe.probe()
+    except EndpointMissing as exc:
+        if "rclone mkdir" in str(exc):
+            return Check(
+                name,
+                False,
+                f"remote folder {probe.root} does not exist: create it with "
+                f"`rclone mkdir {probe.root}` or correct `remote`",
+            )
+        raise RuntimeError(str(exc)) from exc
+    except EndpointUnavailable as exc:
+        raise RuntimeError(f"remote probe failed: {exc}") from exc
+    if found is None:
+        return Check(
+            name,
+            True,
+            f"WARNING: no {config.db_name} in {probe.root} yet; "
+            + (
+                "a sync installs the current version there once that "
+                "folder's history store is read and holds this database's "
+                "history or none"
+                if not endpoint.readonly
+                else "this read-only endpoint stays unreachable"
+            ),
+        )
+    return Check(
+        name, True, f"rclone remote {configured} and its database probe work"
+    )
 
 
 def _run(

@@ -85,7 +85,11 @@ def cleanup(
             dir=runtime, prefix="cleanup-"
         ) as directory:
             temporary = Path(directory)
-            manager = BaselineManager(runtime, engine.baseline_stores)
+            manager = BaselineManager(
+                runtime,
+                engine.baseline_stores,
+                keep_days=config.baseline["keep_days"],
+            )
             state = manager.load(temporary, read_only=True)
             local = HistoryState.load(runtime / "state.json").to_dict()
             blockers = _blockers(runtime)

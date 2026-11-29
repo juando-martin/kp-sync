@@ -35,6 +35,38 @@ class MergeCredentialError(MergeError):
     pass
 
 
+class ForeignDatabaseError(MergeError):
+    """A copy opened with the password belongs to another database.
+
+    Its root group UUID differs from the known version it was compared
+    with (PLAN 17): it is never merged or overwritten.
+
+    Attributes:
+        path: The copy of the other database.
+        root_uuid: Its root group UUID.
+        expected: The root group UUID of this history's database.
+    """
+
+    def __init__(self, path: Path, root_uuid: str, expected: str) -> None:
+        super().__init__(
+            f"{path.name} is another database (root group {root_uuid}, "
+            f"not {expected})"
+        )
+        self.path = path
+        self.root_uuid = root_uuid
+        self.expected = expected
+
+
+def _same_database(reference, path: Path, database) -> None:
+    """Refuse ``database`` (at ``path``) unless ``reference``'s."""
+    from kp_sync.verify import root_group_uuid
+
+    expected = root_group_uuid(reference)
+    found = root_group_uuid(database)
+    if expected is not None and found is not None and found != expected:
+        raise ForeignDatabaseError(path, found, expected)
+
+
 @dataclass(frozen=True)
 class MergeOutcome:
     """Three-way merge result, conflicts, and chosen values."""
@@ -101,6 +133,10 @@ def merge_databases(
     other, other_credentials = _open_database(
         Path(other_path), password, key_file, credential_resolver
     )
+    # The merge base is a version of this history: both sides must be
+    # copies of its database.
+    _same_database(base, Path(hub_path), hub)
+    _same_database(base, Path(other_path), other)
     output_database, _ = _open_database(
         Path(metadata_path) if metadata_path is not None else Path(hub_path),
         password,
@@ -235,6 +271,7 @@ def merge_unknown_copy(
     incoming, incoming_credentials = _open_database(
         Path(incoming_path), password, key_file, credential_resolver
     )
+    _same_database(current, Path(incoming_path), incoming)
     _normalize_binaries(current, incoming)
 
     current_maps = _entity_maps(current)
@@ -500,6 +537,7 @@ def merge_restore(
         key_file,
         credential_resolver,
     )
+    _same_database(current, Path(incoming_path), incoming)
     _normalize_binaries(current, incoming)
     current_maps = _entity_maps(current)
     incoming_maps = _entity_maps(incoming)
@@ -772,6 +810,7 @@ def check_foreign_descent(
     incoming, _ = _open_database(
         Path(incoming_path), password, key_file, credential_resolver
     )
+    _same_database(recorded, Path(incoming_path), incoming)
 
     before = _entity_maps(recorded)
     after = _entity_maps(incoming)
@@ -833,6 +872,7 @@ def filter_foreign_stale_cache(
     incoming, incoming_credentials = _open_database(
         Path(incoming_path), password, key_file, credential_resolver
     )
+    _same_database(recorded, Path(incoming_path), incoming)
     _normalize_binaries(incoming, recorded)
     baseline = _entity_maps(recorded)
     writer = _entity_maps(incoming)

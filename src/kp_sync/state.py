@@ -5,6 +5,7 @@
 import json
 import os
 import stat
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -55,6 +56,58 @@ class RetirementRecord:
             datetime.fromisoformat(self.retired_at.replace("Z", "+00:00"))
         except (AttributeError, ValueError) as exc:
             raise StateError("invalid retirement timestamp") from exc
+
+
+@dataclass(frozen=True)
+class DatabaseIdentity:
+    """The database a history belongs to: its root group UUID.
+
+    Random when an application creates a database and kept by every
+    save, so kp-sync writes nothing into the database ("Database
+    identity" in the history chapter).
+    """
+
+    root_uuid: str
+    recorded_at: str
+    host: str
+
+    def __post_init__(self) -> None:
+        if normalize_root_uuid(self.root_uuid) != self.root_uuid:
+            raise StateError("database root UUID must be a canonical UUID")
+        if not isinstance(self.host, str) or not self.host:
+            raise StateError("database host must be a non-empty string")
+        try:
+            datetime.fromisoformat(self.recorded_at.replace("Z", "+00:00"))
+        except (AttributeError, ValueError) as exc:
+            raise StateError("invalid database record timestamp") from exc
+
+    def order(self) -> tuple[str, str]:
+        """The earliest record of one identity wins a merge."""
+        return self.recorded_at, self.host
+
+
+def normalize_root_uuid(value: object) -> str | None:
+    """Return a UUID's canonical lowercase form, or ``None``."""
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
+
+
+def database_record(
+    root_uuid: str, host: str, *, at: str | None = None
+) -> DatabaseIdentity:
+    """Build the record of a database identity learned now."""
+    canonical = normalize_root_uuid(root_uuid)
+    if canonical is None:
+        raise StateError(f"invalid database root UUID: {root_uuid!r}")
+    return DatabaseIdentity(
+        canonical, at or datetime.now(timezone.utc).isoformat(), host
+    )
 
 
 def valid_drive_copy_identity(identity: object) -> bool:
@@ -140,8 +193,13 @@ class HistoryState:
     copies: dict[str, CopyRecord] = field(default_factory=dict)
     retirements: dict[str, RetirementRecord] = field(default_factory=dict)
     drive_markers: dict[str, DriveMarker] = field(default_factory=dict)
+    database: DatabaseIdentity | None = None
 
     def __post_init__(self) -> None:
+        if self.database is not None and not isinstance(
+            self.database, DatabaseIdentity
+        ):
+            raise StateError("state database must be a database record")
         if isinstance(self.generation, bool) or not isinstance(
             self.generation, int
         ):
@@ -207,6 +265,19 @@ class HistoryState:
         raw_markers = payload.get("drive_markers", {})
         if not isinstance(raw_markers, dict):
             raise StateError("state drive markers must be an object")
+        raw_database = payload.get("database")
+        database = None
+        if raw_database is not None:
+            if not isinstance(raw_database, dict):
+                raise StateError("state database must be an object")
+            try:
+                database = DatabaseIdentity(
+                    root_uuid=raw_database["root_uuid"],
+                    recorded_at=raw_database["recorded_at"],
+                    host=raw_database["host"],
+                )
+            except (KeyError, TypeError) as exc:
+                raise StateError(f"invalid database record: {exc}") from exc
         if isinstance(generation, bool) or not isinstance(generation, int):
             raise StateError("state generation must be an integer")
         if (
@@ -318,7 +389,12 @@ class HistoryState:
                 ) from exc
         try:
             return cls(
-                generation, versions, copies, retirements, drive_markers
+                generation,
+                versions,
+                copies,
+                retirements,
+                drive_markers,
+                database,
             )
         except (HistoryError, StateError) as exc:
             raise StateError(f"invalid state: {exc}") from exc
@@ -394,6 +470,14 @@ class HistoryState:
                 for identity, record in sorted(self.retirements.items())
             },
         }
+        if self.database is not None:
+            # Releases before PLAN 17 ignore this key and drop it when
+            # they publish; it is learned again (no schema change).
+            payload["database"] = {
+                "root_uuid": self.database.root_uuid,
+                "recorded_at": self.database.recorded_at,
+                "host": self.database.host,
+            }
         if self.drive_markers:
             payload["drive_markers"] = {
                 identity: {
@@ -601,8 +685,21 @@ def merge_states(states: Iterable[HistoryState]) -> HistoryState:
     copies: dict[str, CopyRecord] = {}
     retirements: dict[str, RetirementRecord] = {}
     drive_markers: dict[str, DriveMarker] = {}
+    database: DatabaseIdentity | None = None
     for state in states:
         generation = max(generation, state.generation)
+        if state.database is not None:
+            if database is None or (
+                database.root_uuid == state.database.root_uuid
+                and state.database.order() < database.order()
+            ):
+                database = state.database
+            elif database.root_uuid != state.database.root_uuid:
+                # Callers keep another database's history out first.
+                raise StateError(
+                    "histories of different databases cannot be merged "
+                    f"({database.root_uuid}, {state.database.root_uuid})"
+                )
         for sha, version in state.versions.items():
             current = versions.get(sha)
             if current is None:
@@ -681,5 +778,5 @@ def merge_states(states: Iterable[HistoryState]) -> HistoryState:
     except HistoryError as exc:
         raise StateError(f"merged state is invalid: {exc}") from exc
     return HistoryState(
-        generation, versions, copies, retirements, drive_markers
+        generation, versions, copies, retirements, drive_markers, database
     )

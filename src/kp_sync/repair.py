@@ -110,7 +110,11 @@ def repair_history(config, *, apply=False, writers_paused=False, engine=None):
             dir=runtime, prefix="repair-"
         ) as directory:
             temporary = Path(directory)
-            manager = BaselineManager(runtime, engine.baseline_stores)
+            manager = BaselineManager(
+                runtime,
+                engine.baseline_stores,
+                keep_days=config.baseline["keep_days"],
+            )
             state = manager.load(temporary, read_only=not apply)
             blockers = list(_blockers(runtime))
             blockers += [

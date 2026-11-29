@@ -18,6 +18,10 @@ class Verification:
 
     info: KdbxInfo
     pending_reasons: tuple[str, ...] = ()
+    # Root group UUIDs read while the files were open with a password
+    # (PLAN 17), or ``None`` when they were not opened.
+    root_uuid: str | None = None
+    reference_root_uuid: str | None = None
 
     @property
     def verified(self) -> bool:
@@ -69,6 +73,7 @@ def verify_candidate(
         ) from exc
 
     pending: list[str] = []
+    root_uuid = reference_root_uuid = None
     size_drop = bool(reference_size and info.size * 2 < reference_size)
     needs_open = (
         info.major == 3
@@ -102,6 +107,7 @@ def verify_candidate(
                 )
             except CredentialsError as exc:
                 raise VerificationCredentialError(path) from exc
+            root_uuid = root_group_uuid(candidate)
             if reference_path is not None:
                 reference_key = (
                     reference_key_file
@@ -124,6 +130,7 @@ def verify_candidate(
                     )
                 except CredentialsError as exc:
                     raise VerificationCredentialError(reference_path) from exc
+                reference_root_uuid = root_group_uuid(reference)
                 reference_count = len(reference.entries)
                 candidate_count = len(candidate.entries)
                 dropped = reference_count - candidate_count
@@ -155,7 +162,17 @@ def verify_candidate(
             pending.append("large size drop requires confirmation")
         if require_keepassxc:
             _verify_with_keepassxc(path, password, key_file)
-    return Verification(info, tuple(pending))
+    return Verification(info, tuple(pending), root_uuid, reference_root_uuid)
+
+
+def root_group_uuid(database) -> str | None:
+    """Return an open database's root group UUID in canonical form."""
+    from kp_sync.state import normalize_root_uuid
+
+    try:
+        return normalize_root_uuid(database.root_group.uuid)
+    except (AttributeError, ValueError, TypeError):
+        return None
 
 
 def _verify_with_keepassxc(

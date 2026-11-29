@@ -43,7 +43,11 @@ def history_text(
         run_directory=runtime,
         ui=NoneUI(),
     )
-    baseline = BaselineManager(runtime, engine.baseline_stores)
+    baseline = BaselineManager(
+        runtime,
+        engine.baseline_stores,
+        keep_days=config.baseline["keep_days"],
+    )
     with tempfile.TemporaryDirectory(
         dir=temporary_root, prefix="history-"
     ) as name:
@@ -58,7 +62,20 @@ def history_text(
         info(f"cached password is unavailable for history counts: {exc}")
         password = None
     key_file = config.key_file if config.key_file.is_file() else None
-    lines = ["Retained versions:"]
+    lines = [
+        (
+            f"Database: root group {state.database.root_uuid} (recorded "
+            f"{state.database.recorded_at} by {state.database.host})"
+            if state.database is not None
+            else "Database: not recorded yet (learned at the next commit)"
+        )
+    ]
+    for name, root in sorted(baseline.foreign.items()):
+        lines.append(
+            f"  {name}: history of another database (root group {root}); "
+            "not shown"
+        )
+    lines.append("Retained versions:")
     if not state.versions:
         lines.append("  (none)")
     else:

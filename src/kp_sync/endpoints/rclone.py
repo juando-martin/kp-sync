@@ -17,6 +17,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 from kp_sync.endpoints.base import (
     COMPUTABLE_HASHES,
     Endpoint,
+    EndpointAbsent,
     EndpointError,
     EndpointFingerprint,
     EndpointUnavailable,
@@ -136,6 +137,8 @@ class RcloneEndpoint(Endpoint):
         )
         self._tracked: list[str] = []
         self._listing: dict[str, dict] | None = None
+        # Whether the last listing found the remote root folder missing.
+        self._root_missing = False
         self._listed_at = 0.0
         self.download_command = self._command(
             download, ("rclone", "copyto", "{remote}", "{file}"), transfer=True
@@ -376,10 +379,14 @@ class RcloneEndpoint(Endpoint):
             for arg in command
         ]
 
-    def _objects(self, command: Sequence[str]) -> list[dict]:
+    def _objects(
+        self, command: Sequence[str], *, missing_ok: bool = True
+    ) -> list[dict]:
         try:
             result = self._execute(command)
         except EndpointMissing:
+            if not missing_ok:
+                raise
             return []
         try:
             objects = json.loads(result.stdout)
@@ -455,7 +462,7 @@ class RcloneEndpoint(Endpoint):
             self._listing_enabled = False
         elif relative not in self._tracked:
             self._tracked.append(relative)
-        self._listing = None
+        self._invalidate()
 
     def _relative(self, remote_path: str) -> str | None:
         separator = "" if self.root.endswith(":") else "/"
@@ -515,10 +522,17 @@ class RcloneEndpoint(Endpoint):
         for pattern in includes:
             argv += ["--include", pattern]
         argv.append(self.root)
-        self._listing = None
+        self._invalidate()
+        try:
+            objects = self._objects(argv, missing_ok=False)
+        except EndpointMissing as exc:
+            # kp-sync never creates the root folder: a missing one may
+            # be a mistyped remote, so it is unreachable, not empty.
+            self._root_missing = True
+            self._listed_at = time.monotonic()
+            raise self._root_error() from exc
         listing = {
-            item.get("Path", item.get("Name")): item
-            for item in self._objects(argv)
+            item.get("Path", item.get("Name")): item for item in objects
         }
         for item in listing.values():
             if item.get("IsDir"):
@@ -529,18 +543,58 @@ class RcloneEndpoint(Endpoint):
         self._listed_at = time.monotonic()
         return listing
 
+    def _root_error(self) -> EndpointMissing:
+        return EndpointMissing(
+            f"{self.name}: remote folder does not exist: create it with "
+            f"`rclone mkdir {self.root}` or correct `remote`"
+        )
+
+    def _invalidate(self) -> None:
+        self._listing = None
+        self._root_missing = False
+
     def _listing_for(
         self, cached: bool, max_age: float | None = None
     ) -> dict[str, dict]:
-        if self._listing is not None and (
-            cached
-            or (
-                max_age is not None
-                and time.monotonic() - self._listed_at <= max_age
-            )
+        if cached or (
+            max_age is not None
+            and time.monotonic() - self._listed_at <= max_age
         ):
-            return self._listing
+            if self._root_missing:
+                raise self._root_error()
+            if self._listing is not None:
+                return self._listing
         return self.refresh()
+
+    def check_root(self) -> None:
+        """Fail unless the remote root folder exists.
+
+        Uses this run's listing when there is one; otherwise lists the
+        root itself (custom probes and glob-special paths list nothing
+        shared).
+
+        Raises:
+            EndpointMissing: If the root folder does not exist.
+            EndpointUnavailable: If rclone cannot inspect the remote.
+        """
+        if self._listing_enabled:
+            self._listing_for(cached=True)
+            return
+        try:
+            self._execute(
+                (
+                    "rclone",
+                    "lsjson",
+                    "--files-only",
+                    "--max-depth",
+                    "1",
+                    "--include",
+                    "/" + PurePosixPath(self.database_relative).parts[0],
+                    self.root,
+                )
+            )
+        except EndpointMissing as exc:
+            raise self._root_error() from exc
 
     def stat(
         self,
@@ -656,7 +710,7 @@ class RcloneEndpoint(Endpoint):
 
     def forget_observations(self) -> None:
         """Invalidate the cached listing before a new sync run."""
-        self._listing = None
+        self._invalidate()
 
     def probe_cached(self) -> EndpointFingerprint | None:
         """Probe while reusing this run's listing if available."""
@@ -707,11 +761,21 @@ class RcloneEndpoint(Endpoint):
             destination: Local file to receive the remote database.
 
         Raises:
-            :exc:`kp_sync.endpoints.rclone.EndpointMissing`: If absent.
+            EndpointAbsent: If a writable endpoint's own listing reached
+                the remote folder and found no database: the engine may
+                install one there (see PLAN 16 in the history chapter).
+            :exc:`kp_sync.endpoints.rclone.EndpointMissing`: If absent
+                otherwise (read-only, custom probe), or if the remote
+                folder itself does not exist.
             EndpointUnavailable: If the metadata query fails.
             EndpointError: If the download cannot be safely installed.
         """
         if self.probe(cached=True) is None:
+            if self._listing_enabled and not self.readonly:
+                raise EndpointAbsent(
+                    f"{self.name}: no database in the remote folder yet: "
+                    f"{self.database_remote}"
+                )
             raise EndpointMissing(f"{self.name}: remote database is absent")
         self._download(self.download_command, destination)
 
@@ -736,7 +800,7 @@ class RcloneEndpoint(Endpoint):
         try:
             self._execute(self._render(self.upload_command, Path(source)))
         finally:
-            self._listing = None
+            self._invalidate()
 
     def download_file(
         self,
@@ -813,7 +877,7 @@ class RcloneEndpoint(Endpoint):
         try:
             self._execute(("rclone", "copyto", str(source), remote_path))
         finally:
-            self._listing = None
+            self._invalidate()
 
     @staticmethod
     def _batch_names(names: Iterable[str]) -> list[str]:
@@ -888,7 +952,7 @@ class RcloneEndpoint(Endpoint):
                     )
                 )
             finally:
-                self._listing = None
+                self._invalidate()
 
     def download_files(
         self,
@@ -1008,7 +1072,7 @@ class RcloneEndpoint(Endpoint):
             except EndpointMissing:
                 pass
             finally:
-                self._listing = None
+                self._invalidate()
 
     def _child_path(self, remote_path: str) -> None:
         separator = "" if self.root.endswith(":") else "/"
@@ -1039,7 +1103,7 @@ class RcloneEndpoint(Endpoint):
         except EndpointMissing:
             pass
         finally:
-            self._listing = None
+            self._invalidate()
 
     def remove_directory(self, remote_path: str) -> None:
         """Remove an empty directory below the configured remote root.

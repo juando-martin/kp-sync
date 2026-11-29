@@ -76,20 +76,16 @@ Remaining acceptance gaps belong in PLAN.
 
 ## Open findings
 
-- **F14 (Confirmed, behaviour vs. documentation): an empty cloud folder
-  is never filled.** A cloud remote whose database file is absent raises
-  `EndpointMissing`, a kind of `EndpointUnavailable`, so the engine
-  skips it as unreachable, while an attached drive without a database
-  raises `EndpointAbsent` and receives the current version. A database
-  started in the hub (or adopted from a drive) therefore never reaches a
-  new cloud folder by itself, although "Starting a new database" in
-  `examples/README.md` says empty places are filled as they are reached;
-  the history is published there, only the database is not. Seen
-  2026-11-12 in the PLAN 15 live test (`doctor`'s probe fails until the
-  file is copied by hand). Filling it would need a rule for when an
-  absent cloud file is safe to create (an owner decision: it may also
-  mean a wrong remote path), e.g. only when its history store was
-  reached and holds this history.
+- **F15 (Confirmed, minor): a stale cached password stops the first
+  version without asking.** `_request_credentials` validates only a newly
+  typed password; a cached one is returned as is. If it does not open the
+  lone copy (the password was changed, or a cache left over from another
+  database run under the same profile name), `_first_version` waits with
+  "database could not be opened with the supplied credentials" instead of
+  asking for the password, until the cache times out (15 minutes). Seen
+  2026-11-20 in PLAN 16's live test with two synthetic databases under
+  `--config` (profile `default`). A fix would forget the rejected cached
+  password and ask once, as for a mistyped one.
 
 Add a code-review finding here (most important first, with
 **Confirmed** if reproduced or traced end to end, **Plausible** if it

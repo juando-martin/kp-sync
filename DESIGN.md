@@ -37,7 +37,7 @@ This is a navigation aid, not a second specification of the rules.
 | Concern | Authoritative sections |
 |---|---|
 | Unknown/stale copies, foreign saves, verification, backups and atomic promotion | [Sync algorithm](design/history-and-sync.md#sync-algorithm-kp-sync-sync) |
-| Shared history reconciliation, publication checks, pruning, session retirement and drive decommissioning | [Baseline store](design/history-and-sync.md#baseline-store) |
+| Shared history reconciliation, database identity, publication checks, pruning, session retirement and drive decommissioning | [Baseline store](design/history-and-sync.md#baseline-store) |
 | Lease ownership, synchronization serialization and runtime cleanup | [Daemon and leases](design/lifecycle.md#daemon-and-leases), [error handling and safety](design/architecture.md#error-handling-and-safety) |
 | Private runtime storage and explicit persistence exceptions | [Runtime state](design/lifecycle.md#runtime-state-all-under-xdg_runtime_dirkp-sync), [baseline store](design/history-and-sync.md#baseline-store), [configuration](design/configuration-cli.md#configuration-toml), [credentials](design/interaction.md#credentials) |
 | Credential lifetime, browser approval and secrets outside IPC/logs | [Credentials](design/interaction.md#credentials) |

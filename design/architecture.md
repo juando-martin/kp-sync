@@ -138,8 +138,11 @@ it is handled.
     which updates the file in place and so keeps Google Drive's version
     history. `probe` uses `rclone lsjson --hash REMOTE:pass.kdbx`; more than
     one object with that name (Drive allows duplicates) is an error to be
-    resolved by hand. The rclone config may come from the pendrive
-    (`$XDG_RUNTIME_DIR/rclone`) or from a normal path.
+    resolved by hand. When an empty cloud folder receives the database
+    (PLAN 16) is in step 2 of the sync algorithm (history chapter); a
+    missing remote root folder is unreachable, never created. The
+    rclone config may come from the pendrive (`$XDG_RUNTIME_DIR/rclone`)
+    or from a normal path.
   - `command`: arbitrary fetch/store (and optional probe) commands.
   - `session`: a remote system with the database staged for it (sshfs
     read-only/read-write, or Windows via `kp-access`), discovered from
@@ -189,7 +192,9 @@ it is handled.
   - `new`: unknown bytes and no usable record (a drive never seen before,
     or seen so long ago that its version was pruned). It is never promoted
     as the only source; see "Unknown copies" in the sync algorithm.
-  - `missing`: unreachable or absent.
+  - `missing`: unreachable or absent. A committed run's summary shows a
+    copy it filled (an attached drive or cloud folder without a
+    database, a missing hub) as `installed` instead.
   The **current version** is computed from the versions held by reachable
   copies: the **heads** are those that are not an ancestor of another one.
   With one head, it is the current version. With several (branches that

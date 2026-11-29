@@ -438,7 +438,9 @@ class EndpointTest(unittest.TestCase):
         outcomes[:] = [1, 3]
         with self.assertRaises(EndpointUnavailable):
             endpoint.probe()
-        self.assertIsNone(endpoint.probe())
+        # Status 3 on the root listing: a missing remote folder.
+        with self.assertRaisesRegex(EndpointUnavailable, "rclone mkdir"):
+            endpoint.probe()
         endpoint.probe()
         self.assertEqual(len(calls), 7)
 
