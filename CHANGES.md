@@ -3,6 +3,15 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Fixed
+
+- `kp-sync doctor` no longer reports `keyring-possession` "Permission
+  denied", nor leaves its temporary diagnostic key (random bytes, no
+  password) in the user keyring, in a session without the user keyring
+  linked: it makes the link first, as caching a password always did.
+
 ## 0.7.2 (2026-11-30)
 
 ### Added

@@ -152,7 +152,7 @@ class CredentialProvider:
     def cached_password(self) -> str | None:
         """Return the cached password, adopting a legacy key once."""
         backend = self._backend()
-        _link_user_keyring(backend)
+        link_user_keyring(backend)
         value = self._read(backend, self._description())
         if value is None and self.config.profile is None:
             # Only the default profile adopts the legacy key.
@@ -171,13 +171,13 @@ class CredentialProvider:
     def cached_copy_password(self, slot: str) -> str | None:
         """Return a cached password for one validated copy slot."""
         backend = self._backend()
-        _link_user_keyring(backend)
+        link_user_keyring(backend)
         return self._read(backend, self._description(slot))
 
     def cache_password(self, password: str) -> None:
         """Cache the profile password for its configured timeout."""
         backend = self._backend()
-        _link_user_keyring(backend)
+        link_user_keyring(backend)
         self._store(
             backend,
             self._description(),
@@ -188,7 +188,7 @@ class CredentialProvider:
     def cache_copy_password(self, slot: str, password: str) -> None:
         """Cache a copy-specific password for at most five minutes."""
         backend = self._backend()
-        _link_user_keyring(backend)
+        link_user_keyring(backend)
         self._store(
             backend,
             self._description(slot),
@@ -297,7 +297,7 @@ class CredentialProvider:
     def forget(self) -> bool:
         """Revoke this profile's database password."""
         backend = self._backend()
-        _link_user_keyring(backend)
+        link_user_keyring(backend)
         forgotten = self._revoke(backend, self._description())
         if self.config.profile is None:
             forgotten = self._revoke(backend, LEGACY_DESCRIPTION) or forgotten
@@ -306,7 +306,7 @@ class CredentialProvider:
     def forget_copy_password(self, slot: str) -> bool:
         """Revoke one copy-specific password, if it is present."""
         backend = self._backend()
-        _link_user_keyring(backend)
+        link_user_keyring(backend)
         return self._revoke(backend, self._description(slot))
 
     def forget_all(self) -> bool:
@@ -339,7 +339,15 @@ class CredentialProvider:
         return forgotten
 
 
-def _link_user_keyring(backend: Keyring) -> None:
+def link_user_keyring(backend: Keyring) -> None:
+    """Link the user keyring into this process's session keyring.
+
+    Without the link a process may not possess the keys it adds, and the
+    kernel denies it changing or revoking them.
+
+    Raises:
+        CredentialError: The kernel refused the link.
+    """
     try:
         backend.link(KEY_SPEC_USER_KEYRING, KEY_SPEC_SESSION_KEYRING)
     except OSError as exc:

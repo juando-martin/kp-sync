@@ -1870,6 +1870,11 @@ def _diagnostic_keyring_probe(
             KEY_SPEC_USER_KEYRING,
         )
 
+        from kp_sync.credentials import link_user_keyring
+
+        # As the password cache does: otherwise this process may not
+        # possess the key, and could neither time it out nor revoke it.
+        link_user_keyring(keyctl)
         description = f"kp-sync:doctor:{uuid.uuid4().hex}".encode("ascii")
         token = os.urandom(32)
         key_id: int | None = None

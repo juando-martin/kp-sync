@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
+import errno
 import os
 import io
 import contextlib
@@ -11,13 +12,14 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.udevmon_fake import FakeUdevmon
 from tests.udevmon_fake import action as udevmon_action
 from tests.udevmon_fake import device as udevmon_device
 from kp_sync.lock import LockTimeout, file_lock
 from kp_sync.config import EndpointConfig, load_config
+from kp_sync.credentials import CredentialError
 from kp_sync.paths import run_dir
 from kp_sync.integration import (
     _rclone_checks,
@@ -751,24 +753,62 @@ class IntegrationTest(unittest.TestCase):
     def test_doctor_diagnostic_key_can_be_revoked_and_expires_if_interrupted(
         self,
     ):
-        from linux_keyctl import KEY_POS_SETATTR
+        from linux_keyctl import (
+            KEY_POS_SETATTR,
+            KEY_SPEC_SESSION_KEYRING,
+            KEY_SPEC_USER_KEYRING,
+        )
 
         keyring = FakeKeyring()
         keyring.permissions = KEY_POS_SETATTR
+        calls = []
+
+        def possessed(name):
+            def call(*args):
+                calls.append(name)
+                if name != "link" and "link" not in calls:
+                    # As the kernel, where nothing else made the link.
+                    raise PermissionError(errno.EACCES, "Permission denied")
+                return getattr(keyring, name)(*args)
+
+            return call
 
         def runner(argv, **kwargs):
             self.assertIn("--property=KeyringMode=shared", argv)
             return subprocess.CompletedProcess(argv, 0, keyring.value, b"")
 
         with contextlib.ExitStack() as stack:
-            for name in ("add_key", "set_perm", "set_timeout", "revoke"):
+            for name in (
+                "link",
+                "add_key",
+                "set_perm",
+                "set_timeout",
+                "revoke",
+            ):
                 stack.enter_context(
-                    patch(f"linux_keyctl.{name}", getattr(keyring, name))
+                    patch(f"linux_keyctl.{name}", possessed(name))
                 )
             ok, detail = _diagnostic_keyring_probe(runner)()
         self.assertTrue(ok, detail)
+        self.assertEqual(
+            keyring.linked, (KEY_SPEC_USER_KEYRING, KEY_SPEC_SESSION_KEYRING)
+        )
+        self.assertEqual(calls[:2], ["link", "add_key"])
         self.assertTrue(keyring.revoked)
         self.assertEqual(keyring.timeout, 60)
+
+    def test_doctor_adds_no_diagnostic_key_without_the_keyring_link(self):
+        keyring = FakeKeyring()
+        keyring.link_error = errno.EACCES
+        runner = Mock()
+        with (
+            patch("linux_keyctl.link", keyring.link),
+            patch("linux_keyctl.add_key") as add_key,
+            self.assertRaisesRegex(CredentialError, "cannot link"),
+        ):
+            _diagnostic_keyring_probe(runner)()
+        add_key.assert_not_called()
+        runner.assert_not_called()
 
 
 class IntegrationProfileCheckTest(unittest.TestCase):
