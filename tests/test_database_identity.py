@@ -270,6 +270,214 @@ class DatabaseIdentityTest(unittest.TestCase):
             PendingStore(engine.run_directory).load()["decisions"]
         )
 
+    def doctor_checks(self, engine):
+        from kp_sync.history_command import history_store_checks
+
+        return {
+            name: (ok, message)
+            for name, ok, message in history_store_checks(
+                engine.config,
+                run_directory=engine.run_directory,
+                stores=engine.baseline_stores,
+            )
+        }
+
+    def test_doctor_history_names_the_database_of_each_store(self):
+        engine = self.learned()
+        root = root_of(self.cloud_db, self.key)
+        cloud = HistoryState.load(self.remote / "kp-sync" / "state.json")
+        before = (self.remote / "kp-sync" / "state.json").read_bytes()
+        checks = self.doctor_checks(engine)
+        self.assertEqual(
+            checks["history"], (True, f"database root group {root}")
+        )
+        ok, message = checks["history:cloud"]
+        self.assertTrue(ok)
+        self.assertIn("this database's history", message)
+        self.assertIn(f"{len(cloud.versions)} version", message)
+        # Configured but not attached: reported, not read.
+        ok, message = checks["history:pendrive"]
+        self.assertTrue(ok)
+        self.assertIn("not checked", message)
+        self.assertEqual(
+            (self.remote / "kp-sync" / "state.json").read_bytes(), before
+        )
+
+    def test_doctor_history_fails_a_store_of_another_database(self):
+        engine = self.learned()
+        self.foreign_drive_history()
+        before = (self.mount / "kp-sync" / "state.json").read_bytes()
+        engine = self.engine("left", drive=True)
+        checks = self.doctor_checks(engine)
+        ok, message = checks["history:pendrive"]
+        self.assertFalse(ok)
+        self.assertIn("history of another database", message)
+        self.assertTrue(checks["history:cloud"][0])
+        self.assertEqual(
+            (self.mount / "kp-sync" / "state.json").read_bytes(), before
+        )
+
+    def test_doctor_history_fails_two_histories_of_one_database(self):
+        self.learned()
+        self.foreign_drive_history(root=root_of(self.cloud_db, self.key))
+        engine = self.engine("left", drive=True)
+        ok, message = self.doctor_checks(engine)["history"]
+        self.assertFalse(ok)
+        self.assertIn("two separate histories", message)
+        ok, message = self.doctor_checks(engine)["history:cloud"]
+        self.assertNotIn("this database's", message)
+
+    def test_doctor_history_warns_before_the_record_is_learned(self):
+        engine = self.engine("left")
+        self.assertEqual(engine.sync().action, "committed")
+        payload = json.loads(
+            (self.remote / "kp-sync" / "state.json").read_text()
+        )
+        payload.pop("database", None)
+        (self.remote / "kp-sync" / "state.json").write_text(
+            json.dumps(payload)
+        )
+        state = HistoryState.load(engine.run_directory / "state.json")
+        state.database = None
+        state.save(engine.run_directory / "state.json")
+        checks = self.doctor_checks(engine)
+        ok, message = checks["history"]
+        self.assertTrue(ok)
+        self.assertIn("no store records the database yet", message)
+        ok, message = checks["history:cloud"]
+        self.assertTrue(ok)
+        self.assertIn("no database record yet", message)
+
+    def test_doctor_history_names_a_damaged_runtime_cache(self):
+        engine = self.learned()
+        (engine.run_directory / "state.json").write_text("{not json")
+        checks = self.doctor_checks(engine)
+        ok, message = checks["history"]
+        self.assertFalse(ok)
+        self.assertIn("runtime history cache", message)
+        # The stores are still reported, but compared with nothing.
+        ok, message = checks["history:cloud"]
+        self.assertTrue(ok)
+        self.assertIn("database root group", message)
+        self.assertNotIn("this database's", message)
+
+    def test_doctor_history_setup_error_is_one_failed_check(self):
+        from kp_sync.history_command import history_store_checks
+
+        engine = self.learned()
+        with patch(
+            "kp_sync.history_command.endpoints_from_config",
+            side_effect=ValueError("duplicate endpoint"),
+        ):
+            checks = history_store_checks(
+                engine.config, run_directory=engine.run_directory
+            )
+        self.assertEqual(len(checks), 1)
+        self.assertFalse(checks[0][1])
+        self.assertIn("duplicate endpoint", checks[0][2])
+
+    def test_doctor_history_keeps_stale_drive_records(self):
+        from kp_sync.drives import register_drive
+        from kp_sync.history_command import history_store_checks, history_text
+
+        engine = self.learned()
+        gone = self.root / "gone"
+        gone.mkdir()
+        register_drive(engine.run_directory, gone, "serial:stale")
+        gone.rmdir()
+        records = list((engine.run_directory / "drives").glob("*.json"))
+        self.assertEqual(len(records), 1)
+        history_store_checks(engine.config, run_directory=engine.run_directory)
+        self.assertTrue(records[0].exists())
+        history_text(
+            engine.config,
+            run_directory=engine.run_directory,
+            credentials=engine.credentials,
+        )
+        self.assertTrue(records[0].exists())
+
+    def test_doctor_history_says_why_a_store_is_not_read(self):
+        from dataclasses import replace
+        from types import SimpleNamespace
+
+        engine = self.learned()
+        for changes, reason in (
+            ({"readonly": True}, "is read-only"),
+            ({"enabled": False}, "is disabled"),
+            ({}, "no attached drive"),
+        ):
+            item = {
+                "name": "pendrive",
+                "enabled": True,
+                "readonly": False,
+                "type": "file",
+                "source": "runtime",
+            } | changes
+            engine.config = replace(
+                engine.config, endpoints=(SimpleNamespace(**item),)
+            )
+            ok, message = self.doctor_checks(engine)["history:pendrive"]
+            self.assertTrue(ok)
+            self.assertIn(reason, message)
+            self.assertIn("not checked", message)
+
+    def test_doctor_history_reports_another_database_once(self):
+        self.learned()
+        self.foreign_drive_history()
+        engine = self.engine("left", drive=True)
+        with patch("kp_sync.baseline.error") as error:
+            ok, _ = self.doctor_checks(engine)["history:pendrive"]
+        self.assertFalse(ok)
+        error.assert_not_called()
+
+    def test_doctor_history_unreadable_store_does_not_hide_others(self):
+        self.learned()
+        engine = self.engine("left", drive=True)
+        (self.mount / "kp-sync").mkdir(exist_ok=True)
+        (self.mount / "kp-sync" / "state.json").write_text("{not json")
+        checks = self.doctor_checks(engine)
+        ok, message = checks["history:pendrive"]
+        self.assertFalse(ok)
+        self.assertIn("cannot be read", message)
+        self.assertIn("this database's history", checks["history:cloud"][1])
+        self.assertIn("database root group", checks["history"][1])
+
+    def test_doctor_history_of_two_drives_with_one_endpoint_name(self):
+        from kp_sync.baseline import DriveStore
+        from kp_sync.drives import DriveEndpoint
+        from kp_sync.history_command import history_store_checks
+
+        self.learned()
+        self.foreign_drive_history()
+        engine = self.engine("left", drive=True)
+        other = self.root / "other-mount"
+        other.mkdir()
+        stores = (
+            *engine.baseline_stores,
+            DriveStore(
+                DriveEndpoint(
+                    "pendrive",
+                    other,
+                    "pass.kdbx",
+                    "serial:other",
+                    identity_resolver=lambda mount: "serial:other",
+                ),
+                "kp-sync",
+            ),
+        )
+        messages = [
+            message
+            for name, _, message in history_store_checks(
+                engine.config,
+                run_directory=engine.run_directory,
+                stores=stores,
+            )
+            if name == "history:pendrive"
+        ]
+        self.assertEqual(len(messages), 2)
+        self.assertIn("another database", messages[0])
+        self.assertIn("no history yet", messages[1])
+
     def test_left_out_store_does_not_stop_a_commit(self):
         # Its copy is left out unread; the check before the write must
         # not take that copy for one that changed during the run.

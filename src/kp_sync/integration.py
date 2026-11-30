@@ -901,6 +901,7 @@ def doctor(
     swap_probe: Callable[[], tuple[bool, str]] | None = None,
     encrypted_hub_probe: Callable[[Config], tuple[bool, str]] | None = None,
     self_test: bool = False,
+    history: bool = False,
     environ: dict | None = None,
 ) -> list[Check]:
     """Run diagnostics; session round trips may edit authorized_keys.
@@ -1311,6 +1312,19 @@ def doctor(
     )
     if config.sessions["enabled"]:
         checks.extend(session_checks(config, runtime_dir=runtime_dir))
+    if history:
+        # Opt-in: it reads every history store ("Database identity").
+        from kp_sync.history_command import history_store_checks
+
+        checks.extend(
+            Check(*item)
+            for item in history_store_checks(
+                config,
+                run_directory=run_dir(
+                    config.profile, xdg_runtime_dir=runtime_dir
+                ),
+            )
+        )
     if self_test:
         from kp_sync.sessions.diagnostic import self_test as session_self_test
 

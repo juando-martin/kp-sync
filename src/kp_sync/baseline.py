@@ -419,12 +419,18 @@ class BaselineManager:
         self.publication_outcomes[store_name] = reason
 
     def load(
-        self, temporary: Path, *, read_only: bool = False
+        self,
+        temporary: Path,
+        *,
+        read_only: bool = False,
+        report_foreign: bool = True,
     ) -> HistoryState:
         """Load and merge cached and available shared state.
 
         ``temporary`` is the private download directory. Unavailable
-        stores are skipped; snapshots support checks.
+        stores are skipped; snapshots support checks. Without
+        ``report_foreign``, another database's store is only recorded in
+        ``foreign`` (``doctor`` reports it itself).
         """
         cache = HistoryState.load(self.runtime / "state.json")
         self.cache = cache
@@ -461,13 +467,15 @@ class BaselineManager:
                 and state.database is not None
                 and state.database.root_uuid != identity.root_uuid
             ):
-                error(
-                    f"{store_location(store)} holds the history of another "
-                    "database (root group "
-                    f"{state.database.root_uuid}, not "
-                    f"{identity.root_uuid}): wrong `remote` or "
-                    "`[baseline] dir`? It is neither read nor published to."
-                )
+                if report_foreign:
+                    error(
+                        f"{store_location(store)} holds the history of "
+                        "another database (root group "
+                        f"{state.database.root_uuid}, not "
+                        f"{identity.root_uuid}): wrong `remote` or "
+                        "`[baseline] dir`? It is neither read nor "
+                        "published to."
+                    )
                 self.foreign[store.name] = state.database.root_uuid
                 self.publication_outcomes[store.name] = "another database"
                 continue

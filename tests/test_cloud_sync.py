@@ -197,6 +197,28 @@ class Credentials:
         pass
 
 
+class CachingCredentials(Credentials):
+    """A keyring stand-in: a cached password until forgotten."""
+
+    def __init__(self, key_file, cached=None):
+        super().__init__(key_file)
+        self.cached = cached
+
+    def cached_password(self):
+        return self.cached
+
+    def password(self, ui):
+        if self.cached is None:
+            self.cached = ui.password("KeePass database password")
+        return self.cached
+
+    def cache_password(self, password):
+        self.cached = password
+
+    def forget(self):
+        self.cached = None
+
+
 class CloudSyncTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -1060,6 +1082,109 @@ class CloudSyncTest(unittest.TestCase):
         engine.config.hub.write_bytes(self.initial)
         engine.config.hub.chmod(0o600)
         return engine
+
+    def test_stale_cached_password_is_replaced_at_the_first_version(self):
+        # A cached password that does not open the lone copy
+        # (changed, or another database's) is asked for once.
+        (self.remote / "new").mkdir()
+        ui = FakeUI(passwords=["test-password"], confirmations=[True])
+        engine = self.hub_first("left", "new", ui=ui)
+        engine.credentials = CachingCredentials(self.key, "stale-password")
+        result = engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+        self.assertEqual(engine.credentials.cached, "test-password")
+        asked = [event for event in ui.events if event[0] == "password"]
+        self.assertEqual(len(asked), 1, ui.events)
+
+    def test_replacement_password_stays_cached_when_declined(self):
+        # The next run must not ask again for the password just typed.
+        (self.remote / "new").mkdir()
+        ui = FakeUI(passwords=["test-password"], confirmations=[False])
+        engine = self.hub_first("left", "new", ui=ui)
+        engine.credentials = CachingCredentials(self.key, "stale-password")
+        result = engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertEqual(engine.credentials.cached, "test-password")
+
+    def test_first_version_asks_only_once_after_a_stale_cache(self):
+        (self.remote / "new").mkdir()
+        ui = FakeUI(
+            passwords=["wrong-1", "wrong-2", "wrong-3"], confirmations=[True]
+        )
+        engine = self.hub_first("left", "new", ui=ui)
+        engine.credentials = CachingCredentials(self.key, "stale-password")
+        result = engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertIn("credentials", result.pending)
+        asked = [event for event in ui.events if event[0] == "password"]
+        self.assertEqual(len(asked), 1, ui.events)
+        # Neither opened it: the earlier password stays cached.
+        self.assertEqual(engine.credentials.cached, "stale-password")
+        self.assertFalse((self.remote / "new" / "pass.kdbx").exists())
+
+    def test_rejected_password_cached_by_the_client_is_replaced_back(self):
+        # A daemon client caches the typed password before replying.
+        class ClientUI(FakeUI):
+            def password(self, prompt, *, slot=None):
+                credentials.cached = super().password(prompt, slot=slot)
+                return credentials.cached
+
+        (self.remote / "new").mkdir()
+        credentials = CachingCredentials(self.key, "stale-password")
+        engine = self.hub_first(
+            "left", "new", ui=ClientUI(passwords=["wrong"])
+        )
+        engine.credentials = credentials
+        self.assertEqual(engine.sync().action, "pending")
+        self.assertEqual(credentials.cached, "stale-password")
+
+    def test_rejected_password_does_not_renew_the_cached_one(self):
+        (self.remote / "new").mkdir()
+        credentials = CachingCredentials(self.key, "stale-password")
+        engine = self.hub_first("left", "new", ui=FakeUI(passwords=["wrong"]))
+        engine.credentials = credentials
+        with patch.object(credentials, "cache_password") as cache:
+            self.assertEqual(engine.sync().action, "pending")
+        cache.assert_not_called()
+
+    def test_wrong_key_file_keeps_the_confirmed_cached_password(self):
+        # The key file fails like a password: retyping the cached
+        # password keeps it and names the key file.
+        (self.remote / "new").mkdir()
+        other_key = self.root / "other.keyx"
+        other_key.write_bytes(b"another key")
+        ui = FakeUI(passwords=["test-password"], confirmations=[True])
+        engine = self.hub_first("left", "new", ui=ui)
+        engine.credentials = CachingCredentials(other_key, "test-password")
+        result = engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertIn("key file", result.pending)
+        self.assertEqual(engine.credentials.cached, "test-password")
+        self.assertFalse((self.remote / "new" / "pass.kdbx").exists())
+
+    def test_keyring_failure_in_the_first_version_retry_waits(self):
+        from kp_sync.credentials import CredentialError
+
+        class FailingKeyring(CachingCredentials):
+            # Fails from the first read after the password is used.
+            failing = False
+
+            def cached_password(self):
+                if self.failing:
+                    raise CredentialError("keyring unavailable")
+                return self.cached
+
+            def password(self, ui):
+                self.failing = True
+                return self.cached
+
+        (self.remote / "new").mkdir()
+        engine = self.hub_first("left", "new", ui=FakeUI(confirmations=[True]))
+        engine.credentials = FailingKeyring(self.key, "stale-password")
+        result = engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertIn("password cache failed", result.pending)
+        self.assertFalse((self.remote / "new" / "pass.kdbx").exists())
 
     def test_new_cloud_folder_receives_the_hub_database(self):
         (self.remote / "new").mkdir()

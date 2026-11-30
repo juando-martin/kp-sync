@@ -3,6 +3,27 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Added
+
+- `kp-sync doctor --history` also reads each history store (the cloud
+  and attached drives, read-only) and checks which database it records:
+  another database's history (a wrong `remote` or `[baseline] dir`) and
+  two histories of one database fail, before a sync finds them.
+
+### Fixed
+
+- Recording the first version no longer waits up to 15 minutes, with
+  "database could not be opened with the supplied credentials", when
+  the cached password does not open the copy (the password was changed,
+  or the cache was another database's under the same profile): the
+  password is asked for once and replaces the cached one if it opens
+  the copy. If the same password is typed again, the wait names the key
+  file as the likely cause.
+- `kp-sync history` no longer removes the record of a drive whose mount
+  is gone, which the daemon's drive handling may still need.
+
 ## 0.7.1 (2026-11-29)
 
 ### Fixed

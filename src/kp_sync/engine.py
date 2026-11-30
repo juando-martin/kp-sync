@@ -3034,8 +3034,8 @@ class SyncEngine:
                 if password != previous and not self._opens_an_observed_copy(
                     password, key_file
                 ):
-                    # A mistyped password must not stay cached for the
-                    # The keyring times out; copies may differ after a
+                    # A mistyped password must not stay cached until
+                    # the keyring times out. Copies may differ after a
                     # password change, so any accepting copy suffices.
                     forget = getattr(self.credentials, "forget", None)
                     if forget is not None:
@@ -3050,6 +3050,82 @@ class SyncEngine:
         except CredentialError as exc:
             raise SyncError(str(exc)) from exc
         raise SyncError("the supplied password was rejected three times")
+
+    def _verify_first_version(
+        self, source: Observation, password: str, key_file: Path
+    ):
+        return verify_candidate(
+            source.local_path,
+            password=password,
+            key_file=key_file,
+            require_keepassxc=True,
+            max_entry_drop=self.config.verify["max_entry_drop"],
+            min_entry_drop=self.config.verify["min_entry_drop"],
+        )
+
+    def _retry_first_version_password(
+        self, source: Observation, cached: str, error: Exception
+    ):
+        """Ask once when the cached password does not open the copy.
+
+        A cached password is not checked when it is read: one left from
+        a password change, or another database's under this profile,
+        fails here. The key file fails the same way, so the cached
+        password is kept unless a newly typed one opens the copy.
+        Returns ``(verification, password, key_file)`` or a reason.
+        """
+        reason = f"the copy cannot become the first version: {error}"
+        try:
+            if (
+                cached in self._transient_passwords
+                or self.credentials.cached_password() != cached
+            ):
+                return reason
+            self.ui.notify(
+                "The cached password and the key file do not open the "
+                "database copy."
+            )
+            typed = self.ui.password("KeePass database password")
+            if typed is None:
+                return reason
+            if typed == cached:
+                return (
+                    f"{reason}; the password was confirmed, so the key "
+                    "file may not be this database's"
+                )
+            key_file = self.credentials.key_file(self.ui)
+            if key_file is None:
+                self._restore_cached_password(cached)
+                return reason
+            try:
+                verification = self._verify_first_version(
+                    source, typed, key_file
+                )
+            except VerificationCredentialError as exc:
+                # Neither opens it: keep the earlier password (a daemon
+                # client has already cached the typed one).
+                self._restore_cached_password(cached)
+                self.ui.notify(
+                    "The password does not open the database copy either."
+                )
+                return f"the copy cannot become the first version: {exc}"
+            except VerificationError as exc:
+                self.credentials.cache_password(typed)
+                return f"the copy cannot become the first version: {exc}"
+            self.credentials.cache_password(typed)
+        except CredentialError as exc:
+            return f"{reason}; the password cache failed: {exc}"
+        self._known_credentials = [
+            item for item in self._known_credentials if item[0] != cached
+        ]
+        if (typed, key_file) not in self._known_credentials:
+            self._known_credentials.append((typed, key_file))
+        return verification, typed, key_file
+
+    def _restore_cached_password(self, password: str) -> None:
+        # Only if replaced: caching it again would renew its timeout.
+        if self.credentials.cached_password() != password:
+            self.credentials.cache_password(password)
 
     def _cache_selected_password(self, password: str) -> None:
         if password not in self._transient_passwords:
@@ -3499,18 +3575,18 @@ class SyncEngine:
         password, key_file = self._request_credentials()
         if password is None or key_file is None:
             return wait(
-                "the first version needs the password and a readable key "
-                "file; copies were left unchanged"
+                "the first version needs the password and a readable "
+                "key file; copies were left unchanged"
             )
         try:
-            verification = verify_candidate(
-                source.local_path,
-                password=password,
-                key_file=key_file,
-                require_keepassxc=True,
-                max_entry_drop=self.config.verify["max_entry_drop"],
-                min_entry_drop=self.config.verify["min_entry_drop"],
+            verification = self._verify_first_version(
+                source, password, key_file
             )
+        except VerificationCredentialError as exc:
+            retried = self._retry_first_version_password(source, password, exc)
+            if isinstance(retried, str):
+                return wait(retried)
+            verification, password, key_file = retried
         except VerificationError as exc:
             return wait(f"the copy cannot become the first version: {exc}")
         if not verification.verified:
@@ -5302,11 +5378,14 @@ def endpoints_from_config(
     run_directory: str | os.PathLike[str],
     *,
     rclone_daemons: dict | None = None,
+    remove_stale_drives: bool = True,
 ) -> tuple[Endpoint, ...]:
     """Create endpoint adapters from configuration and attached drives.
 
     Runtime-discovered sessions are added by ``session_endpoints``. This
-    constructs adapters without probing remote endpoints.
+    constructs adapters without probing remote endpoints. Read-only
+    commands pass ``remove_stale_drives=False``: stale drive records
+    are then skipped but left for the daemon's drive handling.
 
     ``rclone_daemons`` is the daemon's registry of owned ``rclone rcd``
     transports for endpoints with ``rclone_transport = "auto"``, kept
@@ -5356,7 +5435,7 @@ def endpoints_from_config(
 
     endpoints.extend(session_endpoints(config, run_directory))
     try:
-        drives = list_drives(run_directory)
+        drives = list_drives(run_directory, remove_stale=remove_stale_drives)
     except DriveError as exc:
         raise SyncError(f"cannot inspect attached drives: {exc}") from exc
     for drive in drives:

@@ -755,7 +755,7 @@ a file completing that alias of
 Unchanged files are left alone. Needs no profile and contacts nothing;
 run it again after upgrading argcomplete.
 .TP
-\fBdoctor\fR [\fB\-\-self\-test\fR]
+\fBdoctor\fR [\fB\-\-history\fR] [\fB\-\-self\-test\fR]
 Check the installation and print one
 .BR OK ,
 .B WARNING
@@ -776,6 +776,12 @@ configuration loads, each of this profile's drive actions runs this
 kp-sync, and their last runs succeeded. Some checks contact
 configured endpoints. Exits 1 if any check fails.
 .RS
+.TP
+.B \-\-history
+Also read each history store (the cloud and attached drives; read-only,
+without the password) and check that it records this database: a store
+holding another database's history, or two separate histories of one
+database, fails; a store without a record yet is a warning.
 .TP
 .B \-\-self\-test
 Also authorize a five-minute restricted localhost key and perform a

@@ -1917,7 +1917,12 @@ class EngineTest(unittest.TestCase):
         result = engine.sync()
         self.assertEqual(result.action, "pending")
         self.assertIn("cannot become the first version", result.pending)
-        self.assertEqual(self._questions(ui), [])
+        # Only whether to review now (answered yes here), then the
+        # password once more; never the first-version question.
+        (question,) = self._questions(ui)
+        self.assertIn("review now", str(question))
+        events = [event for event, _ in ui.events]
+        self.assertEqual(events.count("password"), 1)
         self.assertEqual(
             HistoryState.load(self.run_dir / "state.json").versions, {}
         )

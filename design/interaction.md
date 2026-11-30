@@ -292,7 +292,15 @@ send a request to the daemon, and in time-limited contexts return at once
   A newly entered password is checked against an observed local copy
   before the run relies on it; a rejected one is removed from the keyring
   (`forget`) and asked again, up to three times, then the run fails
-  without caching it.
+  without caching it. A cached password is used as it is (checking it
+  would open a copy on every run); where nothing else can open the copy,
+  the first version of a lone copy, a cached password the copy rejects
+  (changed since, or another database's under this profile name) is
+  asked for once, with a notice. A mismatched key file fails the same
+  way, so the cached password is replaced only when the typed one opens
+  the copy; retyping the same password names the key file instead, and
+  a failure (or a keyring error) leaves the run waiting with the earlier
+  password still cached.
 - A copy that opens with neither the cached password nor one learned in the
   run (an old pendrive with a former master key) gets its own key,
   `kp-sync:PROFILE:copy:SLOT`, so its password never replaces the main one.

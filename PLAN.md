@@ -187,8 +187,9 @@ line and wait their turn.
     hand. Not yet seen: duplicate names on Drive and the PLAN 15 path
     through `kp-sync setup`.
 
-17. **Database identity from the root group UUID.** Implemented on
-    branch `cloud-fill`, not yet released; approved 2026-11-20 (rules in
+17. **Database identity from the root group UUID.** Released in 0.7.0
+    (0.7.1: syncs while another database's endpoint is left out);
+    approved 2026-11-20 (rules in
     "Database identity" in the baseline store, history chapter). The
     history records the root group UUID of its database (nothing is
     written into the database), learned at the first commit verified
@@ -210,8 +211,9 @@ line and wait their turn.
     detection and its retention gap, the commit check, the remembered
     copy and the first-version record. pykeepass-created fixtures share
     one template root UUID; `create_database(..., another_database=True)`
-    makes another database. Not done: `doctor`'s store check (doctor
-    reads no history store today; to decide whether it should). Root
+    makes another database. `doctor --history` (opt-in, it contacts
+    the stores) reads each store read-only and reports its record,
+    another database's store and two histories of one database. Root
     group UUID kept (2026-11-21, the cloud file's revisions): one edit
     each from KeePassXC 2.6.6, 2.7.10 and the one phone app that saves
     the database. Live 2026-11-20 with kp-test's

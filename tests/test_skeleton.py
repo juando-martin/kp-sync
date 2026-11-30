@@ -347,11 +347,19 @@ class SkeletonTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(main(["doctor"]), 0)
-            doctor.assert_called_with(config.return_value, self_test=False)
+            doctor.assert_called_with(
+                config.return_value, self_test=False, history=False
+            )
             self.assertEqual(
                 main(["--profile", "test", "doctor", "--self-test"]), 0
             )
-            doctor.assert_called_with(config.return_value, self_test=True)
+            doctor.assert_called_with(
+                config.return_value, self_test=True, history=False
+            )
+            self.assertEqual(main(["doctor", "--history"]), 0)
+            doctor.assert_called_with(
+                config.return_value, self_test=False, history=True
+            )
         with patch(
             "kp_sync.sessions.sftp_serve.serve", return_value=1
         ) as serve:

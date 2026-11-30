@@ -76,17 +76,6 @@ Remaining acceptance gaps belong in PLAN.
 
 ## Open findings
 
-- **F15 (Confirmed, minor): a stale cached password stops the first
-  version without asking.** `_request_credentials` validates only a newly
-  typed password; a cached one is returned as is. If it does not open the
-  lone copy (the password was changed, or a cache left over from another
-  database run under the same profile name), `_first_version` waits with
-  "database could not be opened with the supplied credentials" instead of
-  asking for the password, until the cache times out (15 minutes). Seen
-  2026-11-20 in PLAN 16's live test with two synthetic databases under
-  `--config` (profile `default`). A fix would forget the rejected cached
-  password and ask once, as for a mistyped one.
-
 Add a code-review finding here (most important first, with
 **Confirmed** if reproduced or traced end to end, **Plausible** if it
 needs a timing window or an uncommon configuration) and remove it when

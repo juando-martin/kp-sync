@@ -39,7 +39,7 @@ def history_text(
     temporary_root = ensure_private_directory(runtime / "tmp")
     engine = SyncEngine(
         config,
-        endpoints_from_config(config, runtime),
+        endpoints_from_config(config, runtime, remove_stale_drives=False),
         run_directory=runtime,
         ui=NoneUI(),
     )
@@ -132,6 +132,177 @@ def history_text(
             count = _entry_count(backup, digest, password, key_file)
             lines.append(f"  {backup.name}  entries: {count}")
     return "\n".join(lines) + "\n"
+
+
+def history_store_checks(
+    config: Config,
+    *,
+    run_directory: str | os.PathLike[str] | None = None,
+    stores=None,
+) -> list[tuple[str, bool, str]]:
+    """Read each history store and check which database it records.
+
+    Returns ``(name, ok, message)`` triples for ``doctor --history``.
+    Stores are read as ``history`` reads them (cloud and attached
+    drives are contacted; the persistent history cache is not changed).
+    No password is used, nothing is written to any store and stale
+    drive records are left to the daemon. Each store is read on its
+    own, so one unreadable store does not hide the others; all of them
+    together are then checked as a sync loads them. ``stores``
+    replaces the configured stores (tests).
+    """
+    try:
+        return _history_store_checks(config, run_directory, stores)
+    except Exception as exc:
+        # One failed check: doctor's other results are still shown.
+        return [("history", False, f"history stores cannot be set up: {exc}")]
+
+
+def _history_store_checks(config, run_directory, stores):
+    from kp_sync.baseline import store_location
+    from kp_sync.config import baseline_store_problems
+    from kp_sync.state import HistoryState, StateError
+
+    read_errors = (StateError, OSError, RuntimeError, ValueError)
+    runtime = (
+        Path(run_directory)
+        if run_directory is not None
+        else ensure_run_dir(config.profile)
+    )
+    ensure_private_directory(runtime)
+    temporary_root = ensure_private_directory(runtime / "tmp")
+    if stores is None:
+        stores = SyncEngine(
+            config,
+            endpoints_from_config(config, runtime, remove_stale_drives=False),
+            run_directory=runtime,
+            ui=NoneUI(),
+        ).baseline_stores
+    keep_days = config.baseline["keep_days"]
+    cache_path = runtime / "state.json"
+    failures = {}
+    alone = {}
+    together = BaselineManager(runtime, (), keep_days=keep_days)
+    state = problem = None
+    with tempfile.TemporaryDirectory(
+        dir=temporary_root, prefix="doctor-"
+    ) as name:
+        temporary = Path(name)
+        empty = ensure_private_directory(temporary / "runtime")
+        for index, store in enumerate(stores):
+            # Without the runtime cache, which is judged separately.
+            manager = BaselineManager(empty, (store,), keep_days=keep_days)
+            directory = ensure_private_directory(temporary / f"store-{index}")
+            try:
+                alone[store.name] = manager.load(
+                    directory, read_only=True, report_foreign=False
+                )
+            except read_errors as exc:
+                failures[store.name] = exc
+                continue
+            if manager.snapshots.get(store.name) is None:
+                alone[store.name] = None
+            if manager.publication_outcomes[store.name] == "unavailable":
+                failures[store.name] = None
+        try:
+            HistoryState.load(cache_path)
+        except read_errors as exc:
+            problem = (
+                f"the runtime history cache {cache_path} cannot be read: {exc}"
+            )
+        else:
+            together = BaselineManager(
+                runtime,
+                tuple(item for item in stores if item.name not in failures),
+                keep_days=keep_days,
+            )
+            try:
+                state = together.load(
+                    ensure_private_directory(temporary / "together"),
+                    read_only=True,
+                    report_foreign=False,
+                )
+            except read_errors as exc:
+                # For example, two histories of one database.
+                problem = f"history stores cannot be used: {exc}"
+    if problem is not None:
+        checks = [("history", False, problem)]
+    elif state.database is None:
+        checks = [
+            (
+                "history",
+                True,
+                "WARNING: no store records the database yet "
+                "(learned at the next commit)",
+            )
+        ]
+    else:
+        checks = [
+            (
+                "history",
+                True,
+                f"database root group {state.database.root_uuid}",
+            )
+        ]
+    read = {store.endpoint.name for store in stores}
+    for name in config.baseline["stores"]:
+        if name not in read:
+            problems = baseline_store_problems(config.endpoints, [name])
+            reason = (
+                problems[0]
+                if problems
+                else "no attached drive (or it is decommissioned)"
+            )
+            checks.append(
+                (f"history:{name}", True, f"WARNING: {reason}; not checked")
+            )
+    for store in stores:
+        location = store_location(store)
+        ok = True
+        if store.name in failures:
+            exc = failures[store.name]
+            ok = exc is None
+            message = (
+                f"WARNING: {location} is unavailable"
+                if ok
+                else f"{location} cannot be read: {exc}"
+            )
+        elif store.name in together.foreign:
+            ok = False
+            message = (
+                f"{location} holds the history of another database "
+                f"(root group {together.foreign[store.name]}, not "
+                f"{state.database.root_uuid}): wrong `remote` or "
+                "`[baseline] dir`? Syncs leave it out"
+            )
+        else:
+            message = _store_summary(
+                location, alone[store.name], compared=problem is None
+            )
+        checks.append((f"history:{store.endpoint.name}", ok, message))
+    return checks
+
+
+def _store_summary(location, stored, *, compared: bool) -> str:
+    """Describe one readable store; ``compared`` with the others."""
+    if stored is None:
+        return (
+            f"WARNING: {location} holds no history yet "
+            "(the next sync publishes it)"
+        )
+    count = f"{len(stored.versions)} version(s)"
+    if stored.database is None:
+        return (
+            f"WARNING: {location}: {count}, no database record yet "
+            "(learned at the next commit)"
+        )
+    if compared:
+        return f"{location}: this database's history ({count})"
+    # Not known to be this profile's database.
+    return (
+        f"{location}: {count}, database root group "
+        f"{stored.database.root_uuid}"
+    )
 
 
 def _entry_count(

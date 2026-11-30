@@ -432,6 +432,30 @@ class IntegrationTest(unittest.TestCase):
             self.assertFalse(failed.ok)
             self.assertIn("synthetic round trip failure", failed.message)
 
+    def test_doctor_reads_history_stores_only_when_asked(self):
+        options = dict(
+            home=self.home,
+            runtime_dir=self.runtime,
+            runner=lambda *args, **kwargs: subprocess.CompletedProcess(
+                [], 0, "", ""
+            ),
+            socket_probe=lambda _: (True, "ok"),
+            keyring_probe=lambda: (True, "ok"),
+            swap_probe=lambda: (True, "ok"),
+        )
+        with patch(
+            "kp_sync.history_command.history_store_checks",
+            return_value=[("history:cloud", False, "another database")],
+        ) as stores:
+            checks = doctor(self.config, **options)
+            stores.assert_not_called()
+            checks = doctor(self.config, history=True, **options)
+            stores.assert_called_once()
+            failed = next(
+                item for item in checks if item.name == "history:cloud"
+            )
+            self.assertFalse(failed.ok)
+
     def test_doctor_rejects_service_without_shared_keyring_mode(self):
         paths = InstallPaths(
             self.home / ".config/systemd/user",

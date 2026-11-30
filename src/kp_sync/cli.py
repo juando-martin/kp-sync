@@ -238,6 +238,14 @@ def _build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument("--dry-run", action="store_true")
         elif name == "doctor":
             command_parser.add_argument(
+                "--history",
+                action="store_true",
+                help=(
+                    "also read each history store (the cloud and attached "
+                    "drives) and check it records this database"
+                ),
+            )
+            command_parser.add_argument(
                 "--self-test",
                 action="store_true",
                 help=(
@@ -686,7 +694,9 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             if args.command == "doctor":
                 from kp_sync.integration import doctor
 
-                checks = doctor(config, self_test=args.self_test)
+                checks = doctor(
+                    config, self_test=args.self_test, history=args.history
+                )
                 for check in checks:
                     print(_doctor_line(check))
                 return 0 if all(check.ok for check in checks) else 1
