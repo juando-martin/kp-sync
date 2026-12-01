@@ -3,7 +3,7 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
-## Unreleased
+## 0.9.0 (2026-12-01)
 
 ### Fixed
 
