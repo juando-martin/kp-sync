@@ -246,14 +246,48 @@ line and wait their turn.
     (`dummy_hcd` and the mass-storage gadget, root) would cover the
     whole chain; its feasibility is unchecked. Small to medium.
 
-19. **Stable host identity.** Proposed by the owner 2026-12-01, not
-    approved: `hub:HOST` uses `host`, by default the hostname, which can
-    change or be shared. Synthetic: renamed with unsynced edits, the hub
-    is unknown (pending, kept); two machines with one name stop at load
-    as two histories, or, without a record and password, the second
-    one's save replaces the first one's in the cloud (the first hub
-    stays, diverged). To design: a unique ID separate from a readable
-    alias, a copied configuration, old records. Until then set `host`.
+19. **Stable host identity.** Design proposed 2026-12-01, not approved.
+    Problem: a hub's record is `hub:HOST`, and `host` defaults to the
+    hostname, which can change or be shared. Synthetic tests: renamed
+    with unsynced edits, the hub is unknown (pending, kept); two
+    machines with one name stop at load as "two histories", or, with no
+    database record and no password, the second one's save replaces the
+    first one's in the cloud (the first hub stays, diverged). Until
+    then each profile sets `host`. Proposal, in this order:
+    - *Guard* (alone prevents the overwrite): only a machine's own runs
+      write its hub's record, so a merged hub record that differs from
+      the runtime cache's means another machine uses that identity. The
+      hub is then unknown (never promoted), with an error naming it. No
+      cache (reboot with a persistent hub): not detected. Prototype: the
+      overwrite became a pending decision; no sync test changed.
+    - *Identity*: `hub:ID`, ID = 16 hex digits of an HMAC-SHA256 keyed
+      by `/etc/machine-id` (never published itself) over the hub's
+      absolute path. Nothing to configure or store; a copied profile,
+      another hostname, and two profiles with different hubs on one
+      machine are all right. A UUID in the profile would be copied with
+      it. A changed machine-id (reinstall) or hub path makes a new
+      identity: known bytes sync, unsynced edits wait for review. A
+      cloned disk keeps its machine-id: the guard covers it. No
+      machine-id: `hub:HOST` as today, with a `doctor` warning.
+    - *Alias*: `host` becomes only the label in versions, copy records
+      (`CopyRecord.host`, so no schema change), `status` and questions;
+      `setup` writes it. `doctor` shows alias and ID and warns when two
+      hubs have one alias.
+    - *Migration*: the first run adopts the `hub:HOST` record only when
+      the runtime cache holds the same record; else the hub starts
+      without one. Old records expire after `keep_days`. Older releases
+      see `hub:ID` as an ordinary copy. The KeePassXC pairing directory
+      (named by `host`) moves to the ID, without pairing again.
+
+20. **Record the database explicitly.** Proposed 2026-12-01, agreed as
+    an idea, after 19. `kp-sync history --record-database`: opens the
+    current version and writes PLAN 17's record, because ordinary saves
+    are promoted without the password and never learn it. With
+    `[credentials.keepassxc]` the open database in KeePassXC supplies
+    the credentials (the usual lookup, nothing typed); otherwise the
+    cached password or a question. Such a profile needs it most: its
+    ordinary commits do not use the cached password. Not automatic: a
+    lookup may ask for access in KeePassXC. Refuses a different record.
 
 ## Deferred and supervised work
 
