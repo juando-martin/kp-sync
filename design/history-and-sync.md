@@ -86,6 +86,23 @@ Rules:
     export and re-import and a merge into it; only a database created
     anew has another one. Such a database is not adopted into an
     existing history: it gets its own profile and folders.
+  - *Recorded explicitly* (PLAN 20): `kp-sync history --record-database`,
+    because ordinary saves are promoted without the password and never
+    learn it. It opens this machine's hub, only if its exact bytes are a
+    version in the runtime history, so the record is provably both the
+    user's database and the history's ("sync first" otherwise); no base
+    is downloaded. Credentials come from the usual lookup (KeePassXC when
+    configured, else the cached password or a question), without holding
+    a lock; under the locks the hub must be unchanged and the history,
+    loaded again, must still hold that version and record no other
+    database. It is refused, writing nothing, when a store has versions,
+    none related to the hub's, and no record: with the record the next
+    sync would trust that folder. The record is saved in the runtime
+    cache and published; a store not reached gets it at a later sync
+    (after a reboot before that, the command is run again). A history
+    already recorded here is compared with its stores, writing nothing
+    and without a password. Not automatic: a lookup may ask for access
+    in KeePassXC.
 - **Save** (step 7 of the sync): upload new bases first, then `state.json`.
   Use the primary reachable cloud and every available writable configured
   pendrive store. A cloud store whose remote root folder does not exist

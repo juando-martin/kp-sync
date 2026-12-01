@@ -164,6 +164,15 @@ def _build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument(
                 "--json", action="store_true", help="emit JSON"
             )
+        elif name == "history":
+            command_parser.add_argument(
+                "--record-database",
+                action="store_true",
+                help=(
+                    "open this machine's hub and record which database "
+                    "the history belongs to (it is not modified)"
+                ),
+            )
         elif name == "cleanup":
             scope = command_parser.add_mutually_exclusive_group()
             scope.add_argument(
@@ -809,6 +818,30 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
     if args.command == "history":
         try:
             config = load_config(args.config, profile=args.profile)
+            if args.record_database:
+                from kp_sync.record_database import (
+                    incomplete,
+                    record_database,
+                    record_text,
+                )
+
+                run_directory = ensure_run_dir(config.profile)
+                report = record_database(
+                    SyncEngine(
+                        config,
+                        endpoints_from_config(
+                            config, run_directory, remove_stale_drives=False
+                        ),
+                        run_directory=run_directory,
+                        ui=create_ui(
+                            args.ui or config.ui["mode"],
+                            timeout=config.ui["dialog_timeout"],
+                            gui=config.ui["gui"],
+                        ),
+                    )
+                )
+                print(record_text(report), end="")
+                return 3 if incomplete(report) else 0
             from kp_sync.history_command import history_text
 
             print(history_text(config), end="")
@@ -1146,7 +1179,8 @@ def _print_status(result, *, long=False, versions=()):
     else:
         print(
             "Database: not recorded yet (learned at the next commit made "
-            "with the password)."
+            "with the password, or with `kp-sync history "
+            "--record-database`)."
         )
     for identity, contact in sorted(result.get("cloud", {}).items()):
         if isinstance(contact, dict) and contact.get("description"):

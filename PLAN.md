@@ -271,15 +271,13 @@ line and wait their turn.
       machines with one machine ID may merge more than needed: their
       shared record pins only one version.
 
-20. **Record the database explicitly.** Proposed 2026-12-01, agreed as
-    an idea, after 19. `kp-sync history --record-database`: opens the
-    current version and writes PLAN 17's record, because ordinary saves
-    are promoted without the password and never learn it. With
-    `[credentials.keepassxc]` the open database in KeePassXC supplies
-    the credentials (the usual lookup, nothing typed); otherwise the
-    cached password or a question. Such a profile needs it most: its
-    ordinary commits do not use the cached password. Not automatic: a
-    lookup may ask for access in KeePassXC. Refuses a different record.
+20. **Record the database explicitly.** Implemented, 0.8.1: `kp-sync
+    history --record-database` (`record_database.py`; rule in "Database
+    identity", history chapter). Opens this machine's hub, not the
+    current version as first proposed: a hub that is a known version
+    belongs both to the user and to the history, without a download.
+    Code review and live check done (2026-12-01; not live: daemon,
+    KeePassXC lookup).
 
 ## Deferred and supervised work
 

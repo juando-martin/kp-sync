@@ -3,6 +3,15 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Added
+
+- `kp-sync history --record-database` opens this machine's synchronized
+  hub (with KeePassXC's password when configured) and records which
+  database the history belongs to, instead of waiting for a commit made
+  with the password. Running it on one machine is enough.
+
 ## 0.8.0 (2026-12-01)
 
 ### Changed

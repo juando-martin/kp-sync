@@ -69,7 +69,8 @@ def history_text(
             if state.database is not None
             else (
                 "Database: not recorded yet (learned at the next commit "
-                "made with the password)"
+                "made with the password, or with `kp-sync history "
+                "--record-database`)"
             )
         )
     ]
@@ -236,7 +237,8 @@ def _history_store_checks(config, run_directory, stores):
                 "history",
                 True,
                 "WARNING: no store records the database yet "
-                "(learned at the next commit made with the password)",
+                "(learned at the next commit made with the password, or "
+                "with `kp-sync history --record-database`)",
             )
         ]
     else:
@@ -280,13 +282,16 @@ def _history_store_checks(config, run_directory, stores):
             )
         else:
             message = _store_summary(
-                location, alone[store.name], compared=problem is None
+                location,
+                alone[store.name],
+                compared=problem is None,
+                recorded=state is not None and state.database is not None,
             )
         checks.append((f"history:{store.endpoint.name}", ok, message))
     return checks
 
 
-def _store_summary(location, stored, *, compared: bool) -> str:
+def _store_summary(location, stored, *, compared: bool, recorded: bool) -> str:
     """Describe one readable store; ``compared`` with the others."""
     if stored is None:
         return (
@@ -295,9 +300,11 @@ def _store_summary(location, stored, *, compared: bool) -> str:
         )
     count = f"{len(stored.versions)} version(s)"
     if stored.database is None:
-        return (
-            f"WARNING: {location}: {count}, no database record yet "
-            "(learned at the next commit made with the password)"
+        return f"WARNING: {location}: {count}, no database record yet " + (
+            "(the next sync publishes it)"
+            if recorded
+            else "(learned at the next commit made with the password, "
+            "or with `kp-sync history --record-database`)"
         )
     if compared:
         return f"{location}: this database's history ({count})"

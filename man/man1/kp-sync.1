@@ -364,11 +364,20 @@ later merge.
 Show what would change without writing anything.
 .RE
 .TP
-.B history
+.BR history " [" \-\-record\-database ]
 List the versions retained in the history (date, host, parents, and the
 entry count when the password is cached) and the runtime backups of the
 current boot. It may contact the configured baseline stores to load
-shared history.
+shared history. With
+.B \-\-record\-database
+it instead opens this machine's hub, which must be synchronized, and
+records in the history which database it belongs to (the UUID of its root
+group), so that another database's history or copy is recognized. The
+password comes from KeePassXC when
+.B [credentials.keepassxc]
+is configured, else from the cache or a question. The database is not
+modified. Exit status 3: recorded, but some history store does not have the
+record yet.
 .TP
 \fBstatus\fR [\fB\-\-long\fR] [\fB\-\-json\fR]
 Show the cached state: one block per persistent copy (cloud, drive, hub,
