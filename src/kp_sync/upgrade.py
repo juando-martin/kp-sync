@@ -591,7 +591,7 @@ def upgrade(
             if isinstance(exc, (OSError, subprocess.SubprocessError)):
                 raise UpgradeError(str(exc)) from exc
             raise
-    print(f"installed {release.version}")
+    print(f"installed {release.version}", flush=True)
     argv = [command, *_profile_args(config), "post-install"]
     status = logged(runner)(argv).returncode
     if status != 0:

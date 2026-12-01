@@ -279,11 +279,14 @@ join this list as one line and wait their turn.
     Code review and live check done (2026-12-01; not live: daemon,
     KeePassXC lookup).
 
-21. **`kp-sync upgrade` and `post-install`.** Approved in principle
-    2026-12-01; design awaiting the owner's review, nothing implemented
-    ("Upgrading an installation", configuration/commands chapter).
-    Install a release from PyPI with the daemon stopped, then refresh
-    and restart through the new version. Medium.
+21. **`kp-sync upgrade` and `post-install`.** Approved 2026-12-01;
+    implemented on branch `upgrade-command` (`upgrade.py`; rules in
+    "Upgrading an installation", configuration/commands chapter).
+    Synthetic tests with mutation checks. Live (2026-12-01, a throwaway
+    uv environment with real pip and locks, a stand-in for PyPI and no
+    units): refusals, upgrade, hand-over and rollback. Not live: stopping
+    and restarting a real daemon and its triggers, real PyPI, pipx. Code
+    review pending.
 
 22. **Own KeePassXC client on PyNaCl.** Approved in principle
     2026-12-01, after 21; design not written. Replace
