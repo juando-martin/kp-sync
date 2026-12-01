@@ -221,6 +221,15 @@ the systemd user journal; use the unit name printed by `start` with
 in the foreground and its stdout/stderr are discarded; only kp-sync
 lifecycle messages and errors are logged.
 
+## Upgrading
+
+Quit KeePassXC and unplug the key drives, then run
+`kp-sync --profile HOST upgrade` (`--check` first shows what would
+refuse it). It installs the newest release from PyPI with the daemon
+stopped, refreshes the units and restarts the daemon; it needs pip in
+kp-sync's virtual environment (venv or pipx). After a manual upgrade run
+`kp-sync --profile HOST post-install` instead.
+
 ## Shell completion
 
 For Bash, `kp-sync completion install --alias kps` writes kp-sync's

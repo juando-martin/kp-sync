@@ -116,6 +116,18 @@ still running makes `udevmon trigger` exit 7). kp-sync's `drive-setup`,
 the release CHANGES.md names); the drive actions themselves still work
 with 0.7.0.
 
+From 0.10.0 on, with KeePassXC closed and the key drives unplugged, this
+is the whole update (`--check` first shows what would refuse it, and
+`upgrade X.Y.Z` installs a given release, also an earlier one from
+0.10.0 on):
+
+```sh
+kp-sync --profile HOST upgrade
+kp-sync --profile HOST status         # unchanged; 0 pending
+```
+
+To run the release's tests on the machine first, or to update from or
+to an earlier release, use the release tool.
 No checkout is needed: each release's source package on PyPI carries
 its release tool, which takes the release from PyPI again (checking its
 SHA-256 against PyPI's), tests it, installs missing dependencies first,
@@ -138,9 +150,8 @@ rm -rf "$d"
 
 Quit KeePassXC before `install`; it restarts the daemon. Without the
 release tool, `PY -m pip install kp-sync==X.Y.Z` followed by
-`kp-sync --profile HOST service install daemon --desktop` and
-`kp-sync --profile HOST service restart daemon` has the same effect,
-without the tests and checks. Rolling back is the same procedure with
+`kp-sync --profile HOST post-install` has the same effect, without the
+tests and checks. Rolling back is the same procedure with
 the previous version.
 
 ## Starting a new database or adopting an existing one

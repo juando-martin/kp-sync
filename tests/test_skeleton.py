@@ -144,6 +144,8 @@ class SkeletonTest(unittest.TestCase):
                 "drive-retire",
                 "completion",
                 "setup",
+                "upgrade",
+                "post-install",
                 "doctor",
                 "session",
                 "service",

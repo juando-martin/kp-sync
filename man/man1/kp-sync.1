@@ -747,6 +747,32 @@ shell files (it prints the
 .B alias
 line), creates or moves a database, or starts an application itself.
 .TP
+\fBupgrade\fR [\fIVERSION\fR] [\fB\-\-check\fR] [\fB\-\-yes\fR] [\fB\-\-sha256\fR \fIHEX\fR]
+Install a release from PyPI (default: the newest final one) into this
+environment with the profile's daemon stopped, then run the new
+release's
+.BR post\-install .
+Refused, listing every reason, while decisions are pending, the hub has
+unsynced changes, an application, key drive or session is in use, or
+another profile's daemon is running; also for editable installations
+and checkouts.
+.B \-\-check
+only reports;
+.B \-\-yes
+is needed without a terminal;
+.B \-\-sha256
+requires this hash of the wheel. After a failed installation the units
+that were running are started again; there is no automatic rollback
+(install the earlier version by number).
+.TP
+.B post\-install
+Refresh this profile's units (and its menu entries) and restart its
+daemon after an installation, starting only the enabled triggers. Run
+by
+.BR upgrade ,
+or by hand after a manual pip or pipx upgrade; needs no network itself
+(the restarted daemon synchronizes as usual).
+.TP
 \fBcompletion install\fR [\fB\-\-alias\fR \fINAME\fR]... [\fB\-\-dry\-run\fR]
 Write Bash completion into bash-completion's per-user directory
 .RI ( $BASH_COMPLETION_USER_DIR /completions,

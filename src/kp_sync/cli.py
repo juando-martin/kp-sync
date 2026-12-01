@@ -51,6 +51,8 @@ COMMANDS = (
     ("doctor", "Check the installation"),
     ("completion", "Install Bash completion for kp-sync and aliases"),
     ("setup", "Set up this machine for a profile"),
+    ("upgrade", "Install a kp-sync release from PyPI"),
+    ("post-install", "Refresh the units and restart after an installation"),
 )
 
 
@@ -365,6 +367,29 @@ def _build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="do not ask before starting (needed without a terminal)",
             )
+        elif name == "upgrade":
+            command_parser.add_argument(
+                "version",
+                metavar="VERSION",
+                nargs="?",
+                help="X.Y.Z (default: the newest final release)",
+            )
+            command_parser.add_argument(
+                "--check",
+                action="store_true",
+                help="show the versions and what would refuse the upgrade, "
+                "change nothing",
+            )
+            command_parser.add_argument(
+                "--yes",
+                action="store_true",
+                help="do not ask before starting (needed without a terminal)",
+            )
+            command_parser.add_argument(
+                "--sha256",
+                metavar="HEX",
+                help="required SHA-256 of the wheel, from another source",
+            )
         elif name == "completion":
             command_parser.add_argument(
                 "action", choices=("install",), help="what to do"
@@ -594,6 +619,24 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         try:
             return install(aliases=args.alias, dry_run=args.dry_run)
         except (OSError, ValueError) as exc:
+            error(str(exc))
+            return 1
+    if args.command in {"upgrade", "post-install"}:
+        from kp_sync.upgrade import post_install, upgrade
+
+        try:
+            config = load_config(args.config, profile=args.profile)
+            if args.command == "post-install":
+                return post_install(config)
+            return upgrade(
+                config,
+                args.version,
+                check=args.check,
+                yes=args.yes,
+                sha256=args.sha256,
+                interactive=sys.stdin.isatty() and sys.stdout.isatty(),
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
             error(str(exc))
             return 1
     if args.command == "keepassxc-disconnect":

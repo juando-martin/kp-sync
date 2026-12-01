@@ -193,6 +193,7 @@ source = "runtime"
 | `kp-sync eject` | final sync including the pendrive, then unmount it (the clean way to remove it); with `quit_on_last_drive` and no other drive attached, also does what `down` does |
 | `kp-sync down [--drive-id ID]` | `detach`; when no drive is left and `quit_on_last_drive` is set (default on the main laptop, as today), quit the applications started by `up` (their leases end, which runs the post-sync), then remove the hub and the run-dir files, including kp-sync's private rclone copy (only after that post-sync, since the cloud needs it; the externally provided config is never removed, see Integration points). A persistent hub is never touched. A hub whose content is not on at least one other copy (reachable now or confirmed by the last commit) is never deleted: it, `pending.json` and the copies a pending merge needs are kept (0600, tmpfs) and the user is warned |
 | `kp-sync session [-w] [USER@]HOST[:PATH]` | stage the current local hub DB and key file without a cloud pre-sync, create a per-session key, open ssh (without agent forwarding) with a reverse tunnel, and have the remote mount the staged directory with sshfs through a confined SFTP server (see "Remote hosts"); hold a lease for the session; normal daemon polling continues while it is open; its end runs the post-sync and removes the session key and its `authorized_keys` line |
+| `kp-sync upgrade [VERSION] [--check] [--yes] [--sha256 HEX]`, `kp-sync post-install` | install a release from PyPI, then refresh the units and restart the daemon (see "Upgrading an installation") |
 | `kp-sync service start\|stop\|status ssh-session\|access-owner NAME` | manage a named SSH session or configured `kp-access-owner` process as a transient systemd user service; see Configuration |
 | `kp-sync access-op` | `--file-op-cmd` for `kp-access` (see Integration) |
 | `kp-sync sftp-serve ID` | forced command of a session key: `sftp-server` confined to `sessions/<id>/` (see "Remote hosts"); not for direct use |
@@ -263,7 +264,7 @@ Global options: `--config`, `--profile`, `--ui`, `--no-wait`,
 `--no-daemon`, `--verbose` / `--debug` (message levels are defined under
 Logging in the architecture chapter).
 
-### Upgrading an installation (planned, PLAN 21)
+### Upgrading an installation
 
 Two commands, so that everything after the installation runs the new
 release's code. Neither is ever run by the daemon, a timer or a hook.
@@ -311,8 +312,10 @@ started again, and the message gives the version now installed. There is
 no automatic rollback; `kp-sync upgrade OLD` is the rollback.
 
 `kp-sync post-install` needs no network of its own and is also the step
-after a manual pip or pipx upgrade. It refuses on step 2's leases, except
-that the daemon may be running. It rewrites the units only when this profile has
+after a manual pip or pipx upgrade. It refuses on step 2's leases, but
+the daemon may be running and a pending decision's own lease does not
+count, so a release fixing a stuck decision can be installed by hand. It
+rewrites the units only when this profile has
 them (otherwise it names `service install daemon`), and the desktop
 entries only when they are this profile's; clears a start-limit failure
 left by a launch during step 5; restarts the daemon with the checks of

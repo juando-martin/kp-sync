@@ -3,6 +3,16 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Added
+
+- `kp-sync upgrade [VERSION]` installs a release from PyPI with the
+  daemon stopped and runs `kp-sync post-install`, which refreshes the
+  units and restarts the daemon. It refuses while anything is pending,
+  unsynced or in use. `post-install` alone completes a manual pip or
+  pipx upgrade.
+
 ## 0.9.0 (2026-12-01)
 
 ### Fixed
