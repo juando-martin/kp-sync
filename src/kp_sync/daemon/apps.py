@@ -173,7 +173,8 @@ def scan_processes(proc_root: Path, names: Sequence[str]) -> set[int]:
                 continue
             comm = (entry / "comm").read_text(encoding="utf-8").strip()
             raw = (entry / "cmdline").read_bytes()
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # It exited before or while its files were read.
             continue
         except PermissionError as exc:
             raise AppError(

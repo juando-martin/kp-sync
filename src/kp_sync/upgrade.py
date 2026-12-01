@@ -14,6 +14,7 @@ the top: a later import would load the new release into this process.
 import contextlib
 import dataclasses
 import hashlib
+import http.client
 import importlib.metadata
 import json
 import os
@@ -35,6 +36,7 @@ import kp_sync
 from kp_sync.config import Config
 from kp_sync.daemon.apps import app_specs, scan_processes
 from kp_sync.daemon.client import Client
+from kp_sync.daemon.rescue import hub_is_safe_to_remove
 from kp_sync.daemon.systemd import SystemdUser
 from kp_sync.engine import SyncEngine
 from kp_sync.integration import (
@@ -58,6 +60,7 @@ from kp_sync.services import (
     _daemon_unit,
     manage_daemon_service,
 )
+from kp_sync.sessions.records import SessionStore
 from kp_sync.ui.none import NoneUI
 
 PYPI_JSON = "https://pypi.org/pypi/kp-sync/json"
@@ -70,6 +73,8 @@ MAX_JSON = 16 * 1024 * 1024
 MAX_WHEEL = 64 * 1024 * 1024
 DAEMON_LOCK_TIMEOUT = 5
 TRIGGERS = ("socket", "path", "timer")
+#: The daemon's lease of a session record, followed by its ID.
+SESSION_LEASE = "session-proc:"
 
 
 class UpgradeError(RuntimeError):
@@ -89,6 +94,21 @@ class Release:
 def version_key(version: str) -> tuple[int, ...]:
     """Return the comparable form of an ``X.Y.Z`` version."""
     return tuple(int(part) for part in version.split("."))
+
+
+def installed_key(version: str) -> tuple[int, ...]:
+    """Like :func:`version_key` for any installed version.
+
+    A fourth item puts a pre-release (``0.11.0rc1``) before its final.
+
+    Raises:
+        UpgradeError: If it does not start with ``X.Y.Z``.
+    """
+    match = re.match(r"(\d+\.\d+\.\d+)(.*)", version)
+    if match is None:
+        raise UpgradeError(f"unknown installed version {version!r}")
+    final = match.group(2) == "" or match.group(2).startswith((".post", "+"))
+    return (*version_key(match.group(1)), int(final))
 
 
 # Environment ----------------------------------------------------------
@@ -185,7 +205,9 @@ def read_status(config: Config, directory: Path, *, ask: bool = True) -> dict:
     asked only when its lock is held. ``ask=False`` uses the files.
     """
     if ask and lock_held(directory / "daemon.lock"):
-        return Client(config, directory).request("status", activate=False)
+        return Client(config, directory=directory).request(
+            "status", activate=False
+        )
     result = (
         SyncEngine(config, (), run_directory=directory, ui=NoneUI())
         .status()
@@ -205,8 +227,28 @@ def read_status(config: Config, directory: Path, *, ask: bool = True) -> dict:
             for row in payload["leases"]
             if row["expires"] is None or row["expires"] > time.time()
         }
+    # As the daemon does: a lease per session record, and a runtime hub
+    # not known to be elsewhere needs rescue.
+    for record in SessionStore(directory).records():
+        leases[f"{SESSION_LEASE}{record.id}"] = {"kind": "session"}
     result["leases"] = leases
+    hub = Path(config.hub)
+    result["rescue_needed"] = (
+        not config.hub_persistent
+        and not hub.is_symlink()
+        and hub.is_file()
+        and not hub_is_safe_to_remove(config, directory)
+    )
     return result
+
+
+def unfinished_sessions(directory: Path) -> set[str]:
+    """Lease names of sessions whose owner process has died."""
+    return {
+        f"{SESSION_LEASE}{record.id}"
+        for record in SessionStore(directory).records()
+        if not record.owner_alive()
+    }
 
 
 def running_apps(config: Config, *, runner=subprocess.run) -> set[str]:
@@ -232,23 +274,28 @@ def running_apps(config: Config, *, runner=subprocess.run) -> set[str]:
 
 
 def use_refusals(
-    config: Config, status: dict, *, runner=subprocess.run
+    config: Config,
+    status: dict,
+    *,
+    ignored=frozenset(),
+    runner=subprocess.run,
 ) -> list[str]:
     """Reasons the leases, live sessions and applications give.
 
-    A pending decision's own lease is not one: ``post-install`` must
-    work while a release that fixes the decision is being installed.
+    A pending decision's own lease is not one, nor are the ``ignored``
+    ones: ``post-install`` must work while a release that fixes a stuck
+    decision or unfinished session is being installed.
     """
     kinds = {
         name: lease.get("kind")
         for name, lease in status.get("leases", {}).items()
-        if lease.get("kind") != "pending"
+        if lease.get("kind") != "pending" and name not in ignored
     }
     kinds.update(dict.fromkeys(running_apps(config, runner=runner), "app"))
     hints = {
         "app": " (quit the application)",
         "drive": " (unplug the key drive)",
-        "session": " (end the session)",
+        "session": " (end or recover the session)",
         "access": " (end the remote access)",
     }
     reasons = [
@@ -374,7 +421,14 @@ def find_release(version: str | None, *, opener=None) -> Release:
             if parts.scheme != "https" or parts.hostname != WHEEL_HOST:
                 raise UpgradeError(f"unexpected download location: {url}")
             return Release(version, url, filename, digest)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (
+        OSError,
+        http.client.HTTPException,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as exc:
         raise UpgradeError(
             f"cannot read kp-sync {version or ''} from PyPI: {exc}"
         ) from exc
@@ -396,7 +450,7 @@ def download(
     opener = opener or urllib.request.urlopen
     try:
         data = _read(release.url, MAX_WHEEL, opener, 300)
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise UpgradeError(f"cannot download {release.url}: {exc}") from exc
     digest = hashlib.sha256(data).hexdigest()
     if digest != release.sha256:
@@ -499,6 +553,8 @@ def _version(command: str, runner) -> str:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return f"unknown ({type(exc).__name__})"
+    if result.returncode != 0:
+        return f"unknown (exit {result.returncode})"
     return result.stdout.strip().removeprefix("kp-sync ") or "unknown"
 
 
@@ -573,11 +629,13 @@ def _deferred_signals():
     """Record termination signals instead of dying half way.
 
     Yields a function raising ``UpgradeError`` once one has arrived.
+    Ignored signals (``nohup``) stay ignored.
     """
     received = []
     previous = {
         number: signal.signal(number, lambda n, _: received.append(n))
         for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+        if signal.getsignal(number) not in (signal.SIG_IGN, None)
     }
 
     def stop_if_received():
@@ -623,7 +681,7 @@ def _enabled(unit: str, runner) -> bool:
         raise ServiceError(
             result.stderr.strip() or f"could not inspect {unit}"
         )
-    return state == "enabled"
+    return state in {"enabled", "enabled-runtime"}
 
 
 def _profile_args(config) -> list[str]:
@@ -676,9 +734,15 @@ def upgrade(
     current = kp_sync.__version__
     print(f"installed: {current}; PyPI: {release.version}")
     if release.version == current:
-        print("nothing to install")
+        print(
+            "nothing to install; if its post-install did not run: "
+            f"'{_post_install_command(config, command)}'"
+        )
         return 0
-    if version is None and version_key(release.version) < version_key(current):
+    if version is None and (
+        *version_key(release.version),
+        1,
+    ) < installed_key(current):
         print("the installed version is newer")
         return 0
     if version_key(release.version) < version_key(FIRST_VERSION):
@@ -734,7 +798,13 @@ def upgrade(
                     stop_if_received()
             except BaseException as exc:
                 _start_triggers(units, triggers, runner)
-                print(f"installed now: {_version(command, runner)}")
+                installed = _version(command, runner)
+                print(f"installed now: {installed}")
+                if installed != current:
+                    error(
+                        "not complete; run "
+                        f"'{_post_install_command(config, command)}'"
+                    )
                 if isinstance(exc, (OSError, subprocess.SubprocessError)):
                     raise UpgradeError(str(exc)) from exc
                 raise
@@ -743,14 +813,17 @@ def upgrade(
             )
 
 
+def _post_install_command(config, command) -> str:
+    return shlex.join([command, *_profile_args(config), "post-install"])
+
+
 def _hand_over(config, release, command, units, triggers, runner) -> int:
     """Run the new release's post-install and return its status.
 
-    It starts this profile's enabled triggers; other profiles' ones,
-    and after a failure all of them, are started here.
+    What was running is started first, enabled or not: the daemon that
+    post-install starts must be given the socket unit's socket.
     """
-    own = set(units[0].values())
-    rest = [name for name in triggers if name not in own]
+    _start_triggers(units, triggers, runner)
     argv = [command, *_profile_args(config), "post-install"]
     try:
         print(f"installed {release.version}", flush=True)
@@ -759,10 +832,7 @@ def _hand_over(config, release, command, units, triggers, runner) -> int:
         error(f"cannot run post-install: {exc}")
         status = 1
     if status != 0:
-        _start_triggers(units, triggers, runner)
         error(f"post-install failed; run '{shlex.join(argv)}' again")
-    else:
-        _start_triggers(units[1:], rest, runner)
     return status
 
 
@@ -854,7 +924,10 @@ def post_install(
     _refuse_private_daemon(config, directory, runner)
     try:
         reasons = use_refusals(
-            config, read_status(config, directory), runner=runner
+            config,
+            read_status(config, directory),
+            ignored=unfinished_sessions(directory),
+            runner=runner,
         )
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         raise UpgradeError(f"cannot read the status: {exc}") from exc

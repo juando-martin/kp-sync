@@ -285,8 +285,10 @@ join this list as one line and wait their turn.
     Synthetic tests with mutation checks. Live (2026-12-01, a throwaway
     uv environment with real pip and locks, a stand-in for PyPI and no
     units): refusals, upgrade, hand-over, rollback and SIGHUP while pip
-    installs. Not live: stopping and restarting a real daemon and its
-    triggers, real PyPI, pipx. Code reviewed (10 findings, fixed; the
+    installs; then with a real daemon under a transient systemd unit:
+    asked, refusing on its lease, stopped and upgraded. Not live: unit
+    refresh, triggers and the restart through real units, real PyPI,
+    pipx. Code reviewed twice (20 findings, fixed; the second round's
     fixes not reviewed again).
 
 22. **Own KeePassXC client on PyNaCl.** Approved in principle

@@ -4,8 +4,10 @@
 
 import ast
 import contextlib
+import dataclasses
 import fcntl
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -14,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -21,9 +24,12 @@ from unittest.mock import Mock, patch
 
 from kp_sync import upgrade as up
 from kp_sync.config import load_config
+from kp_sync.daemon import apps
+from kp_sync.daemon.server import Controller, Server
 from kp_sync.lock import file_lock
 from kp_sync.pending import PendingStore
 from kp_sync.services import ServiceError
+from kp_sync.sessions.records import SessionRecord, SessionStore
 
 WHEEL = b"synthetic wheel"
 DIGEST = hashlib.sha256(WHEEL).hexdigest()
@@ -78,6 +84,7 @@ class FakeSystem:
         self.pip_check = ""
         self.pip_check_code = 1
         self.check_ok = 0
+        self.version_code = 0
         self.app_units = []
         self.kwargs = {}
         self.fail = set()
@@ -94,7 +101,7 @@ class FakeSystem:
         elif "pip" in argv:
             out, code = self.pip(argv[argv.index("pip") + 1 :])
         elif argv == [COMMAND, "--version"]:
-            out = f"kp-sync {self.installed}\n"
+            out, code = f"kp-sync {self.installed}\n", self.version_code
         elif argv[-1] == "post-install":
             if isinstance(self.post_install, Exception):
                 raise self.post_install
@@ -242,12 +249,48 @@ class Base(unittest.TestCase):
         path.write_text(json.dumps({"version": 1, "leases": [row]}))
         path.chmod(0o600)
 
+    def write_session(self, *, pid=2**22 + 1, lasts=3600):
+        """A session record; its owner is dead by default."""
+        store = SessionStore(self.run)
+        start = 1
+        if pid == os.getpid():
+            fields = Path("/proc/self/stat").read_text().rpartition(")")[2]
+            start = int(fields.split()[19])
+        now = time.time()
+        record = SessionRecord(
+            "0123abcd", "host", None, "rw", pid, start, None, None, True,
+            now, now + lasts,
+        )  # fmt: skip
+        store.save(record)
+        return record
+
+    @contextlib.contextmanager
+    def real_daemon(self):
+        """A real daemon server in a thread: its lock and its socket."""
+        controller = Controller(self.config)
+        server = Server(self.config, controller=controller)
+        thread = threading.Thread(
+            target=lambda: server.serve(startup_sync=False)
+        )
+        with patch("kp_sync.daemon.server.list_drives", return_value=[]):
+            thread.start()
+            try:
+                deadline = time.monotonic() + 10
+                while not (self.run / "control.sock").exists():
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+                yield controller
+            finally:
+                server.stop_event.set()
+                thread.join(10)
+        self.assertFalse(thread.is_alive())
+
     @contextlib.contextmanager
     def daemon(self, status):
         """A running daemon: its lock held, answering ``status``."""
         with (
             file_lock(self.run / "daemon.lock", 0),
-            patch.object(up, "Client") as client,
+            patch.object(up, "Client", autospec=True) as client,
         ):
             client.return_value.request.return_value = status
             yield client
@@ -267,8 +310,11 @@ class UpgradeTest(Base):
                 ["kp-sync@t.service"],
             ],
         )
-        # post-install starts them, with the new release's code.
-        self.assertEqual(self.system.ran("start"), [])
+        # What was active, after the installation and before the new
+        # daemon, which needs the socket unit's socket.
+        starts = self.system.ran("start")
+        self.assertEqual([call[3:] for call in starts], stops[:1])
+        self.assertEqual(calls[-2], starts[0])
         self.assertIn(DIGEST, self.output.getvalue())
         self.assertEqual(list(self.run.glob("upgrade.*")), [])
 
@@ -334,8 +380,38 @@ class UpgradeTest(Base):
         self.write_lease()
         self.refused("(?s)pending decision.*drive:X")
 
+    def test_a_real_daemon_is_asked(self):
+        with self.real_daemon() as controller:
+            self.assertTrue(up.lock_held(self.run / "daemon.lock"))
+            self.assertEqual(up.refusals(self.config, self.run,
+                                         runner=self.system), [])  # fmt: skip
+            # Known only to the daemon.
+            controller.leases.take("app:memory", "app")
+            self.refused("app:memory")
+
+    def test_a_hub_that_is_the_only_copy_refuses_without_a_daemon(self):
+        hub = Path(self.config.hub)
+        hub.parent.mkdir(parents=True, exist_ok=True)
+        hub.write_bytes(b"synthetic")
+        self.refused("only copy")
+        with patch.object(up, "hub_is_safe_to_remove", return_value=True):
+            self.assertEqual(self.upgrade(), 0)
+        self.system = FakeSystem(self)
+        self.config = dataclasses.replace(self.config, hub_persistent=True)
+        self.assertEqual(self.upgrade(), 0)
+
+    def test_an_unfinished_session_refuses_without_a_daemon(self):
+        self.write_session()
+        self.refused("session-proc:0123abcd")
+
+    def test_a_session_appearing_while_stopping_refuses(self):
+        self.system.on_stop = self.write_session
+        with self.assertRaisesRegex(up.UpgradeError, "session-proc"):
+            self.upgrade()
+        self.assertEqual(self.system.installed, "0.9.0")
+
     def test_status_never_activates_the_daemon(self):
-        with patch.object(up, "Client") as client:
+        with patch.object(up, "Client", autospec=True) as client:
             self.upgrade()
             client.assert_not_called()
         with self.daemon({}) as client:
@@ -437,6 +513,42 @@ class UpgradeTest(Base):
         self.system.check_ok = 2
         with self.assertRaisesRegex(up.UpgradeError, "pip check failed"):
             self.upgrade()
+
+    def test_a_failing_version_command_is_not_success(self):
+        self.system.version_code = 1
+        with self.assertRaisesRegex(up.UpgradeError, "unknown .exit 1"):
+            self.upgrade()
+
+    def test_interrupted_after_installing_names_post_install(self):
+        self.system.on_install = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        with self.assertRaisesRegex(up.UpgradeError, "interrupted"):
+            self.upgrade()
+        hint = f"{COMMAND} --profile t post-install"
+        self.assertIn(f"not complete; run '{hint}'", self.output.getvalue())
+        # And so does the next attempt, which has nothing to install.
+        self.output = io.StringIO()
+        with patch("kp_sync.upgrade.kp_sync.__version__", "0.11.0"):
+            self.assertEqual(self.upgrade(), 0)
+        self.assertIn(hint, self.output.getvalue())
+
+    def test_nothing_installed_names_no_post_install(self):
+        self.system.fail.add("install")
+        with self.assertRaises(up.UpgradeError):
+            self.upgrade()
+        self.assertNotIn("post-install", self.output.getvalue())
+
+    def test_ignored_signals_stay_ignored(self):
+        before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGHUP, before)
+        self.system.on_install = lambda: os.kill(os.getpid(), signal.SIGHUP)
+        self.assertEqual(self.upgrade(), 0)
+        self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+
+    def test_triggers_that_were_active_but_not_enabled_come_back(self):
+        self.system.enabled = set()
+        self.assertEqual(self.upgrade(), 0)
+        self.assertIn("kp-sync@t.socket", self.system.active)
+        self.assertIn("kp-sync-hub@t.path", self.system.active)
 
     def test_end_of_input_at_the_question_means_no(self):
         ask = Mock(side_effect=EOFError)
@@ -589,6 +701,19 @@ class ReleaseTest(Base):
         self.assertIn("installed version is newer", self.output.getvalue())
         self.assertEqual(self.system.ran("stop"), [])
 
+    def test_installed_pre_releases(self):
+        order = ["0.10.0", "0.11.0rc1", "0.11.0", "0.11.1.dev0"]
+        self.assertEqual(sorted(order[::-1], key=up.installed_key), order)
+        for same in ("0.11.0.post1", "0.11.0+local"):
+            self.assertEqual(
+                up.installed_key(same), up.installed_key("0.11.0")
+            )
+        with self.assertRaisesRegex(up.UpgradeError, "unknown installed"):
+            up.installed_key("unknown")
+        with patch("kp_sync.upgrade.kp_sync.__version__", "0.11.0rc1"):
+            self.assertEqual(self.upgrade(), 0)
+        self.assertEqual(self.system.installed, "0.11.0")
+
     def test_an_explicit_older_release_is_a_rollback(self):
         self.system.installs = "0.10.0"
         with patch("kp_sync.upgrade.kp_sync.__version__", "0.11.0"):
@@ -625,6 +750,12 @@ class ReleaseTest(Base):
                             io.BytesIO(data)
                         ),
                     )
+        cut = Mock(side_effect=http.client.IncompleteRead(b""))
+        with self.assertRaisesRegex(up.UpgradeError, "cannot read"):
+            up.find_release(None, opener=cut)
+        release = up.find_release("0.11.0", opener=self.pypi)
+        with self.assertRaisesRegex(up.UpgradeError, "cannot download"):
+            up.download(release, self.run, opener=cut)
         with patch.object(up, "MAX_WHEEL", 3):
             self.refused("larger than expected")
 
@@ -810,6 +941,43 @@ class PostInstallTest(Base):
                 self.post_install()
         self.assertEqual(len(self.system.ran("stop")), before)
 
+    def test_an_unfinished_session_does_not_refuse(self):
+        # The restarted daemon finds it again from its record.
+        record = self.write_session()
+        self.assertEqual(self.post_install(), 0)
+        lease = {"leases": {f"session-proc:{record.id}": {"kind": "session"}}}
+        self.system.active.add("kp-sync@t.service")
+        with self.daemon(lease):
+            self.assertEqual(self.post_install(), 0)
+
+    def test_a_live_session_refuses(self):
+        for lasts in (3600, -1):  # its key may have expired
+            self.write_session(pid=os.getpid(), lasts=lasts)
+            with self.assertRaisesRegex(up.UpgradeError, "session"):
+                self.post_install()
+        self.assertEqual(self.system.ran("stop"), [])
+
+    def test_a_real_daemon_is_asked(self):
+        self.system.active.add("kp-sync@t.service")
+        with self.real_daemon() as controller:
+            self.assertEqual(self.post_install(), 0)
+            controller.leases.take("app:memory", "app")
+            self.system.active.add("kp-sync@t.service")
+            with self.assertRaisesRegex(up.UpgradeError, "app:memory"):
+                self.post_install()
+
+    def test_triggers_enabled_until_reboot_are_started(self):
+        for state, expected in (
+            ("enabled", True),
+            ("enabled-runtime", True),
+            ("disabled", False),
+            ("linked", False),
+        ):
+            runner = Mock(
+                return_value=subprocess.CompletedProcess([], 0, state, "")
+            )
+            self.assertEqual(up._enabled("unit", runner), expected, state)
+
     def test_without_units_it_explains_and_changes_nothing(self):
         (self.units / "kp-sync@t.service").unlink()
         self.assertEqual(self.post_install(), 0)
@@ -830,6 +998,26 @@ class PostInstallTest(Base):
         self.ready.return_value = False
         with self.assertRaisesRegex(ServiceError, "did not become ready"):
             self.post_install()
+
+
+class ScanTest(unittest.TestCase):
+    def test_a_process_that_exits_meanwhile_is_skipped(self):
+        with tempfile.TemporaryDirectory() as root:
+            for pid in ("1", "2"):
+                entry = Path(root) / pid
+                entry.mkdir()
+                (entry / "comm").write_text("app")
+                (entry / "cmdline").write_bytes(b"app\0")
+            real = Path.read_text
+
+            def read(path, **kwargs):
+                if path.parent.name == "1":
+                    raise ProcessLookupError(3, "No such process")
+                return real(path, **kwargs)
+
+            with patch.object(Path, "read_text", read):
+                found = apps.scan_processes(Path(root), ["app"])
+        self.assertEqual(found, {2})
 
 
 class ImportTest(unittest.TestCase):

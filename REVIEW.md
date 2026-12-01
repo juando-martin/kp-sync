@@ -60,6 +60,9 @@ rules live in the chapters indexed by DESIGN; current work is in PLAN.
   acceptance. A pairing success is not a provider-driven merge test.
 - Unexpected worker/shutdown errors need explicit diagnostics and safe
   retention, not silent thread exits or success-shaped cleanup.
+- A mock without the real signature hides a wrong call, also from
+  mutation checks: use `autospec`, and run the main path once against
+  the real collaborator (a running daemon) before calling it tested.
 - Mutation-test affected safety checks. Keep deployment authorization
   distinct from code/test completion.
 

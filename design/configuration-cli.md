@@ -286,7 +286,8 @@ it sends nothing but the requests for its package. Steps:
    daemon running. A running daemon is asked; whether one runs is read
    from `/proc/locks`, because connecting would start one and taking its
    lock would make a starting one fail. Otherwise the cached status and
-   the unexpired leases on disk are used. Applications are looked for
+   the unexpired leases on disk are used, with a lease per session
+   record and the daemon's check of a runtime hub that is the only copy. Applications are looked for
    directly (units and processes): their leases exist only in the
    daemon's memory. There is no `--force`: the user closes KeePassXC and
    unplugs the drives.
@@ -311,17 +312,22 @@ it sends nothing but the requests for its package. Steps:
    `pip check` must run and report nothing for kp-sync. pip runs in its
    own session and SIGINT, SIGHUP and SIGTERM are deferred until it ends,
    so closing the terminal cannot leave the package half replaced.
-7. **Hand over.** Release the locks and run the new `post-install` by
-   the same path as this program, so units keep naming it.
+7. **Hand over.** Release the locks, start the triggers that were
+   running (enabled or not: the new daemon must be given the socket
+   unit's socket) and run the new `post-install` by the same path as
+   this program, so units keep naming it.
 
-If step 5 refuses, or step 6 or 7 fails, the triggers that were running
-are started again (other profiles' ones always are), and the message gives the version now installed. There is
+If step 5 refuses or step 6 fails, the triggers that were running are
+started again, and the message gives the version now installed and, when that is the new
+one, the `post-install` command. There is
 no automatic rollback; `kp-sync upgrade OLD` is the rollback.
 
 `kp-sync post-install` needs no network of its own and is also the step
 after a manual pip or pipx upgrade. It refuses on step 2's leases and applications, but
-the daemon may be running and a pending decision's own lease does not
-count, so a release fixing a stuck decision can be installed by hand. It
+the daemon may be running and neither a pending decision's own
+lease nor an unfinished session (its owner dead; the restarted daemon
+finds it again from its record) counts, so a release fixing either can
+be installed by hand. It
 rewrites the units only when this profile has
 them (otherwise it names `service install daemon`), and the desktop
 entries each only when it exists, is this profile's and was not disabled
