@@ -17,6 +17,25 @@ hold the details; design decisions live in the `design/` chapters.
   bin, as before.)
 - Entries recycled on one machine while another removed the recycle bin
   could vanish; the bin is now kept, and is the database's bin.
+- `restore --merge` of single fields keeps the values it replaces in the
+  entry's history.
+- A move made on one machine could be silently undone, after a merge, by
+  an application that had not reloaded.
+- An entry or group kept in a deleted-or-modified review had a deletion
+  record, with which another application could delete it.
+- An ordinary save from an old cache (a phone) no longer asks to trust
+  timestamps; only doubtful times of changes that would be taken do. An
+  entry the phone changed after another machine deleted it survives.
+  A phone's edit that another machine's later edit superseded is kept in
+  the entry's history.
+- Merges apply the database's history limits to every entry, not only
+  to some.
+- Default fields KeePassXC writes out no longer cause a deleted-or-
+  modified question, and merges keep the order of groups and entries.
+- Groups moved into each other on two machines are reviewed instead of
+  failing every merge.
+- After a merge, a machine could repeat "cannot publish history" at
+  every sync until its next commit.
 
 ## 0.8.1 (2026-12-01)
 

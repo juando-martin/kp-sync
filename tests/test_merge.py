@@ -315,6 +315,64 @@ class MergeTest(unittest.TestCase):
                 merged.root_group.uuid,
             )
 
+    def test_restore_merge_keeps_the_replaced_values_in_history(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            directory = Path(temp_dir)
+            _, current, old, identifier = self._databases(directory)
+            database = PyKeePass(str(current), password="test-password")
+            database.tree.find("./Meta/HistoryMaxItems").text = "2"
+            other = database.add_entry(
+                database.root_group, "Untouched", "user", "x"
+            )
+            for password in ("1", "2", "3", "4"):
+                other.save_history()
+                other.password = password
+            database.entries[0]._element.find(
+                "Times/LastModificationTime"
+            ).text = database._encode_time(
+                datetime.now(timezone.utc) - timedelta(minutes=9)
+            )
+            for minutes, password in (
+                (7, "first"),
+                (5, "second"),
+                (3, "third"),
+            ):
+                database.entries[0].save_history()
+                database.entries[0].password = password
+                database.entries[0]._element.find(
+                    "Times/LastModificationTime"
+                ).text = database._encode_time(
+                    datetime.now(timezone.utc) - timedelta(minutes=minutes)
+                )
+            database.save()
+            key = "String:Password"
+            result = merge_restore(
+                current,
+                old,
+                directory / "out.kdbx",
+                password="test-password",
+            )
+            merge_restore(
+                current,
+                old,
+                directory / "out.kdbx",
+                password="test-password",
+                choices={
+                    item: "other" if item.endswith(key) else "hub"
+                    for item in result.unresolved
+                },
+            )
+            out = PyKeePass(
+                str(directory / "out.kdbx"), password="test-password"
+            )
+            restored = out.find_entries(title="Example", first=True)
+            self.assertEqual(restored.password, "initial-password")
+            untouched = out.find_entries(title="Untouched", first=True)
+            self.assertEqual(len(untouched.history), 4)
+            history = [item.password for item in restored.history]
+            self.assertIn("third", history)
+            self.assertLessEqual(len(history), 2)
+
     def test_restore_merge_resurrects_tombstones_and_keeps_newer_entries(
         self,
     ) -> None:

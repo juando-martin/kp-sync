@@ -1531,7 +1531,7 @@ class SyncEngine:
                     self._save_hub_version(
                         candidate_sha, holders, state, done=True
                     )
-                    self._publish(state, temporary, observations)
+                    self._publish(state, temporary, observations, prune=True)
                     self._finish_inflight_candidates(
                         self._completed_inflight_candidates(
                             candidate_sha,
@@ -4121,30 +4121,9 @@ class SyncEngine:
                     None,
                     None,
                 )
-            trust_clock = False
-            if check.suspicious:
-                trust_clock = (
-                    self.ui.confirm(
-                        f"Foreign copy {self._label(item.identity)} has "
-                        f"{len(check.suspicious)} entry or group timestamps "
-                        "outside the expected range. "
-                        "Trust these timestamps for this run?"
-                    )
-                    is True
-                )
-            if check.suspicious and not trust_clock:
-                return (
-                    None,
-                    (),
-                    f"foreign copy {self._label(item.identity)} "
-                    f"has entry or group "
-                    "timestamps requiring review",
-                    decision_key,
-                    None,
-                    None,
-                )
-            if not check.descends:
-                filtered_path, suspicious = filter_foreign_stale_cache(
+
+            def filtered(trust_clock):
+                return filter_foreign_stale_cache(
                     base_path,
                     incoming.local_path,
                     temporary / f"foreign-filtered-{foreign_index}.kdbx",
@@ -4154,17 +4133,34 @@ class SyncEngine:
                     credential_resolver=self._resolve_alternate_credentials,
                     allow_clock_skew=trust_clock,
                 )
-                if suspicious:
+
+            # Only of what would be taken: everything in a descendant.
+            filtered_path, suspicious = (
+                (None, check.suspicious) if check.descends else filtered(False)
+            )
+            if suspicious:
+                if (
+                    self.ui.confirm(
+                        f"Foreign copy {self._label(item.identity)} has "
+                        f"{len(suspicious)} entry or group timestamps "
+                        "outside the expected range. "
+                        "Trust these timestamps for this run?"
+                    )
+                    is not True
+                ):
                     return (
                         None,
                         (),
                         f"foreign copy {self._label(item.identity)} "
-                        f"has entry or group "
+                        "has entry or group "
                         "timestamps requiring review",
                         decision_key,
                         None,
                         None,
                     )
+                if not check.descends:
+                    filtered_path, _ = filtered(True)
+            if filtered_path is not None:
                 try:
                     info = inspect_kdbx(filtered_path)
                 except (OSError, KdbxError) as exc:
@@ -4829,19 +4825,34 @@ class SyncEngine:
             return reason
         return None
 
-    def _publish(self, state, temporary: Path, observations) -> None:
+    def _publish(
+        self, state, temporary: Path, observations, *, prune: bool = False
+    ) -> None:
         """Publish history; a lost base refuses it without failing.
 
         Runtime history is already committed. A base that exists nowhere
         keeps the shared history unpublished (retried every run) and is
         confirmed with the user after the run's local work.
+
+        With ``prune`` (a run that commits nothing), versions no copy
+        needs any more are pruned first if one of them is what lacks a
+        base: another machine pruned it, and its base, already.
         """
+        sources = _observed_sources(observations, state)
         try:
-            self._baseline.save(
-                state,
-                temporary,
-                sources=_observed_sources(observations, state),
-            )
+            try:
+                self._baseline.save(state, temporary, sources=sources)
+            except MissingBases as exc:
+                pruned = HistoryState.from_dict(state.to_dict())
+                pruned.prune(keep_days=self.config.baseline["keep_days"])
+                if (
+                    not prune
+                    or self._inflight_candidates
+                    or pruned.versions.keys() & set(exc.missing)
+                ):
+                    raise
+                pruned.save(self.run_directory / "state.json")
+                self._baseline.save(pruned, temporary, sources=sources)
         except MissingBases as exc:
             from kp_sync.log import error
 

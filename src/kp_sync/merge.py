@@ -7,7 +7,7 @@ import copy
 import io
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -185,7 +185,9 @@ def merge_databases(
     _replace_root_group(output_database, root)
     _set_master_key_changed(output_database, master_key_changed)
     _merge_deleted_objects(output_database, base, hub, other)
-    _drop_deleted_records(output_database, bins)
+    _drop_deleted_records(
+        output_database, bins | _live_outside_bins(root, output_database)
+    )
     _record_deleted_entities(output_database, base, hub, other, root, recycled)
     _merge_custom_icons(output_database, base, hub, other)
     _trim_histories(root, output_database)
@@ -707,6 +709,7 @@ def merge_restore(
                 continue
 
             changed = False
+            before = copy.deepcopy(old)
             old_parts = _components(old)
             source_parts = _components(source)
             for key in old_parts.keys() | source_parts.keys():
@@ -734,7 +737,7 @@ def merge_restore(
             if changed:
                 _touch_entity(old, current)
                 if kind == "entry":
-                    _merge_history(old, old, old, source)
+                    _merge_history(old, before, before, source)
                 modified.add(identifier)
 
     if not modified:
@@ -751,6 +754,7 @@ def merge_restore(
         for record in tuple(deleted.findall("DeletedObject")):
             if _uuid(record) in modified:
                 deleted.remove(record)
+    _trim_histories(root, current, modified)
     _merge_custom_icons(current, incoming)
     _remove_kdbx3_header_hash(current)
     target = Path(output_path)
@@ -804,7 +808,9 @@ def check_foreign_descent(
     """Check whether a foreign copy descends from its recorded base.
 
     Compare timestamps with ``recorded_at``. Return suspicious IDs for
-    review instead of accepting implausible times silently.
+    review instead of accepting implausible times silently. They are
+    those of a descendant, all of whose changes are taken; what a stale
+    cache contributes is judged by :func:`filter_foreign_stale_cache`.
     """
     recorded, _ = _open_database(
         Path(recorded_path), password, key_file, credential_resolver
@@ -817,6 +823,7 @@ def check_foreign_descent(
     before = _entity_maps(recorded)
     after = _entity_maps(incoming)
     deleted = _deleted_object_times(incoming)
+    recorded_deleted = _deleted_object_times(recorded)
     suspicious: list[str] = []
     descends = True
     recorded_ticks = int(_ticks_from_iso(recorded_at))
@@ -849,7 +856,10 @@ def check_foreign_descent(
         for identifier, new in after[kind].items():
             if identifier not in before[kind]:
                 new_change = _entity_change_time(new)
-                if new_change > now_ticks or new_change < recorded_ticks:
+                if new_change <= recorded_deleted.get(identifier, -1.0):
+                    # Deleted since: a stale cache, nothing to take.
+                    descends = False
+                elif new_change > now_ticks or new_change < recorded_ticks:
                     suspicious.append(identifier)
     return ForeignCopyCheck(descends, tuple(sorted(set(suspicious))))
 
@@ -879,6 +889,7 @@ def filter_foreign_stale_cache(
     baseline = _entity_maps(recorded)
     writer = _entity_maps(incoming)
     baseline_deleted = _deleted_uuid_set(recorded)
+    recorded_deleted = _deleted_object_times(recorded)
     writer_deleted = _deleted_object_times(incoming)
     suspicious: list[str] = []
     now = _ticks_from_iso(datetime.now(timezone.utc).isoformat())
@@ -903,6 +914,22 @@ def filter_foreign_stale_cache(
             seen.add(group_id)
             group_id = _parent_id(baseline["group_parents"].get(group_id))
         return writer_groups.get(group_id or "", root)
+
+    def gone(kind: str, identifier: str, item: etree._Element) -> bool:
+        """Whether the recorded version deleted it, after its change."""
+        return identifier not in baseline[kind] and _entity_change_time(
+            item
+        ) <= recorded_deleted.get(identifier, -1.0)
+
+    relocated: list[etree._Element] = []
+
+    def place(item: etree._Element, group_id: str | None) -> etree._Element:
+        """Put a recorded item back, or as near as possible."""
+        parent = surviving(group_id)
+        parent.append(item)
+        if _uuid(parent) != group_id:
+            relocated.append(item)
+        return parent
 
     def move_group(group: etree._Element, parent: etree._Element) -> None:
         if group is root or group.getparent() is parent:
@@ -940,7 +967,7 @@ def filter_foreign_stale_cache(
         clone = copy.deepcopy(old)
         _strip_children(clone)
         parent_id = _parent_id(baseline["group_parents"].get(identifier))
-        surviving(parent_id).append(clone)
+        place(clone, parent_id)
         writer_groups[identifier] = clone
         writer["group_parents"][identifier] = baseline["group_parents"].get(
             identifier
@@ -956,7 +983,12 @@ def filter_foreign_stale_cache(
             writer["group_parents"].get(identifier)
         ) != _parent_id(baseline["group_parents"].get(identifier))
         changed = not _foreign_entity_equal(old, new) or moved
-        if changed and (new_change > now or new_change < recorded_ticks):
+        if (
+            changed
+            # Older is plainly stale; the same time dates nothing.
+            and new_change >= old_change
+            and (new_change > now or new_change < recorded_ticks)
+        ):
             suspicious.append(identifier)
         if changed and new_change <= old_change:
             _replace_components(new, old)
@@ -973,46 +1005,50 @@ def filter_foreign_stale_cache(
         deletion_time = writer_deleted.get(identifier, 0.0)
         if new is None:
             if deletion_time > old_change:
-                if deletion_time > now:
+                if deletion_time > now or deletion_time < recorded_ticks:
                     suspicious.append(identifier)
                 continue
             parent_id = _parent_id(baseline["entry_parents"].get(identifier))
-            parent = surviving(parent_id)
-            parent.append(copy.deepcopy(old))
-            writer["entries"][identifier] = parent[-1]
-            writer["entry_parents"][identifier] = parent
+            restored = copy.deepcopy(old)
+            writer["entries"][identifier] = restored
+            writer["entry_parents"][identifier] = place(restored, parent_id)
             continue
         new_change = _entity_change_time(new)
         content_changed = not _foreign_entity_equal(old, new)
         moved = _parent_id(
             writer["entry_parents"].get(identifier)
         ) != _parent_id(baseline["entry_parents"].get(identifier))
-        if (content_changed or moved) and (
-            new_change > now or new_change < recorded_ticks
+        if (
+            (content_changed or moved)
+            # Older is plainly stale; the same time dates nothing.
+            and new_change >= old_change
+            and (new_change > now or new_change < recorded_ticks)
         ):
             suspicious.append(identifier)
         if (content_changed or moved) and new_change <= old_change:
-            parent = surviving(
-                _parent_id(baseline["entry_parents"].get(identifier))
-            )
             replacement = copy.deepcopy(old)
+            if content_changed and _foreign_entity_content(new) not in {
+                _foreign_entity_content(item)
+                for item in old.findall("History/Entry")
+            }:
+                # Not just an old state: an edit that came too late.
+                _merge_history(replacement, old, old, new)
             _remove_element(new)
-            parent.append(replacement)
+            place(
+                replacement,
+                _parent_id(baseline["entry_parents"].get(identifier)),
+            )
             writer["entries"][identifier] = replacement
 
     for identifier, new in tuple(writer["entries"].items()):
-        if (
-            identifier in baseline_deleted
-            and identifier not in baseline["entries"]
-        ):
+        if gone("entries", identifier, new):
             _remove_element(new)
     # Groups the recorded version had deleted: first move out what the
     # writer created or changed later in them.
     doomed = {
         identifier: group
         for identifier, group in writer_groups.items()
-        if identifier in baseline_deleted
-        and identifier not in baseline["groups"]
+        if gone("groups", identifier, group)
         and identifier not in kept_bins
         and group is not root
     }
@@ -1035,6 +1071,7 @@ def filter_foreign_stale_cache(
                 move_group(child, parent)
             else:
                 parent.append(child)
+            relocated.append(child)
     for group in doomed.values():
         _remove_element(group)
     for identifier in tuple(kept_bins):
@@ -1044,7 +1081,9 @@ def filter_foreign_stale_cache(
             kept_bins.discard(identifier)
     for kind in ("entries", "groups"):
         for identifier, element in writer[kind].items():
-            if identifier not in baseline[kind]:
+            if identifier not in baseline[kind] and not gone(
+                kind, identifier, element
+            ):
                 change_time = _entity_change_time(element)
                 if change_time > now or change_time < recorded_ticks:
                     suspicious.append(identifier)
@@ -1064,9 +1103,19 @@ def filter_foreign_stale_cache(
                 deleted_root.remove(record)
     _merge_deleted_objects(incoming, recorded)
     _drop_deleted_records(incoming, kept_bins)
+    for item in relocated:
+        # Newer than copies that still have it where it was.
+        _touch_entity(item, incoming, tag="LocationChanged")
     for identifier in kept_bins:
         # Newer than the deletion that it outlives.
-        _touch_entity(writer_groups[identifier], incoming)
+        _touch_entity(
+            writer_groups[identifier],
+            incoming,
+            after=max(
+                writer_deleted.get(identifier, 0.0),
+                recorded_deleted.get(identifier, 0.0),
+            ),
+        )
     _remove_kdbx3_header_hash(incoming)
     output = Path(output_path)
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1085,6 +1134,7 @@ def _build_merge(
     bases = _entity_maps(base)
     hubs = _entity_maps(hub)
     others = _entity_maps(other)
+    kept: set[str] = set()
     for identifier in bases["groups"]:
         choice = choices.get(f"group:{identifier}:existence")
         if choice not in {"hub", "other", "base"}:
@@ -1101,6 +1151,11 @@ def _build_merge(
                 if entity_id is None or element is group:
                     continue
                 if element.tag == "Group":
+                    if (
+                        entity_id in bases["groups"]
+                        and entity_id not in target["groups"]
+                    ):
+                        kept.add(entity_id)
                     target["groups"].setdefault(entity_id, element)
                     target["group_parents"].setdefault(
                         entity_id, element.getparent()
@@ -1109,6 +1164,11 @@ def _build_merge(
                     ancestor.tag == "History"
                     for ancestor in element.iterancestors()
                 ):
+                    if (
+                        entity_id in bases["entries"]
+                        and entity_id not in target["entries"]
+                    ):
+                        kept.add(entity_id)
                     target["entries"].setdefault(entity_id, element)
                     target["entry_parents"].setdefault(
                         entity_id, element.getparent()
@@ -1118,11 +1178,12 @@ def _build_merge(
     merged_parents: dict[str, str | None] = {}
     # The side (base, hub or other) each location was taken from.
     sides: dict[str, str | None] = {}
-    group_ids = (
-        set(bases["groups"]) | set(hubs["groups"]) | set(others["groups"])
-    )
+    # Located by this merge, not by one of the sides.
+    decided: set[str] = set()
+    # The hub's order is kept; what only others have comes after it.
+    group_ids = hubs["groups"] | others["groups"] | bases["groups"]
     root_id = _uuid(hub.tree.find("./Root/Group"))
-    for identifier in sorted(group_ids):
+    for identifier in group_ids:
         template = hubs["groups"].get(identifier)
         if template is None:
             template = others["groups"].get(identifier)
@@ -1174,19 +1235,20 @@ def _build_merge(
                 f"group:{identifier}:existence",
                 "hub" if identifier in hubs["groups"] else "other",
             )
+            kept.add(identifier)
         merged_parents[identifier] = {
             "base": _parent_id(bases["group_parents"].get(identifier)),
             "hub": _parent_id(hubs["group_parents"].get(identifier)),
             "other": _parent_id(others["group_parents"].get(identifier)),
         }.get(parent_choice or "")
         sides[identifier] = parent_choice
+        if f"group:{identifier}:location" in choices:
+            decided.add(identifier)
 
     merged_entries: dict[str, etree._Element] = {}
     entry_parents: dict[str, str | None] = {}
-    entry_ids = (
-        set(bases["entries"]) | set(hubs["entries"]) | set(others["entries"])
-    )
-    for identifier in sorted(entry_ids):
+    entry_ids = hubs["entries"] | others["entries"] | bases["entries"]
+    for identifier in entry_ids:
         merged = _merge_entity(
             "entry",
             identifier,
@@ -1229,6 +1291,7 @@ def _build_merge(
                 f"entry:{identifier}:existence",
                 "hub" if identifier in hubs["entries"] else "other",
             )
+            kept.add(identifier)
         merged_entries[identifier] = merged
         entry_parents[identifier] = {
             "base": _parent_id(bases["entry_parents"].get(identifier)),
@@ -1236,21 +1299,46 @@ def _build_merge(
             "other": _parent_id(others["entry_parents"].get(identifier)),
         }.get(parent_choice or "")
         sides[identifier] = parent_choice
+        if f"entry:{identifier}:location" in choices:
+            decided.add(identifier)
 
     if root_id not in merged_groups:
         raise MergeError("the root group could not be merged")
-    for identifier in merged_groups:
-        seen = {identifier}
-        parent_id = merged_parents.get(identifier)
-        while parent_id in merged_groups:
-            if parent_id in seen:
-                raise MergeError(
-                    "conflicting group moves would create a cycle"
-                )
-            seen.add(parent_id)
-            parent_id = merged_parents.get(parent_id)
     assert root_id is not None
     maps = {"base": bases, "hub": hubs, "other": others}
+    # Moves of both sides can make a cycle: review the locations that
+    # differ; if the answers still make one, use the hub's.
+    asked: set[str] = set()
+    forced: set[str] = set()
+    while cycle := _group_cycle(merged_parents):
+        moved = {
+            identifier: {
+                side: _parent_id(items["group_parents"].get(identifier))
+                for side, items in maps.items()
+            }
+            for identifier in cycle
+            if identifier in hubs["groups"] and identifier not in forced
+        }
+        if not moved:
+            # Unreachable while the hub has no cycle itself.
+            raise MergeError("conflicting group moves would create a cycle")
+        questions = moved.keys() - asked
+        asked |= questions
+        for identifier, locations in moved.items():
+            side = "hub"
+            if identifier in questions and identifier in others["groups"]:
+                side = (
+                    _forced_location_choice(
+                        identifier, locations, conflicts, unresolved, choices
+                    )
+                    or side
+                )
+            elif not questions:
+                forced.add(identifier)
+            elif identifier not in questions:
+                continue
+            merged_parents[identifier] = locations[side] or root_id
+            sides[identifier] = side
     bins = _recycle_bins(base, hub, other)
 
     def surviving(parent_id: str | None, side: str | None) -> str:
@@ -1269,7 +1357,11 @@ def _build_merge(
                     merged_groups[parent_id] = copy.deepcopy(recycle)
                     _strip_children(merged_groups[parent_id])
                     # Newer than the deletion that it outlives.
-                    _touch_entity(merged_groups[parent_id], hub)
+                    _touch_entity(
+                        merged_groups[parent_id],
+                        hub,
+                        after=_latest_change(parent_id, base, hub, other),
+                    )
                     merged_parents[parent_id] = root_id
                     return parent_id
             parent_id = _parent_id(parents["group_parents"].get(parent_id))
@@ -1287,12 +1379,22 @@ def _build_merge(
                 ancestor = merged_parents.get(ancestor)
             if ancestor == identifier:
                 parent_id = root_id
+            decided.add(identifier)
         merged_parents[identifier] = parent_id
     for identifier in merged_entries:
         parent_id = entry_parents.get(identifier) or root_id
         if parent_id not in merged_groups:
             parent_id = surviving(parent_id, sides.get(identifier))
+            decided.add(identifier)
         entry_parents[identifier] = parent_id
+    # Newer than the copies the merge decided against, so that none of
+    # them counts as a later change.
+    for identifier, element in (merged_groups | merged_entries).items():
+        if identifier in kept:
+            after = _latest_change(identifier, base, hub, other)
+            _touch_entity(element, hub, after=after)
+        if identifier in decided:
+            _touch_entity(element, hub, tag="LocationChanged")
     for identifier, element in merged_groups.items():
         if identifier != root_id:
             merged_groups[merged_parents[identifier] or root_id].append(
@@ -1307,6 +1409,47 @@ def _build_merge(
         )
         merged_groups[entry_parents[identifier] or root_id].append(element)
     return merged_groups[root_id], conflicts, unresolved
+
+
+def _group_cycle(parents: dict[str, str | None]) -> list[str]:
+    """Return the groups of one cycle, in a stable order."""
+    for start in parents:
+        path = [start]
+        parent = parents.get(start)
+        while parent is not None and parent not in path:
+            path.append(parent)
+            parent = parents.get(parent)
+        if parent is not None:
+            return sorted(path[path.index(parent) :])
+    return []
+
+
+def _forced_location_choice(
+    identifier: str,
+    locations: dict[str, str | None],
+    conflicts: list[dict[str, object]],
+    unresolved: set[str],
+    choices: dict[str, str],
+) -> str | None:
+    """Make a one-sided group move a question; return its answer."""
+    conflict_id = f"group:{identifier}:location"
+    if locations["hub"] == locations["other"]:
+        return None
+    if conflict_id not in {item["id"] for item in conflicts}:
+        conflicts.append(
+            {
+                "id": conflict_id,
+                "label": f"group {identifier}: location (moved into each "
+                "other)",
+                "secret": False,
+            }
+            | {side: value or "(root)" for side, value in locations.items()}
+        )
+    choice = choices.get(conflict_id)
+    if choice in locations:
+        return choice
+    unresolved.add(conflict_id)
+    return None
 
 
 def _recycle_bins(*databases: PyKeePass) -> set[str]:
@@ -1360,15 +1503,32 @@ def _settle_recycle_bins(
             continue
         for child in (*group.findall("Entry"), *group.findall("Group")):
             named.append(child)
+            _touch_entity(child, output, tag="LocationChanged")
         _remove_element(group)
         del groups[identifier]
     return bins & groups.keys()
 
 
+def _live_outside_bins(root: etree._Element, database: PyKeePass) -> set[str]:
+    """Return the groups and entries that are not in the recycle bin.
+
+    What a merge recycled keeps its deletion record.
+    """
+    bins = _recycle_bins(database)
+    return {
+        identifier
+        for item in root.xpath(
+            "descendant-or-self::Group | .//Entry[not(ancestor::History)]"
+        )
+        if (identifier := _uuid(item)) is not None
+        and bins.isdisjoint(_ancestor_ids(item))
+    }
+
+
 def _drop_deleted_records(
     database: PyKeePass, identifiers: Iterable[str]
 ) -> None:
-    """Remove the deletion records of live groups."""
+    """Remove the deletion records of live items."""
     container = database.tree.find("./Root/DeletedObjects")
     if container is not None:
         for record in tuple(container.findall("DeletedObject")):
@@ -1433,7 +1593,7 @@ def _merge_entity(
             return None
         survivor = other if hub is None else hub
         assert survivor is not None
-        if _entity_equal(base, survivor) and not survivor_moved:
+        if _unchanged(base, survivor) and not survivor_moved:
             return None
         hub_state = "deleted" if hub is None else "modified"
         other_state = "deleted" if other is None else "modified"
@@ -1466,6 +1626,10 @@ def _merge_entity(
         side: _components(element) if element is not None else {}
         for side, element in (("base", base), ("hub", hub), ("other", other))
     }
+    values = {
+        side: _component_values(element)
+        for side, element in (("base", base), ("hub", hub), ("other", other))
+    }
     keys = set().union(*(items.keys() for items in components.values()))
     merged: dict[str, etree._Element] = {}
     for key in sorted(keys):
@@ -1473,9 +1637,9 @@ def _merge_entity(
             kind,
             identifier,
             key,
-            _canonical(components["base"].get(key)),
-            _canonical(components["hub"].get(key)),
-            _canonical(components["other"].get(key)),
+            values["base"].get(key),
+            values["hub"].get(key),
+            values["other"].get(key),
             conflicts,
             unresolved,
             choices,
@@ -1484,12 +1648,20 @@ def _merge_entity(
             other_element=components["other"].get(key),
         )
         if selected is None:
-            continue
+            # A default, absent or written out by a side that has it.
+            selected = next(
+                (
+                    side
+                    for side in ("hub", "other")
+                    if key in components[side] and key not in values[side]
+                ),
+                None,
+            )
         selected_element = {
             "base": components["base"].get(key),
             "hub": components["hub"].get(key),
             "other": components["other"].get(key),
-        }.get(selected)
+        }.get(selected or "")
         if selected_element is not None:
             merged[key] = copy.deepcopy(selected_element)
     times = _choose_times(base, hub, other)
@@ -1659,6 +1831,38 @@ def _foreign_entity_equal(left: etree._Element, right: etree._Element) -> bool:
 
 def _foreign_entity_content(element: etree._Element) -> bytes:
     clone = copy.deepcopy(element)
+    _strip_children(clone)
+    _drop_defaults(clone)
+    return _subtree_canonical(clone)
+
+
+def _unchanged(left: etree._Element, right: etree._Element) -> bool:
+    """Compare two entities with their contents, ignoring defaults."""
+    clones = []
+    for element in (left, right):
+        clone = copy.deepcopy(element)
+        for item in (clone, *clone.iter("Group", "Entry")):
+            _drop_defaults(item)
+        clones.append(_subtree_canonical(clone))
+    return clones[0] == clones[1]
+
+
+def _component_values(element: etree._Element | None) -> dict[str, bytes]:
+    """Return the component values of an entity that are no defaults."""
+    if element is None:
+        return {}
+    clone = copy.deepcopy(element)
+    _strip_children(clone)
+    _drop_defaults(clone)
+    return {
+        key: value
+        for key, component in _components(clone).items()
+        if (value := _canonical(component)) is not None
+    }
+
+
+def _drop_defaults(element: etree._Element) -> None:
+    """Remove the default fields of one entity (not its contents)."""
     # KeePassXC writes defaults without changing modification time.
     defaults = (
         {
@@ -1669,7 +1873,7 @@ def _foreign_entity_content(element: etree._Element) -> bytes:
             "EnableAutoType": "null",
             "EnableSearching": "null",
         }
-        if clone.tag == "Group"
+        if element.tag == "Group"
         else {
             "IconID": "0",
             "ForegroundColor": "",
@@ -1678,16 +1882,16 @@ def _foreign_entity_content(element: etree._Element) -> bytes:
             "Tags": "",
         }
     )
-    for child in tuple(clone):
+    for child in tuple(element):
         if (
-            clone.tag == "Group"
+            element.tag == "Group"
             and child.tag
             in {"EnableAutoType", "EnableSearching", "IsExpanded"}
             and child.text is not None
             and child.text.casefold() in {"true", "false", "null"}
         ):
             child.text = child.text.casefold()
-        if clone.tag == "Entry" and child.tag == "AutoType":
+        if element.tag == "Entry" and child.tag == "AutoType":
             for sequence in tuple(child.findall("DefaultSequence")):
                 if (
                     not sequence.attrib
@@ -1695,16 +1899,14 @@ def _foreign_entity_content(element: etree._Element) -> bytes:
                     and not sequence.text
                 ):
                     child.remove(sequence)
-        if child.tag in {"Group", "Entry"}:
-            clone.remove(child)
-        elif (
+        if (
             child.tag in defaults
             and not child.attrib
             and len(child) == 0
             and (child.text or "") == defaults[child.tag]
         ):
-            clone.remove(child)
-        elif clone.tag == "Entry" and child.tag == "String":
+            element.remove(child)
+        elif element.tag == "Entry" and child.tag == "String":
             key, value = child.find("Key"), child.find("Value")
             if (
                 not child.attrib
@@ -1719,8 +1921,7 @@ def _foreign_entity_content(element: etree._Element) -> bytes:
                 and len(value) == 0
                 and not value.text
             ):
-                clone.remove(child)
-    return _subtree_canonical(clone)
+                element.remove(child)
 
 
 def _entity_equal(left: etree._Element, right: etree._Element) -> bool:
@@ -1868,14 +2069,51 @@ def _entity_change_time(element: etree._Element) -> float:
     )
 
 
-def _touch_entity(element: etree._Element, database: PyKeePass) -> None:
+def _touch_entity(
+    element: etree._Element,
+    database: PyKeePass,
+    *,
+    tag: str = "LastModificationTime",
+    after: float = 0.0,
+) -> None:
+    """Set a time to now, later than ``after`` and the current times.
+
+    A writer's clock may be ahead of this machine's.
+    """
+    ticks = _later_than(max(after, _entity_change_time(element)))
     times = element.find("Times")
     if times is None:
         times = etree.SubElement(element, "Times")
-    modified = times.find("LastModificationTime")
+    modified = times.find(tag)
     if modified is None:
-        modified = etree.SubElement(times, "LastModificationTime")
-    modified.text = database._encode_time(datetime.now(timezone.utc))
+        modified = etree.SubElement(times, tag)
+    modified.text = _encode_ticks(database, ticks)
+
+
+def _later_than(ticks: float) -> float:
+    now = int(_ticks_from_iso(datetime.now(timezone.utc).isoformat()))
+    return now if now > ticks else ticks + 1
+
+
+def _encode_ticks(database: PyKeePass, ticks: float) -> str:
+    return database._encode_time(
+        datetime(1, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=ticks)
+    )
+
+
+def _latest_change(identifier: str, *databases: PyKeePass) -> float:
+    """Return the last change or deletion of an item in any database."""
+    latest = 0.0
+    for database in databases:
+        maps = _entity_maps(database)
+        for kind in ("groups", "entries"):
+            element = maps[kind].get(identifier)
+            if element is not None:
+                latest = max(latest, _entity_change_time(element))
+        latest = max(
+            latest, _deleted_object_times(database).get(identifier, 0.0)
+        )
+    return latest
 
 
 def _decode_kdbx_time(value: str | None) -> float:
@@ -1924,12 +2162,23 @@ def _choose_times(
     ]
     if not times:
         return None
-    return max(
+    chosen = max(
         times,
         key=lambda item: _decode_kdbx_time(
             item.findtext("LastModificationTime")
         ),
     )
+    # A move on one side does not change the modification time.
+    moved = max(
+        times,
+        key=lambda item: _decode_kdbx_time(item.findtext("LocationChanged")),
+    ).find("LocationChanged")
+    if moved is not None:
+        location = chosen.find("LocationChanged")
+        if location is None:
+            location = etree.SubElement(chosen, "LocationChanged")
+        location.text = moved.text
+    return chosen
 
 
 def _replace_root_group(
@@ -1993,14 +2242,22 @@ def _merge_custom_icons(*databases: PyKeePass) -> None:
                 known.add(identifier)
 
 
-def _trim_histories(root: etree._Element, database: PyKeePass) -> None:
+def _trim_histories(
+    root: etree._Element,
+    database: PyKeePass,
+    only: set[str] | None = None,
+) -> None:
+    """Apply the database's history limits (``only`` to some)."""
     maximum_items = _positive_int(
         database.tree.findtext("./Meta/HistoryMaxItems"), 10
     )
     maximum_size = _positive_int(
         database.tree.findtext("./Meta/HistoryMaxSize"), 6_291_456
     )
-    for entry in root.iter("Entry"):
+    # A list: trimming changes the tree.
+    for entry in tuple(root.iter("Entry")):
+        if only is not None and _uuid(entry) not in only:
+            continue
         history = entry.find("History")
         if history is None:
             continue
@@ -2068,7 +2325,8 @@ def _record_deleted_entities(
     if deleted is None:
         deleted = etree.SubElement(root, "DeletedObjects")
     known = {
-        item.findtext("UUID") for item in deleted.findall("DeletedObject")
+        item.findtext("UUID"): item
+        for item in deleted.findall("DeletedObject")
     }
     for kind in ("groups", "entries"):
         for identifier in sorted(old_ids[kind] - kept[kind]):
@@ -2076,14 +2334,25 @@ def _record_deleted_entities(
             raw_uuid = (
                 element.findtext("UUID") if element is not None else None
             )
-            if not raw_uuid or raw_uuid in known:
+            if not raw_uuid:
                 continue
-            record = etree.SubElement(deleted, "DeletedObject")
-            etree.SubElement(record, "UUID").text = raw_uuid
-            etree.SubElement(record, "DeletionTime").text = (
-                output._encode_time(datetime.now(timezone.utc))
+            # Not older than a change that the merge decided against.
+            changed = max(
+                _entity_change_time(mapping[kind][identifier])
+                for mapping in previous
+                if identifier in mapping[kind]
             )
-            known.add(raw_uuid)
+            record = known.get(raw_uuid)
+            if record is None:
+                record = etree.SubElement(deleted, "DeletedObject")
+                etree.SubElement(record, "UUID").text = raw_uuid
+                known[raw_uuid] = record
+            elif _decode_kdbx_time(record.findtext("DeletionTime")) > changed:
+                continue
+            time = record.find("DeletionTime")
+            if time is None:
+                time = etree.SubElement(record, "DeletionTime")
+            time.text = _encode_ticks(output, _later_than(changed))
 
 
 def _normalize_binaries(target: PyKeePass, *sources: PyKeePass) -> None:
@@ -2164,6 +2433,13 @@ def _recycle_deleted_entries(
             sources[identifier],
             _entity_maps(hub)["entries"].get(identifier),
             _entity_maps(other)["entries"].get(identifier),
+        )
+        # Newer than copies that still have it where it was.
+        _touch_entity(
+            entry,
+            metadata,
+            tag="LocationChanged",
+            after=_latest_change(identifier, base, hub, other),
         )
         recycle.append(entry)
     return removed

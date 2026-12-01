@@ -18,7 +18,7 @@ from pykeepass import PyKeePass
 from tests.fixtures import create_database
 
 from kp_sync.baseline import CloudStore, DriveStore
-from kp_sync.baseline import BaselineManager
+from kp_sync.baseline import BaselineManager, MissingBases
 from kp_sync.config import load_config
 from kp_sync.drives import DriveEndpoint
 from kp_sync.endpoints.command import CommandEndpoint
@@ -1261,6 +1261,202 @@ class CloudSyncTest(unittest.TestCase):
         self.assertIn(self.initial_sha[:12], notices[0])
         self.assertEqual(engine.sync().action, "unchanged")
         self.assertEqual(len(notices), 1)
+
+    def test_a_stale_phone_save_asks_only_about_doubtful_times(self):
+        for hours, questions in ((0, 0), (48, 1)):
+            with self.subTest(hours=hours):
+                self.setUp()
+                ui = FakeUI()
+                engine = self.engine(
+                    "left", ui=ui, cloud_options={"foreign_writers": True}
+                )
+                engine.sync()
+
+                def edit(path, change):
+                    database = PyKeePass(
+                        path, password="test-password", keyfile=self.key
+                    )
+                    change(database)
+                    database.save()
+
+                old = datetime.now(timezone.utc) - timedelta(hours=72)
+
+                def backdate(database):
+                    for element in database.tree.xpath(
+                        "//Times/LastModificationTime"
+                        " | //Times/LocationChanged"
+                    ):
+                        element.text = database._encode_time(old)
+
+                edit(engine.config.hub, backdate)
+                engine.sync()
+                phone = self.root / "phone.kdbx"
+                shutil.copyfile(self.cloud_db, phone)
+
+                def recorded(database):
+                    database.entries[0].password = "recorded"
+                    database.entries[0].touch(modify=True)
+
+                edit(engine.config.hub, recorded)
+                engine.sync()
+
+                def new(database):
+                    entry = database.add_entry(
+                        database.root_group, f"Phone {hours}", "u", "p"
+                    )
+                    when = datetime.now(timezone.utc) + timedelta(hours=hours)
+                    for tag in ("LastModificationTime", "LocationChanged"):
+                        entry._element.find(f"Times/{tag}").text = (
+                            database._encode_time(when)
+                        )
+
+                edit(phone, new)
+                shutil.copyfile(phone, self.cloud_db)
+                ui.events.clear()
+                result = engine.sync()
+                asked = [item for item in ui.events if item[0] == "confirm"]
+                self.assertEqual(len(asked), questions, ui.events)
+                if questions:
+                    self.assertIn("requiring review", result.pending)
+                    ui.confirmations.append(True)
+                    result = engine.sync()
+                self.assertEqual(result.action, "committed", result.pending)
+                database = PyKeePass(
+                    self.cloud_db, password="test-password", keyfile=self.key
+                )
+                self.assertEqual(
+                    {item.title for item in database.entries}
+                    & {f"Phone {hours}"},
+                    {f"Phone {hours}"},
+                )
+                self.assertIn(
+                    "recorded", {item.password for item in database.entries}
+                )
+
+    def test_a_late_phone_edit_reaches_every_copys_history(self):
+        ui = FakeUI()
+        engine = self.engine(
+            "left", ui=ui, cloud_options={"foreign_writers": True}
+        )
+        engine.sync()
+
+        def edit(path, password, hours):
+            database = PyKeePass(
+                path, password="test-password", keyfile=self.key
+            )
+            entry = database.entries[0]
+            entry.save_history()
+            entry.password = password
+            when = datetime.now(timezone.utc) - timedelta(hours=hours)
+            for tag in ("LastModificationTime", "LocationChanged"):
+                entry._element.find(f"Times/{tag}").text = (
+                    database._encode_time(when)
+                )
+            database.save()
+
+        edit(engine.config.hub, "first", 9)
+        self.assertEqual(engine.sync().action, "committed")
+        phone = self.root / "phone.kdbx"
+        shutil.copyfile(self.cloud_db, phone)
+        edit(engine.config.hub, "laptop", 5)
+        engine.sync()
+        edit(phone, "offline", 7)
+        shutil.copyfile(phone, self.cloud_db)
+        ui.events.clear()
+        result = engine.sync()
+        self.assertIsNone(result.pending)
+        self.assertEqual(
+            [item for item in ui.events if item[0] == "confirm"], []
+        )
+        for path in (self.cloud_db, engine.config.hub):
+            database = PyKeePass(
+                path, password="test-password", keyfile=self.key
+            )
+            entry = database.entries[0]
+            self.assertEqual(entry.password, "laptop")
+            self.assertIn("offline", [item.password for item in entry.history])
+        self.assertEqual(engine.sync().action, "unchanged")
+
+    def merged_version_pruned_elsewhere(self):
+        """Right merged a version whose base left has pruned."""
+        left, right = self.engine("left"), self.engine("right")
+        left.sync()
+        right.sync()
+        for engine, password in ((left, "a"), (right, "b")):
+            database = PyKeePass(
+                engine.config.hub, password="test-password", keyfile=self.key
+            )
+            database.entries[0].password = password
+            database.save()
+            engine.sync()
+        right.config = replace(
+            right.config, merge=right.config.merge | {"review": "auto-hub"}
+        )
+        self.assertEqual(right.sync().action, "committed")
+        left.sync()
+        return right
+
+    def test_a_version_pruned_elsewhere_does_not_block_publication(self):
+        with patch.object(BaselineManager, "PRUNE_BATCH", 1):
+            right = self.merged_version_pruned_elsewhere()
+            for _ in range(2):
+                with patch("kp_sync.log.error") as error:
+                    self.assertEqual(right.sync().action, "unchanged")
+                error.assert_not_called()
+        self.assertEqual(
+            HistoryState.load(right.run_directory / "state.json").versions,
+            HistoryState.load(self.remote / "kp-sync/state.json").versions,
+        )
+
+    def test_a_lost_base_that_is_still_needed_is_reported(self):
+        with patch.object(BaselineManager, "PRUNE_BATCH", 1):
+            right = self.merged_version_pruned_elsewhere()
+            with patch.object(HistoryState, "prune"):
+                with patch("kp_sync.log.error") as error:
+                    right.sync()
+        self.assertIn("cannot publish", error.call_args.args[0])
+
+    def test_only_an_unneeded_version_is_pruned_to_publish(self):
+        with patch.object(BaselineManager, "PRUNE_BATCH", 1):
+            right = self.merged_version_pruned_elsewhere()
+            with (
+                patch.object(
+                    SyncEngine,
+                    "_load_inflight_candidates",
+                    return_value=[],
+                ),
+                patch("kp_sync.log.error") as error,
+                patch.object(SyncEngine, "_publish", autospec=True) as publish,
+            ):
+                right.sync()
+                engine, state, temporary, observations = publish.call_args.args
+                self.assertTrue(publish.call_args.kwargs["prune"])
+                self.assertEqual(error.call_count, 0)
+            before = (right.run_directory / "state.json").read_bytes()
+            right._baseline.available = []
+            needed = next(iter(state.versions))
+            unneeded = "0" * 64
+            for inflight, prune, missing in (
+                ([object()], True, unneeded),
+                ([], False, unneeded),
+                ([], True, needed),
+            ):
+                right._inflight_candidates = inflight
+                with (
+                    self.subTest(inflight=inflight, prune=prune),
+                    patch.object(HistoryState, "prune"),
+                    patch.object(
+                        right._baseline,
+                        "save",
+                        side_effect=MissingBases({missing}),
+                    ) as save,
+                    patch("kp_sync.log.error"),
+                ):
+                    right._publish(state, temporary, observations, prune=prune)
+                    save.assert_called_once()
+            self.assertEqual(
+                (right.run_directory / "state.json").read_bytes(), before
+            )
 
     def test_folder_of_another_history_does_not_receive_the_database(self):
         other = self.remote / "other" / "kp-sync"

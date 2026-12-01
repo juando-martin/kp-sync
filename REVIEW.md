@@ -96,29 +96,4 @@ nothing further there. Not yet reviewed in detail: the rest of
 (`drive_setup.py`, `drive_retire.py`, `reach.py`, `idle.py`,
 `completion.py`).
 
-`merge.py` was reviewed on 2026-12-01 at 0.8.1; every finding below
-existed before (reproduced with throwaway probes; the recycle bin, on
-by default, keeps the base version of an entry a merge drops):
-
-- **M4 Confirmed.** `restore --merge` of fields keeps no history item of
-  the values it replaces.
-- **M5 Confirmed.** A one-sided move loses its `LocationChanged` in the
-  merged file, so a later save by an app that had not reloaded counts as
-  a descendant and silently undoes the move.
-- **M6 Confirmed.** An entry kept in a deleted-versus-modified conflict
-  keeps the deletion record, so another client's merge may delete it.
-- **M7 Confirmed.** An ordinary stale-cache save asks to trust timestamps
-  (or stays pending): unchanged stale entries older than the recorded
-  version count as suspicious.
-- **M8 Confirmed.** Default fields KeePassXC materializes count as an edit
-  in a three-way merge (false deleted-versus-modified conflict).
-- **M9 Confirmed.** Two groups moved into each other on two machines: every
-  merge fails with "would create a cycle" until one is moved by hand. It
-  also stops a review whose answer (a deleted group) removes the cycle.
-- **M10 Confirmed.** A three-way merge reorders groups and entries by UUID.
-- **H1 Confirmed** (found in a live check, reproduced at 0.8.1; not
-  `merge.py`). After one machine's merge, the other's sync may prune the
-  merged-in version and delete its base from the cloud (in batches). The
-  merging machine still has that version in its cache but not its base:
-  every sync reports "cannot publish history ... `repair-history`" until
-  its next commit. Nothing is lost.
+`merge.py` was reviewed on 2026-12-01 (at 0.8.1).

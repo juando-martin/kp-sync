@@ -6,6 +6,7 @@ import base64
 import shutil
 import tempfile
 import unittest
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,11 +22,12 @@ from kp_sync.verify import verify_candidate
 from tests.fixtures import create_database
 
 PASSWORD = "test-password"
+# Fixed: equal times must not depend on a second passing.
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 
 def ago(hours):
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-    return now - timedelta(hours=hours)
+    return NOW - timedelta(hours=hours)
 
 
 def stamp(database, item, modified, moved=None):
@@ -266,10 +268,8 @@ class MergeGroupTest(GroupCase):
             move_group(db, "Q", "S", 2)
 
         self.change("other", other)
-        # Answered beforehand: while G's deletion is unanswered, G is
-        # kept and the moves are a cycle (M9 in REVIEW.md).
-        identifier = group(self.open("base"), "G").uuid.hex
-        self.merge(first={f"group:{identifier}:existence": "other"})
+        # The answer to G's deletion also removes the cycle.
+        self.merge(group="other")
         self.assertEqual(self.tree("out"), {"E": "S"})
         self.assertEqual(self.parents("out"), {"S": "Root", "Q": "S"})
 
@@ -277,6 +277,120 @@ class MergeGroupTest(GroupCase):
         self.base({"A": (None, ["E"]), "Bin": (None, []), "Sub": ("Bin", [])})
         for name in ("base", "hub", "other"):
             self.change(name, lambda db: set_bin(db, "Bin"))
+
+    def crossed(self):
+        """Each side moved one group into the other."""
+        self.base({"A": (None, ["E"]), "B": (None, ["F"]), "C": (None, [])})
+        self.change("hub", lambda db: move_group(db, "A", "B", 3))
+        self.change("other", lambda db: move_group(db, "B", "A", 2))
+        base = self.open("base")
+        return [
+            f"group:{group(base, name).uuid.hex}:location" for name in "AB"
+        ]
+
+    def test_groups_moved_into_each_other_are_reviewed(self):
+        ids = self.crossed()
+        result = merge_databases(
+            self.path("base"),
+            self.path("hub"),
+            self.path("other"),
+            self.path("out"),
+            password=PASSWORD,
+        )
+        self.assertFalse(result.merged)
+        self.assertEqual(set(result.unresolved), set(ids))
+        self.assertEqual(len(result.conflicts), 2)
+        for first, second, expected in (
+            ("hub", "hub", ("B", "Root")),
+            ("other", "other", ("Root", "A")),
+            ("other", "hub", ("Root", "Root")),
+            ("base", "base", ("Root", "Root")),
+            # Answers that are still a cycle: the hub's locations.
+            ("hub", "other", ("B", "Root")),
+        ):
+            with self.subTest(first=first, second=second):
+                self.merge(first=dict(zip(ids, (first, second))))
+                parents = self.parents("out")
+                self.assertEqual((parents["A"], parents["B"]), expected)
+                self.assertEqual(self.tree("out"), {"E": "A", "F": "B"})
+
+    def test_a_cycle_through_the_hubs_new_group(self):
+        self.base({"A": (None, ["a"]), "B": (None, ["b"])})
+
+        def hub(db):
+            stamp(db, db.add_group(group(db, "B"), "N"), ago(3))
+            move_group(db, "A", "N", 3)
+
+        self.change("hub", hub)
+        self.change("other", lambda db: move_group(db, "B", "A", 2))
+        for choice, expected in (
+            ("hub", {"A": "N", "B": "Root", "N": "B"}),
+            ("other", {"A": "Root", "B": "A", "N": "B"}),
+        ):
+            result = self.merge(group=choice)
+            self.assertEqual(len(result.conflicts), 2)
+            self.assertEqual(self.parents("out"), expected)
+
+    def test_a_longer_cycle_is_reviewed(self):
+        self.base({name: (None, [name.lower()]) for name in "ABC"})
+
+        def hub(db):
+            move_group(db, "A", "B", 3)
+            move_group(db, "B", "C", 3)
+
+        self.change("hub", hub)
+        self.change("other", lambda db: move_group(db, "C", "A", 2))
+        self.merge(group="other")
+        self.assertEqual(
+            self.parents("out"), {"A": "Root", "B": "Root", "C": "A"}
+        )
+        self.merge(group="hub")
+        self.assertEqual(
+            self.parents("out"), {"A": "B", "B": "C", "C": "Root"}
+        )
+
+    def test_only_moved_groups_of_a_cycle_are_reviewed(self):
+        self.base({"A": (None, []), "C": (None, []), "B": ("C", [])})
+        self.change("hub", lambda db: move_group(db, "A", "B", 3))
+        self.change("other", lambda db: move_group(db, "C", "A", 2))
+        for choice, expected in (
+            ("hub", {"A": "B", "B": "C", "C": "Root"}),
+            ("other", {"A": "Root", "B": "C", "C": "A"}),
+        ):
+            result = self.merge(group=choice)
+            base = self.open("base")
+            self.assertEqual(
+                {item["id"] for item in result.conflicts},
+                {
+                    f"group:{group(base, name).uuid.hex}:location"
+                    for name in "AC"
+                },
+            )
+            self.assertEqual(self.parents("out"), expected)
+            # The answers are newer than both copies; B was not moved.
+            out = self.open("out")
+            for name, recent in (("A", True), ("B", False), ("C", True)):
+                moved = out._decode_time(
+                    group(out, name)._element.findtext("Times/LocationChanged")
+                )
+                self.assertIs(moved > ago(1), recent, name)
+
+    def test_a_cycle_through_a_new_group(self):
+        self.base({"A": (None, ["a"]), "B": (None, ["b"])})
+        self.change("hub", lambda db: move_group(db, "A", "B", 3))
+
+        def other(db):
+            stamp(db, db.add_group(group(db, "A"), "N"), ago(2))
+            move_group(db, "B", "N", 2)
+
+        self.change("other", other)
+        for choice, expected in (
+            ("hub", {"A": "B", "B": "Root", "N": "A"}),
+            ("other", {"A": "Root", "B": "N", "N": "A"}),
+        ):
+            self.merge(group=choice)
+            self.assertEqual(self.parents("out"), expected)
+            self.assertEqual(self.tree("out"), {"a": "A", "b": "B"})
 
     def test_recycled_entry_does_not_leave_a_deleted_bin(self):
         self.with_bin()
@@ -402,6 +516,415 @@ class MergeGroupTest(GroupCase):
         self.assertNotIn("Bin", self.parents("out"))
 
 
+def materialize(database, *, strings=False):
+    """Write out the defaults that KeePassXC writes."""
+    for item in database.entries:
+        for tag in ("OverrideURL", "Tags", "ForegroundColor"):
+            if item._element.find(tag) is None:
+                etree.SubElement(item._element, tag)
+        if strings and item.notes is None:
+            string = etree.SubElement(item._element, "String")
+            etree.SubElement(string, "Key").text = "Notes"
+            etree.SubElement(string, "Value")
+    for item in database.groups:
+        if item._element.find("DefaultAutoTypeSequence") is None:
+            etree.SubElement(item._element, "DefaultAutoTypeSequence")
+
+
+class MergeDefaultsTest(GroupCase):
+    def base(self, tree):
+        super().base(tree)
+        # Without any of the defaults.
+        for name in ("base", "hub", "other"):
+            self.change(name, self.strip)
+
+    @staticmethod
+    def strip(database):
+        for item in (*database.entries, *database.groups):
+            for tag in (
+                "OverrideURL",
+                "Tags",
+                "ForegroundColor",
+                "DefaultAutoTypeSequence",
+            ):
+                for element in item._element.findall(tag):
+                    item._element.remove(element)
+        for item in database.entries:
+            for string in item._element.findall("String"):
+                if string.findtext("Key") == "Notes":
+                    item._element.remove(string)
+
+    def test_a_saved_default_is_no_edit_of_a_deleted_item(self):
+        for deleter, saver in (("hub", "other"), ("other", "hub")):
+            with self.subTest(deleter=deleter):
+                self.base({"G": (None, ["E", "F"])})
+
+                def remove(db):
+                    for title in ("E", "F"):
+                        delete(db, entry(db, title), 2)
+                    delete(db, group(db, "G"), 2)
+
+                self.change(deleter, remove)
+                self.change(saver, materialize)
+                self.assertEqual(self.merge().conflicts, ())
+                self.assertEqual(self.tree("out"), {})
+                self.assertEqual(self.parents("out"), {})
+
+    def test_a_real_edit_of_a_deleted_item_is_reviewed(self):
+        self.base({"G": (None, ["E"])})
+        self.change("hub", lambda db: delete(db, entry(db, "E"), 2))
+
+        def other(db):
+            materialize(db)
+            entry(db, "E").tags = ["real"]
+
+        self.change("other", other)
+        self.assertEqual(len(self.merge(entry="hub").conflicts), 1)
+
+    def test_a_saved_default_is_no_edit_of_a_field(self):
+        for saver, editor in (("hub", "other"), ("other", "hub")):
+            with self.subTest(saver=saver):
+                self.base({"G": (None, ["E"])})
+                self.change(saver, lambda db: materialize(db, strings=True))
+
+                def edits(db):
+                    entry(db, "E").notes = "text"
+                    entry(db, "E").tags = ["real"]
+
+                self.change(editor, edits)
+                self.assertEqual(self.merge().conflicts, ())
+                out = entry(self.open("out"), "E")
+                self.assertEqual(out.notes, "text")
+                self.assertEqual(out.tags, ["real"])
+
+    def test_a_field_cleared_to_its_default_stays_cleared(self):
+        self.base({"G": (None, ["E"])})
+
+        def fill(db):
+            entry(db, "E").notes = "text"
+            entry(db, "E").tags = ["real"]
+
+        for name in ("base", "hub", "other"):
+            self.change(name, fill)
+        for clearer, other in (("hub", "other"), ("other", "hub")):
+            with self.subTest(clearer=clearer):
+                for name in ("hub", "other"):
+                    shutil.copyfile(self.path("base"), self.path(name))
+
+                def clear(db):
+                    entry(db, "E").notes = ""
+                    entry(db, "E")._element.find("Tags").text = None
+
+                self.change(clearer, clear)
+                self.change(other, lambda db: edit(db, "E", "new password", 1))
+                self.assertEqual(self.merge().conflicts, ())
+                out = entry(self.open("out"), "E")
+                self.assertFalse(out.notes)
+                self.assertFalse(out.tags)
+                self.assertEqual(out.password, "new password")
+                # The empty fields stay in the file as they were.
+                self.assertIsNotNone(out._element.find("Tags"))
+
+    def test_the_hubs_order_is_kept(self):
+        names = [f"g{number}" for number in range(6)]
+        titles = [f"e{number}" for number in range(6)]
+        self.base({"P": (None, titles)} | {name: ("P", []) for name in names})
+
+        def randomize(db):
+            for item in (*db.entries, *db.groups):
+                if item.parentgroup is not None or item in db.entries:
+                    item.uuid = uuid.uuid5(uuid.NAMESPACE_DNS, str(item))
+
+        self.change("base", randomize)
+        for name in ("hub", "other"):
+            shutil.copyfile(self.path("base"), self.path(name))
+        self.change("hub", lambda db: edit(db, "e0", "hub", 2))
+
+        def other(db):
+            edit(db, "e1", "other", 2)
+            add(db, "P", "new", 2)
+            stamp(db, db.add_group(group(db, "P"), "newg"), ago(2))
+            element = group(db, "P")._element
+            # Reordered there: the hub's order counts.
+            for child in element.findall("Entry")[:3]:
+                element.append(child)
+
+        self.change("other", other)
+        self.merge()
+        out = group(self.open("out"), "P")
+        self.assertEqual(
+            [item.title for item in out.entries], titles + ["new"]
+        )
+        self.assertEqual(
+            [item.name for item in out.subgroups], names + ["newg"]
+        )
+
+
+class MergeTimesTest(GroupCase):
+    def stale(self, name, recorded=1):
+        """Whether a copy is no later save of ``out``."""
+        return not check_foreign_descent(
+            self.path("out"),
+            self.path(name),
+            password=PASSWORD,
+            key_file=None,
+            recorded_at=ago(recorded).isoformat(),
+        ).descends
+
+    def times(self, title, tag="LocationChanged"):
+        database = self.open("out")
+        item = entry(database, title) or group(database, title)
+        return database._decode_time(item._element.findtext(f"Times/{tag}"))
+
+    def test_a_one_sided_move_keeps_its_time(self):
+        for mover, editor in (("hub", "other"), ("other", "hub")):
+            for later in (2, 6):
+                with self.subTest(mover=mover, later=later):
+                    self.base({"A": (None, ["E"]), "B": (None, ["X"])})
+                    self.change(mover, lambda db: move(db, "E", "B", 4))
+                    self.change(editor, lambda db: edit(db, "E", "new", later))
+                    self.merge()
+                    self.assertEqual(self.tree("out")["E"], "B")
+                    out = entry(self.open("out"), "E")
+                    self.assertEqual(out.password, "new")
+                    self.assertEqual(out.mtime, ago(later))
+                    self.assertEqual(self.times("E"), ago(4))
+                    self.assertTrue(self.stale("base"))
+
+    def test_a_group_move_keeps_its_time(self):
+        self.base({"A": (None, []), "B": (None, ["X"])})
+        self.change("other", lambda db: move_group(db, "A", "B", 4))
+        self.change("hub", lambda db: edit(db, "X", "new", 2))
+        self.merge()
+        self.assertEqual(self.times("A"), ago(4))
+
+    def test_a_reviewed_location_is_newer_than_both_copies(self):
+        self.base({"A": (None, ["E"]), "B": (None, []), "C": (None, [])})
+        self.change("hub", lambda db: move(db, "E", "B", 4))
+        self.change("other", lambda db: move(db, "E", "C", 3))
+        for choice, parent in (("hub", "B"), ("other", "C"), ("base", "A")):
+            with self.subTest(choice=choice):
+                self.merge(entry=choice)
+                self.assertEqual(self.tree("out"), {"E": parent})
+                self.assertGreater(self.times("E"), ago(1))
+                for name in ("base", "hub", "other"):
+                    self.assertTrue(self.stale(name))
+
+    def test_a_reviewed_group_location_is_newer_than_both_copies(self):
+        self.base({"S": (None, []), "B": (None, []), "C": (None, [])})
+        self.change("hub", lambda db: move_group(db, "S", "B", 4))
+        self.change("other", lambda db: move_group(db, "S", "C", 3))
+        self.merge(group="hub")
+        self.assertEqual(self.parents("out")["S"], "B")
+        self.assertGreater(self.times("S"), ago(1))
+
+    def test_a_reattached_item_is_newer_than_both_copies(self):
+        self.base({"A": (None, ["E"]), "G": (None, []), "S": (None, [])})
+
+        def hub(db):
+            move(db, "E", "G", 3)
+            move_group(db, "S", "G", 3)
+
+        self.change("hub", hub)
+        self.change("other", lambda db: delete(db, group(db, "G"), 2))
+        self.merge(group="other")
+        for name in ("E", "S"):
+            self.assertGreater(self.times(name), ago(1))
+        self.assertTrue(self.stale("hub"))
+
+    def test_an_item_kept_in_review_has_no_deletion_record(self):
+        for deleter, keeper in (("hub", "other"), ("other", "hub")):
+            with self.subTest(deleter=deleter):
+                self.base({"A": (None, ["E", "F"])})
+
+                def remove(db):
+                    for title in ("E", "F"):
+                        delete(db, entry(db, title), 2)
+
+                self.change(deleter, remove)
+                self.change(keeper, lambda db: edit(db, "E", "new", 3))
+                self.merge(entry=keeper)
+                out = self.open("out")
+                self.assertEqual(self.tree("out"), {"E": "A"})
+                self.assertFalse(self.recorded(entry(out, "E")))
+                # F, really deleted, keeps its record.
+                self.assertEqual(len(list(out.tree.iter("DeletedObject"))), 1)
+                # The deleter's copy is no later deletion of E.
+                self.assertGreater(entry(out, "E").mtime, ago(1))
+                self.assertTrue(self.stale(deleter))
+
+    def recorded(self, item):
+        encoded = item._element.findtext("UUID")
+        root = item._element.getroottree()
+        return encoded in {
+            record.findtext("UUID") for record in root.iter("DeletedObject")
+        }
+
+    def test_a_kept_group_keeps_its_contents_without_records(self):
+        self.base({"G": (None, ["E"]), "S": ("G", ["F"])})
+
+        def other(db):
+            for item in (entry(db, "E"), entry(db, "F")):
+                delete(db, item, 2)
+            delete(db, group(db, "S"), 2)
+            delete(db, group(db, "G"), 2)
+
+        def hub(db):
+            group(db, "G").notes = "changed"
+            stamp(db, group(db, "G"), ago(3), ago(10))
+
+        self.change("hub", hub)
+        self.change("other", other)
+        self.merge(group="hub")
+        self.assertEqual(self.tree("out"), {"E": "G", "F": "S"})
+        out = self.open("out")
+        self.assertEqual(list(out.tree.iter("DeletedObject")), [])
+        for item in (*out.entries, group(out, "G"), group(out, "S")):
+            self.assertGreater(item.mtime, ago(1))
+        self.assertTrue(self.stale("other"))
+
+    def test_what_the_merge_recycled_stays_recycled(self):
+        self.recycle = "True"
+        self.base({"A": (None, ["E", "X"])})
+        self.change("hub", lambda db: delete(db, entry(db, "E"), 2))
+        self.change("other", lambda db: edit(db, "X", "new", 2))
+        self.merge()
+        self.assertEqual(self.tree("out")["E"], "Recycle Bin")
+        self.assertGreater(self.times("E"), ago(1))
+        self.assertTrue(self.stale("other"))
+
+    def test_what_moves_to_the_named_bin_gets_the_merges_time(self):
+        self.base({"A": (None, ["E"]), "Mine": (None, [])})
+        self.change("hub", lambda db: set_bin(db, "Mine"))
+
+        def other(db):
+            stamp(db, db.add_group(db.root_group, "Bin"), ago(3))
+            set_bin(db, "Bin")
+            move(db, "E", "Bin", 3)
+
+        self.change("other", other)
+        self.merge()
+        self.assertEqual(self.tree("out"), {"E": "Mine"})
+        self.assertGreater(self.times("E"), ago(1))
+
+    def test_a_chosen_deletion_outlives_the_rejected_change(self):
+        for deleter, keeper in (("hub", "other"), ("other", "hub")):
+            with self.subTest(deleter=deleter):
+                self.base({"G": (None, ["E"]), "A": (None, ["X"])})
+
+                def remove(db):
+                    delete(db, entry(db, "E"), 4)
+                    delete(db, group(db, "G"), 4)
+
+                def change(db):
+                    edit(db, "E", "rejected", 3)
+                    group(db, "G").notes = "rejected"
+                    stamp(db, group(db, "G"), ago(3), ago(10))
+
+                self.change(deleter, remove)
+                self.change(keeper, change)
+                self.merge(entry=deleter, group=deleter)
+                self.assertEqual(self.tree("out"), {"X": "A"})
+                shutil.copyfile(self.path("out"), self.path("recorded"))
+                shutil.copyfile(self.path(keeper), self.path("phone"))
+                self.change("phone", lambda db: edit(db, "X", "later", -0.1))
+                options = {
+                    "password": PASSWORD,
+                    "key_file": None,
+                    "recorded_at": ago(2).isoformat(),
+                }
+                paths = (self.path("recorded"), self.path("phone"))
+                self.assertFalse(
+                    check_foreign_descent(*paths, **options).descends
+                )
+                filter_foreign_stale_cache(
+                    *paths,
+                    self.path("filtered"),
+                    allow_clock_skew=True,
+                    **options,
+                )
+                self.assertEqual(self.tree("filtered"), {"X": "A"})
+
+    def test_a_writers_clock_ahead_does_not_undo_an_answer(self):
+        self.base({"A": (None, ["E"]), "B": (None, []), "C": (None, [])})
+        self.change("hub", lambda db: move(db, "E", "B", 3))
+        self.change("other", lambda db: move(db, "E", "C", -1))
+        self.merge(entry="hub")
+        self.assertEqual(self.tree("out"), {"E": "B"})
+        self.assertGreater(self.times("E"), ago(-1))
+        # The same for an item kept against a deletion.
+        self.base({"A": (None, ["E"])})
+        self.change("hub", lambda db: edit(db, "E", "kept", 3))
+        self.change("other", lambda db: delete(db, entry(db, "E"), -1))
+        self.merge(entry="hub")
+        self.assertGreater(self.times("E", "LastModificationTime"), ago(-1))
+
+    def test_a_chosen_deletion_outlives_a_change_with_its_clock_ahead(self):
+        self.base({"A": (None, ["E"])})
+        self.change("hub", lambda db: delete(db, entry(db, "E"), 2))
+        self.change("other", lambda db: edit(db, "E", "rejected", -1))
+        self.merge(entry="hub")
+        out = self.open("out")
+        (record,) = out.tree.iter("DeletedObject")
+        self.assertGreater(
+            out._decode_time(record.findtext("DeletionTime")), ago(-1)
+        )
+
+    def test_every_history_is_trimmed(self):
+        self.base({"A": (None, ["E", "F", "X"])})
+
+        def histories(db):
+            db.tree.find("./Meta/HistoryMaxItems").text = "2"
+            for title in ("E", "F", "X"):
+                for hours in (9, 8, 7, 6):
+                    entry(db, title).save_history()
+                    edit(db, title, str(hours), hours)
+
+        for name in ("base", "hub", "other"):
+            self.change(name, histories)
+        self.change("hub", lambda db: edit(db, "E", "hub", 2))
+        self.change("other", lambda db: edit(db, "F", "other", 2))
+        self.merge()
+        for item in self.open("out").entries:
+            self.assertEqual(len(item.history), 2, item.title)
+
+    def test_new_contents_of_a_kept_group_keep_their_times(self):
+        self.base({"G": (None, ["E"])})
+
+        def hub(db):
+            group(db, "G").notes = "changed"
+            stamp(db, group(db, "G"), ago(3), ago(10))
+            add(db, "G", "N", 4)
+            stamp(db, db.add_group(group(db, "G"), "S"), ago(4))
+
+        def other(db):
+            delete(db, entry(db, "E"), 2)
+            delete(db, group(db, "G"), 2)
+
+        self.change("hub", hub)
+        self.change("other", other)
+        self.merge(group="hub")
+        for name in ("N", "S"):
+            self.assertEqual(self.times(name, "LastModificationTime"), ago(4))
+        self.assertGreater(self.times("E", "LastModificationTime"), ago(1))
+
+    def test_recycled_items_keep_their_record_in_later_merges(self):
+        self.recycle = "True"
+        self.base({"A": (None, ["E", "X"])})
+        self.change("hub", lambda db: delete(db, entry(db, "E"), 2))
+        self.change("other", lambda db: edit(db, "X", "new", 2))
+        self.merge()
+        for name in ("base", "hub", "other"):
+            shutil.copyfile(self.path("out"), self.path(name))
+        self.change("hub", lambda db: edit(db, "X", "newer", 1))
+        self.change("other", lambda db: add(db, "A", "Y", 1))
+        self.merge()
+        out = self.open("out")
+        self.assertEqual(self.tree("out")["E"], "Recycle Bin")
+        self.assertTrue(self.recorded(entry(out, "E")))
+        self.assertFalse(self.recorded(entry(out, "X")))
+
+
 class StaleCacheTest(GroupCase):
     def filter(self, *, trust=False):
         times = {
@@ -424,6 +947,178 @@ class StaleCacheTest(GroupCase):
         self.assertEqual(result, self.tree("filtered"))
         return result
 
+    def questions(self, recorded=5):
+        """Titles and names whose timestamps would be reviewed."""
+        options = {
+            "password": PASSWORD,
+            "key_file": None,
+            "recorded_at": ago(recorded).isoformat(),
+        }
+        paths = (self.path("recorded"), self.path("phone"))
+        check = check_foreign_descent(*paths, **options)
+        suspicious = check.suspicious
+        if not check.descends:
+            _, suspicious = filter_foreign_stale_cache(
+                *paths, self.path("filtered"), **options
+            )
+        names = {}
+        for name in ("recorded", "phone"):
+            database = self.open(name)
+            for item in database.entries:
+                names[item.uuid.hex] = item.title
+            for item in database.groups:
+                names[item.uuid.hex] = item.name
+        return check.descends, {names[item] for item in suspicious}
+
+    def test_an_ordinary_stale_save_asks_nothing(self):
+        self.base(
+            {"A": (None, ["E", "F", "D"]), "B": (None, []), "S": (None, [])}
+        )
+
+        def recorded(db):
+            edit(db, "E", "recorded", 5)
+            move(db, "F", "B", 5)
+            move_group(db, "S", "B", 5)
+            group(db, "B").notes = "recorded"
+            stamp(db, group(db, "B"), ago(5), ago(10))
+            delete(db, entry(db, "D"), 5)
+
+        self.change("recorded", recorded)
+        self.change("phone", lambda db: add(db, "A", "N", 1))
+        self.assertEqual(self.questions(), (False, set()))
+        self.assertEqual(self.filter(), {"E": "A", "F": "B", "N": "A"})
+        self.assertEqual(self.parents("out")["S"], "B")
+        self.assertEqual(group(self.open("out"), "B").notes, "recorded")
+        self.assertEqual(entry(self.open("out"), "E").password, "recorded")
+
+    def test_a_copy_that_only_lacks_a_deletion_is_stale(self):
+        self.base({"A": (None, ["E", "D"]), "G": (None, [])})
+
+        def recorded(db):
+            delete(db, entry(db, "D"), 5)
+            delete(db, group(db, "G"), 5)
+
+        self.change("recorded", recorded)
+        self.assertEqual(self.questions(), (False, set()))
+        self.assertEqual(self.filter(), {"E": "A"})
+        self.assertNotIn("G", self.parents("out"))
+
+    def test_an_item_edited_after_its_deletion_is_no_stale_one(self):
+        self.base({"A": (None, ["E", "D"])})
+        self.change("recorded", lambda db: delete(db, entry(db, "D"), 5))
+        self.change("phone", lambda db: edit(db, "D", "newer", 1))
+        self.assertEqual(self.questions(), (True, set()))
+
+    def test_what_a_stale_writer_edited_after_its_deletion_survives(self):
+        self.base({"A": (None, ["E", "X"]), "G": (None, ["D", "O"])})
+
+        def recorded(db):
+            delete(db, entry(db, "D"), 5)
+            delete(db, entry(db, "O"), 5)
+            delete(db, group(db, "G"), 5)
+            edit(db, "X", "recorded", 5)
+
+        self.change("recorded", recorded)
+        self.change("phone", lambda db: edit(db, "D", "newer", 1))
+        self.assertEqual(self.questions(), (False, set()))
+        self.assertEqual(self.filter(), {"E": "A", "X": "A", "D": "Root"})
+        out = self.open("out")
+        self.assertEqual(entry(out, "D").password, "newer")
+        self.assertFalse(
+            entry(out, "D")._element.findtext("UUID")
+            in {
+                item.findtext("UUID")
+                for item in out.tree.iter("DeletedObject")
+            }
+        )
+
+        # The group itself, changed later.
+        def phone(db):
+            group(db, "G").notes = "newer"
+            stamp(db, group(db, "G"), ago(1), ago(10))
+
+        self.change("phone", phone)
+        self.assertEqual(self.filter(), {"E": "A", "X": "A", "D": "G"})
+
+    def test_an_edit_that_came_too_late_is_kept_in_the_history(self):
+        self.base({"A": (None, ["E", "F"])})
+
+        def recorded(db):
+            for title in ("E", "F"):
+                entry(db, title).save_history()
+                edit(db, title, "recorded", 5)
+
+        # F is only stale; E was edited before the recorded edit.
+        self.change("recorded", recorded)
+        self.change("phone", lambda db: edit(db, "E", "offline", 7))
+        # Written out by the phone's application: still only stale.
+        self.change(
+            "phone",
+            lambda db: etree.SubElement(
+                entry(db, "F")._element, "ForegroundColor"
+            ),
+        )
+        self.assertEqual(self.questions(), (False, set()))
+        self.filter()
+        for name in ("filtered", "out"):
+            database = self.open(name)
+            for title, expected in (("E", {"p", "offline"}), ("F", {"p"})):
+                item = entry(database, title)
+                self.assertEqual(item.password, "recorded")
+                self.assertEqual(
+                    {old.password for old in item.history}, expected
+                )
+                self.assertEqual(len(item.history), len(expected))
+
+    def test_an_item_without_times_is_not_a_deleted_one(self):
+        self.base({"A": (None, ["E"])})
+
+        def phone(db):
+            created = db.add_group(db.root_group, "Bare")
+            created._element.remove(created._element.find("Times"))
+
+        self.change("phone", phone)
+        self.assertTrue(self.questions()[0])
+
+    def test_times_of_what_is_taken_are_reviewed(self):
+        for when in (7, -2):
+            with self.subTest(when=when):
+                self.base(
+                    {"A": (None, ["E", "X", "D"]), "S": (None, ["F"])}
+                    | {"G": (None, [])}
+                )
+                self.change(
+                    "recorded", lambda db: edit(db, "X", "recorded", 5)
+                )
+
+                def phone(db):
+                    edit(db, "E", "taken", when)
+                    move(db, "F", "A", when)
+                    group(db, "S").notes = "taken"
+                    stamp(db, group(db, "S"), ago(when), ago(10))
+                    add(db, "A", "N", when)
+                    stamp(db, db.add_group(db.root_group, "M"), ago(when))
+                    delete(db, entry(db, "D"), when)
+                    delete(db, group(db, "G"), when)
+
+                self.change("phone", phone)
+                descends, names = self.questions()
+                self.assertFalse(descends)
+                self.assertLessEqual({"E", "F", "S", "N", "M", "D"}, names)
+                self.assertNotIn("X", names)
+                self.assertFalse(self.path("filtered").exists())
+
+    def test_a_change_with_the_same_time_is_reviewed(self):
+        self.base({"A": (None, ["E", "X"])})
+        self.change("recorded", lambda db: edit(db, "X", "recorded", 5))
+        self.change("phone", lambda db: edit(db, "E", "undated", 10))
+        self.assertEqual(self.questions(), (False, {"E"}))
+
+    def test_times_of_a_descendant_are_reviewed(self):
+        self.base({"A": (None, ["E"])})
+        self.change("phone", lambda db: edit(db, "E", "old", 7))
+        self.assertEqual(self.questions(), (True, {"E"}))
+
     def test_entry_the_writer_never_saw_in_a_group_it_deletes(self):
         self.base({"P": (None, []), "G": ("P", ["Seen"])})
         self.change("recorded", lambda db: add(db, "G", "E", 5))
@@ -434,6 +1129,10 @@ class StaleCacheTest(GroupCase):
 
         self.change("phone", phone)
         self.assertEqual(self.filter(), {"E": "P"})
+        # Newer than copies that still have it in G.
+        out = self.open("out")
+        moved = entry(out, "E")._element.findtext("Times/LocationChanged")
+        self.assertGreater(out._decode_time(moved), ago(1))
 
     def test_several_levels_deleted(self):
         self.base({"P": (None, []), "Q": ("P", []), "G": ("Q", [])})
@@ -671,6 +1370,11 @@ class StaleCacheTest(GroupCase):
             {"P": "Root", "H": "Root", "B": "H", "S": "P"},
         )
         out = self.open("out")
+        for title in ("E", "N", "M"):
+            moved = entry(out, title)._element.findtext(
+                "Times/LocationChanged"
+            )
+            self.assertGreater(out._decode_time(moved), ago(1))
         self.assertEqual(entry(out, "E").password, "newer")
         self.assertEqual(entry(out, "F").password, "newer")
         self.assertEqual(entry(out, "X").password, "recorded")

@@ -117,6 +117,10 @@ Rules:
   two machines committing within the same second can still race; the
   loser's commit is then detected by the next run as a cloud copy whose
   bytes do not match its record, and merged like any other change.
+  A run that commits nothing does not prune; but if publishing needs a
+  base that exists nowhere, and pruning would remove that version (another
+  machine pruned it already), it prunes and publishes, unless a write is
+  unfinished.
   An unchanged database does not advance copy-record generations on every
   poll: refresh observed records at most once a day (half `keep_days` when
   that is shorter; zero refreshes every run), or immediately when a copy's
@@ -739,6 +743,20 @@ that host too.
      else its contents go to the named one, so what is recycled never
      becomes live. Only a bin the hub does not have as a group is treated
      so: one it has may have become an ordinary group.
+   - groups moved on both sides into each other (a cycle): the locations
+     that differ become conflicts; answers that still make a cycle get the
+     hub's locations;
+   - default fields an application wrote out (see "Foreign changes") are
+     no change, here and for delete/modify conflicts; the hub's order of
+     groups and entries is kept, with what only others have after it;
+   - times: an entry or group keeps the latest `LocationChanged` of the
+     sides. What the merge itself located (a reviewed location, a nearest
+     ancestor) or kept in review against a deletion gets the merge's time,
+     so that no copy it decided against counts as a later change (later
+     than any of them, also with a writer's clock ahead); so does what it
+     put in the recycle bin, and the record of a deletion it chose is not
+     older than the change it rejected. What is
+     live outside the recycle bin keeps no deletion record.
    Compared fields: standard fields, custom properties (including
    protected ones), attachments, tags, expiry, icon, and entry/group
    `CustomData` per item key. Entry history: the
@@ -809,14 +827,16 @@ that host too.
    - **Descent check**: the copy descends from its recorded version if
      every entry and group of that version is in the copy with an equal or
      later last-modification time, or is listed in the copy's
-     deleted-object records with a later deletion time. If so, it is
+     deleted-object records with a later deletion time, and it has no item
+     that the recorded version deleted after its last change. If so, it is
      handled normally (promote if it is the only change, else 3-way merge).
    - Otherwise it is a **stale-cache save**, and only what the writer
      really did is taken, using the recorded version as ancestor: entries
      and groups whose last-modification time in the copy is later than in
      the recorded version (their changed fields then follow the 3-way
      rules), entries absent from the recorded version and from its
-     deleted-object records (created by the writer), and deletions whose
+     deleted-object records (created by the writer) or changed after it
+     deleted them, and deletions whose
      deletion time is later than the entry's last modification in the
      recorded version. Anything the copy lacks or holds older is kept as
      in the current version. This also holds inside groups: an entry or
@@ -832,7 +852,12 @@ that host too.
    Last-modification times come from the writer's clock; a phone clock far
    off can misclassify, so entries whose times are in the future or older
    than the recorded version's own creation are reported in review rather
-   than decided silently. KDBX times have one-second resolution, so a
+   than decided silently. Only what would be taken is asked about:
+   everything changed in a descendant; in a stale-cache save what is newer
+   than in the recorded version, created, deleted, or different with the
+   same time. What is older there is not taken, but an entry whose older
+   content is no known history item of the recorded one (an edit made
+   offline that came too late) is kept in its history. KDBX times have one-second resolution, so a
    writer's edit made within the same second as the entry's recorded
    last modification counts as not later and is dropped; real edits are
    never that close, but tests must keep such times clearly apart.
