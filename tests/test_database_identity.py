@@ -187,6 +187,24 @@ class DatabaseIdentityTest(unittest.TestCase):
         result = engine.status()
         self.assertEqual(result.database["root_uuid"], root)
 
+    def test_a_commit_without_the_password_does_not_learn(self):
+        engine = self.engine("left")
+        with patch.object(engine, "_cached_password", return_value=None):
+            self.assertEqual(engine.sync().action, "committed")
+            self.edit(engine.config.hub, username="no password")
+            self.assertEqual(engine.sync().action, "committed")
+        state_path = engine.run_directory / "state.json"
+        self.assertIsNone(self.recorded(state_path))
+        # So the hint must not promise it for just any commit.
+        for message in (
+            self.doctor_checks(engine)["history"][1],
+            self.doctor_checks(engine)["history:cloud"][1],
+        ):
+            self.assertIn("next commit made with the password", message)
+        self.edit(engine.config.hub, username="password")
+        self.assertEqual(engine.sync().action, "committed")
+        self.assertIsNotNone(self.recorded(state_path))
+
     def test_a_store_written_by_an_old_release_gets_the_record_again(self):
         engine = self.learned()
         state_path = self.remote / "kp-sync" / "state.json"

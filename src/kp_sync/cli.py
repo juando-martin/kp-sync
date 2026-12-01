@@ -1143,7 +1143,10 @@ def _print_status(result, *, long=False, versions=()):
             f"{database.get('host', '?')})."
         )
     else:
-        print("Database: not recorded yet (learned at the next commit).")
+        print(
+            "Database: not recorded yet (learned at the next commit made "
+            "with the password)."
+        )
     for identity, contact in sorted(result.get("cloud", {}).items()):
         if isinstance(contact, dict) and contact.get("description"):
             print(f"Cloud {identity}: {contact['description']}.")

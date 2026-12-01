@@ -67,7 +67,10 @@ def history_text(
             f"Database: root group {state.database.root_uuid} (recorded "
             f"{state.database.recorded_at} by {state.database.host})"
             if state.database is not None
-            else "Database: not recorded yet (learned at the next commit)"
+            else (
+                "Database: not recorded yet (learned at the next commit "
+                "made with the password)"
+            )
         )
     ]
     for name, root in sorted(baseline.foreign.items()):
@@ -233,7 +236,7 @@ def _history_store_checks(config, run_directory, stores):
                 "history",
                 True,
                 "WARNING: no store records the database yet "
-                "(learned at the next commit)",
+                "(learned at the next commit made with the password)",
             )
         ]
     else:
@@ -294,7 +297,7 @@ def _store_summary(location, stored, *, compared: bool) -> str:
     if stored.database is None:
         return (
             f"WARNING: {location}: {count}, no database record yet "
-            "(learned at the next commit)"
+            "(learned at the next commit made with the password)"
         )
     if compared:
         return f"{location}: this database's history ({count})"

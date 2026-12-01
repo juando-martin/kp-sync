@@ -246,6 +246,15 @@ line and wait their turn.
     (`dummy_hcd` and the mass-storage gadget, root) would cover the
     whole chain; its feasibility is unchecked. Small to medium.
 
+19. **Stable host identity.** Proposed by the owner 2026-12-01, not
+    approved: `hub:HOST` uses `host`, by default the hostname, which can
+    change or be shared. Synthetic: renamed with unsynced edits, the hub
+    is unknown (pending, kept); two machines with one name stop at load
+    as two histories, or, without a record and password, the second
+    one's save replaces the first one's in the cloud (the first hub
+    stays, diverged). To design: a unique ID separate from a readable
+    alias, a copied configuration, old records. Until then set `host`.
+
 ## Deferred and supervised work
 
 - Old-script retirement on `alpha`: compare feature parity, then obtain

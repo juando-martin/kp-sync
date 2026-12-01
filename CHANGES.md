@@ -11,6 +11,10 @@ hold the details; design decisions live in the `design/` chapters.
   denied", nor leaves its temporary diagnostic key (random bytes, no
   password) in the user keyring, in a session without the user keyring
   linked: it makes the link first, as caching a password always did.
+- `status`, `history` and `doctor --history` said that the database
+  record is learned "at the next commit". It is learned at the next
+  commit made with the password, which an ordinary save is not; they
+  now say so.
 
 ## 0.7.2 (2026-11-30)
 
