@@ -74,6 +74,8 @@ def profile_text(answers: Answers) -> str:
     lines = [
         f"# Profile {answers.host}, written by kp-sync setup. Edit it",
         "# freely; kp-sync setup leaves an existing profile unchanged.",
+        "# The name shown for this machine (an alias, change it freely).",
+        f"host = {_string(answers.host)}",
     ]
     if answers.hub is not None:
         lines += [

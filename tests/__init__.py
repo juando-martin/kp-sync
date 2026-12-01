@@ -37,6 +37,12 @@ for _name, _relative in (
 ):
     os.environ[_name] = str(HOME / _relative)
 
+# Never the real machine's ID: hubs are named by their host, as on a
+# machine without one. Tests of the identity write their own.
+from kp_sync import host_identity as _host_identity  # noqa: E402
+
+_host_identity.MACHINE_ID = ROOT / "machine-id"
+
 # Never ask the real NetworkManager or open network connections from
 # the cloud reach check: report "unknown" and a successful connect,
 # so endpoints behave as without the check. Tests of the check inject

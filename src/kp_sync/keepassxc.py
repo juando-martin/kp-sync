@@ -7,6 +7,7 @@ without importing ssspwd or retaining its provider/configuration layers.
 """
 
 import base64
+import contextlib
 import errno
 import json
 import os
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from kp_sync.config import Config
 from kp_sync.credentials import copy_slot
+from kp_sync.host_identity import machine_slot
 from kp_sync.lock import file_lock
 from kp_sync.log import info
 from kp_sync.paths import atomic_write, ensure_private_directory
@@ -38,15 +40,22 @@ def association_directory(config: Config) -> Path:
     return (
         root
         / "kp-sync"
-        / copy_slot(config.host)
+        / copy_slot(machine_slot(config))
         / (f"profile-{config.profile}" if config.profile else "default")
     )
 
 
 def _private_directory(config: Config) -> Path:
     directory = association_directory(config)
-    for path in (directory.parent.parent, directory.parent, directory):
+    for path in (directory.parent.parent, directory.parent):
         ensure_private_directory(path)
+    earlier = directory.parent.parent / copy_slot(config.host) / directory.name
+    if not os.path.lexists(directory) and os.path.lexists(earlier):
+        # Named by the host before PLAN 19: keep the pairing.
+        ensure_private_directory(earlier)
+        with contextlib.suppress(FileNotFoundError, FileExistsError):
+            os.rename(earlier, directory)
+    ensure_private_directory(directory)
     return directory
 
 

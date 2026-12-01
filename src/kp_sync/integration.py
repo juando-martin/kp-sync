@@ -924,6 +924,11 @@ def doctor(
             1,
         )
     )
+    checks.append(
+        _host_identity_check(
+            config, run_dir(config.profile, xdg_runtime_dir=runtime_dir)
+        )
+    )
     units = unit_names(config)
     expected_files = {
         "daemon service": install_paths.unit_dir / units["service"],
@@ -1854,6 +1859,40 @@ def _walk_devices(payload):
         if isinstance(item, dict):
             yield item
             yield from _walk_devices(item)
+
+
+def _host_identity_check(config: Config, directory: Path) -> Check:
+    """Show the hub's alias and identity, or why they are unsafe."""
+    from kp_sync.host_identity import HUB_ID, hub_identity
+    from kp_sync.state import HistoryState
+
+    identity = hub_identity(config)
+    if HUB_ID.fullmatch(identity) is None:
+        return Check(
+            "host",
+            True,
+            f"WARNING: no valid /etc/machine-id: this hub is known only by "
+            f"its name, {config.host}, which no other machine may use",
+        )
+    message = f"{config.host} ({identity})"
+    try:
+        copies = HistoryState.load(directory / "state.json").copies
+    except (OSError, ValueError, RuntimeError) as exc:
+        return Check("host", True, f"WARNING: {message}; {exc}")
+    same = sorted(
+        key
+        for key, record in copies.items()
+        if key != identity
+        and HUB_ID.fullmatch(key)
+        and record.host == config.host
+    )
+    if same:
+        message = (
+            f"WARNING: {message}: {', '.join(same)} has the same `host` "
+            "(another machine, or this one before its hub moved or it was "
+            "reinstalled); the names only tell them apart for you"
+        )
+    return Check("host", True, message)
 
 
 def _diagnostic_keyring_probe(

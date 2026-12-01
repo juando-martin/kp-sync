@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Any, Mapping
 
 from kp_sync.drives import Drive, DriveEndpoint
+from kp_sync.host_identity import hub_identity
 from kp_sync.kdbx import KdbxError, inspect_kdbx
 from kp_sync.state import HistoryState, StateError
 from kp_sync.pending import PendingError, PendingStore
@@ -674,7 +675,7 @@ def hub_is_safe_to_remove(config: Any, runtime: Any) -> bool:
         if pending["decisions"]:
             return False
         state = HistoryState.load(runtime_dir / "state.json")
-        hub_record = state.copies.get(f"hub:{config.host}")
+        hub_record = state.copies.get(hub_identity(config))
         if hub_record is None or hub_record.version not in state.versions:
             return False
         if hub_record.sha256 is not None and hub_record.sha256 != current_sha:
@@ -683,7 +684,9 @@ def hub_is_safe_to_remove(config: Any, runtime: Any) -> bool:
             return False
         for identity, record in state.copies.items():
             if (
-                identity == f"hub:{config.host}"
+                # Also this hub's own record under an earlier identity;
+                # another machine's hub got it through a cloud or drive.
+                identity.startswith("hub:")
                 or record.version != hub_record.version
             ):
                 continue

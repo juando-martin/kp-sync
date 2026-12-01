@@ -46,6 +46,7 @@ from kp_sync.endpoints import (
     FileEndpoint,
 )
 from kp_sync.endpoints.file import _RenameUnsupported
+from kp_sync.host_identity import hub_identity, legacy_hub_identity
 from kp_sync.history import (
     CopyRecord,
     Version,
@@ -242,7 +243,7 @@ class SyncEngine:
             if run_directory is not None
             else ensure_run_dir(config.profile)
         )
-        self.hub_identity = f"hub:{config.host}"
+        self.hub_identity = hub_identity(config)
         self.ui = ui or create_ui(
             config.ui["mode"],
             timeout=config.ui["dialog_timeout"],
@@ -660,6 +661,8 @@ class SyncEngine:
                 other.version
                 for key, other in state.copies.items()
                 if key != identity
+                # Others may be earlier identities of this hub.
+                and (not key.startswith("hub:") or key == self.hub_identity)
             }
             if not any(
                 version == record.version
@@ -1085,7 +1088,8 @@ class SyncEngine:
             if write_race is not None:
                 identity, backup = write_race
                 reason = (
-                    f"unresolved concurrent write to {identity} is "
+                    "unresolved concurrent write to "
+                    f"{self._label(identity)} is "
                     "preserved at "
                     f"{backup}; sync remains pending until it is resolved"
                 )
@@ -1515,14 +1519,17 @@ class SyncEngine:
                                 state.copies[identity],
                                 remote_hashes=previous.remote_hashes,
                             )
+                    holders = {
+                        item.identity
+                        for item in observations
+                        if item.sha256 == candidate_sha
+                    }
+                    self._save_hub_version(
+                        candidate_sha, holders, state, done=False
+                    )
                     state.save(state_path)
                     self._save_hub_version(
-                        candidate_sha,
-                        (
-                            item.identity
-                            for item in observations
-                            if item.sha256 == candidate_sha
-                        ),
+                        candidate_sha, holders, state, done=True
                     )
                     self._publish(state, temporary, observations)
                     self._finish_inflight_candidates(
@@ -1779,7 +1786,8 @@ class SyncEngine:
                         exc.preserved_path.unlink()
                         _fsync_directory(exc.preserved_path.parent)
                         reason = (
-                            f"{target.identity} changed during atomic "
+                            f"{self._label(target.identity)}"
+                            " changed during atomic "
                             "exchange; displaced version was preserved at "
                             f"{backup.name}; sync is pending"
                         )
@@ -1816,7 +1824,8 @@ class SyncEngine:
                     # Like an unreachable endpoint: retried next run.
                     self._copy_failures[target.identity] = str(exc)
                     error(
-                        f"cannot update {target.identity}; continuing "
+                        f"cannot update {self._label(target.identity)}"
+                        "; continuing "
                         f"without it: {exc}"
                     )
                     continue
@@ -1916,8 +1925,9 @@ class SyncEngine:
                             else {}
                         ),
                     )
+            self._save_hub_version(candidate_sha, copy_keys, state, done=False)
             state.save(state_path)
-            self._save_hub_version(candidate_sha, copy_keys)
+            self._save_hub_version(candidate_sha, copy_keys, state, done=True)
             self._publish(state, temporary, observations)
             self._finish_inflight_candidates(resolved_inflight)
             self._prune_cached_bases(state)
@@ -2171,10 +2181,16 @@ class SyncEngine:
             Observation(endpoint.identity, endpoint, None, None, None, None)
         )
 
+    def _label(self, identity: str | None) -> str | None:
+        """Name a copy in a message: this hub by its alias."""
+        if identity == self.hub_identity:
+            return legacy_hub_identity(self.config)
+        return identity
+
     def _hub_version_path(self) -> Path:
         return self.run_directory / HUB_VERSION_FILE
 
-    def _own_hub_version(self) -> str | None:
+    def _own_hub_version(self, state: HistoryState) -> str | None:
         """Version this machine's hub held at its last local sync."""
         path = self._hub_version_path()
         try:
@@ -2183,32 +2199,53 @@ class SyncEngine:
             return None
         except (OSError, ValueError) as exc:
             raise SyncError(f"cannot read {path.name}: {exc}") from exc
-        if not isinstance(payload, dict) or not all(
-            isinstance(payload.get(key), str)
-            for key in ("identity", "hub", "version")
+        if (
+            not isinstance(payload, dict)
+            or not all(
+                isinstance(payload.get(key), str)
+                for key in ("identity", "hub")
+            )
+            or not all(
+                isinstance(payload.get(key), (str, type(None)))
+                for key in ("version", "next")
+            )
         ):
             raise SyncError(f"{path.name} is malformed")
-        if payload["identity"] != self.hub_identity or payload["hub"] != str(
-            self.config.hub
-        ):
-            # Renamed or moved: it says nothing about this record.
+        if payload["hub"] != str(self.config.hub):
+            # Moved: it says nothing about this file.
             return None
+        # Also under another identity (an earlier release, another
+        # machine-id): the same file, in the same boot. Interrupted
+        # while saving, the hub already held the next version.
+        if payload.get("next") in state.versions:
+            return payload["next"]
         return payload["version"]
 
-    def _save_hub_version(self, version: str, identities) -> None:
-        if self.hub_identity in identities:
-            atomic_write(
-                self._hub_version_path(),
-                json.dumps(
-                    {
-                        "identity": self.hub_identity,
-                        "hub": str(self.config.hub),
-                        "version": version,
-                    },
-                    sort_keys=True,
-                )
-                + "\n",
-            )
+    def _save_hub_version(
+        self, version: str, identities, state: HistoryState, *, done: bool
+    ) -> None:
+        """Save the version this hub holds: before and after the state.
+
+        An interruption between them leaves both versions, so this
+        machine's own record is never taken for another machine's.
+        """
+        identities = tuple(identities)
+        if self.hub_identity not in identities:
+            return
+        payload = {
+            "identity": self.hub_identity,
+            "hub": str(self.config.hub),
+            "version": version,
+        }
+        if not done:
+            own = self._own_hub_version(state)
+            if own == version:
+                return
+            payload |= {"version": own, "next": version}
+        atomic_write(
+            self._hub_version_path(),
+            json.dumps(payload, sort_keys=True) + "\n",
+        )
 
     def _use_own_hub_version(self, state: HistoryState) -> None:
         """Never take another machine's record for this machine's hub.
@@ -2217,18 +2254,33 @@ class SyncEngine:
         this hub with the version the other one last held would let a
         save made from an older version replace the newer ones.
         """
-        own = self._own_hub_version()
+        own = self._own_hub_version(state)
         record = state.copies.get(self.hub_identity)
-        if own is None or record is None or record.version == own:
+        if own is None or (record is not None and record.version == own):
+            return
+        if record is None:
+            # A new identity of the same hub, such as after an update.
+            if own in state.versions:
+                state.copies[self.hub_identity] = CopyRecord(
+                    version=own,
+                    generation=0,
+                    synced_at=datetime.now(timezone.utc).isoformat(),
+                    host=self.config.host,
+                    sha256=own,
+                )
             return
         from kp_sync.log import error
 
         error(
-            f"{self.hub_identity} was recorded at version "
+            f"{self._label(self.hub_identity)} was recorded at version "
             f"{record.version[:12]} by {record.host} "
             f"({record.synced_at}), but this machine's hub last held "
-            f"{own[:12]}: another machine may use the same name; give "
-            "each machine's profile its own `host`"
+            f"{own[:12]}: another machine may use the same "
+            + (
+                "name; give each machine's profile its own `host`"
+                if self.hub_identity == legacy_hub_identity(self.config)
+                else "/etc/machine-id (a cloned disk): give each its own"
+            )
         )
         if (
             own in state.versions
@@ -2246,7 +2298,13 @@ class SyncEngine:
         del state.copies[self.hub_identity]
         if not any(
             item.version == own for item in state.copies.values()
-        ) and not any(own in item.parents for item in state.versions.values()):
+        ) and not any(
+            own in item.parents
+            for item in (
+                *state.versions.values(),
+                *(item.version for item in self._inflight_candidates),
+            )
+        ):
             state.versions.pop(own, None)
 
     def _foreign_copies_path(self) -> Path:
@@ -3485,7 +3543,8 @@ class SyncEngine:
                 return (
                     None,
                     (),
-                    f"{incoming.identity} has no common ancestor with "
+                    f"{self._label(incoming.identity)}"
+                    " has no common ancestor with "
                     "the current version",
                     decision_key,
                     None,
@@ -3533,7 +3592,7 @@ class SyncEngine:
                 return (
                     None,
                     (),
-                    f"could not merge {incoming.identity}: {exc}",
+                    f"could not merge {self._label(incoming.identity)}: {exc}",
                     decision_key,
                     None,
                     None,
@@ -3572,7 +3631,8 @@ class SyncEngine:
                 return (
                     None,
                     (),
-                    f"merge conflicts need review for {incoming.identity}",
+                    "merge conflicts need review for "
+                    f"{self._label(incoming.identity)}",
                     decision_key,
                     None,
                     None,
@@ -3581,7 +3641,7 @@ class SyncEngine:
                 return (
                     None,
                     (),
-                    f"merge was deferred for {incoming.identity}",
+                    f"merge was deferred for {self._label(incoming.identity)}",
                     decision_key,
                     None,
                     None,
@@ -3700,7 +3760,8 @@ class SyncEngine:
         )
         answer = self.ui.confirm(
             f"No history was found in {checked}. Record the copy in "
-            f"{source.identity} (version {source.sha256[:12]}{root}) as "
+            f"{self._label(source.identity)}"
+            f" (version {source.sha256[:12]}{root}) as "
             "the first version? Answer no if this database already has a "
             "history, for example under another folder name.",
             default=False,
@@ -3881,7 +3942,7 @@ class SyncEngine:
                     None,
                     (),
                     f"could not inspect unknown copy "
-                    f"{incoming.identity}: {exc}",
+                    f"{self._label(incoming.identity)}: {exc}",
                     decision_key,
                     None,
                     None,
@@ -3914,7 +3975,8 @@ class SyncEngine:
                 return (
                     None,
                     (),
-                    f"unknown copy {incoming.identity} has entries "
+                    f"unknown copy {self._label(incoming.identity)}"
+                    " has entries "
                     "awaiting review",
                     decision_key,
                     None,
@@ -4016,7 +4078,8 @@ class SyncEngine:
                 return (
                     None,
                     (),
-                    f"foreign copy {item.identity} has no recorded version",
+                    f"foreign copy {self._label(item.identity)} "
+                    f"has no recorded version",
                     decision_key,
                     None,
                     None,
@@ -4029,7 +4092,8 @@ class SyncEngine:
                 return (
                     None,
                     (),
-                    f"foreign copy {item.identity} cannot be compared "
+                    f"foreign copy {self._label(item.identity)} "
+                    f"cannot be compared "
                     "with its recorded version",
                     decision_key,
                     None,
@@ -4050,7 +4114,8 @@ class SyncEngine:
                 return (
                     None,
                     (),
-                    f"foreign copy {item.identity} could not be checked: "
+                    f"foreign copy {self._label(item.identity)} "
+                    f"could not be checked: "
                     f"{exc}",
                     decision_key,
                     None,
@@ -4060,7 +4125,7 @@ class SyncEngine:
             if check.suspicious:
                 trust_clock = (
                     self.ui.confirm(
-                        f"Foreign copy {item.identity} has "
+                        f"Foreign copy {self._label(item.identity)} has "
                         f"{len(check.suspicious)} entry or group timestamps "
                         "outside the expected range. "
                         "Trust these timestamps for this run?"
@@ -4071,7 +4136,8 @@ class SyncEngine:
                 return (
                     None,
                     (),
-                    f"foreign copy {item.identity} has entry or group "
+                    f"foreign copy {self._label(item.identity)} "
+                    f"has entry or group "
                     "timestamps requiring review",
                     decision_key,
                     None,
@@ -4092,7 +4158,8 @@ class SyncEngine:
                     return (
                         None,
                         (),
-                        f"foreign copy {item.identity} has entry or group "
+                        f"foreign copy {self._label(item.identity)} "
+                        f"has entry or group "
                         "timestamps requiring review",
                         decision_key,
                         None,
@@ -4112,8 +4179,8 @@ class SyncEngine:
                     local_path=filtered_path,
                 )
                 self.ui.notify(
-                    f"{item.identity} held a stale-cache save; only "
-                    "post-baseline changes were used"
+                    f"{self._label(item.identity)} held a stale-cache save; "
+                    "only post-baseline changes were used"
                 )
         self._verification_reference_credentials = (password, key_file)
         return self._merge_changes(
@@ -4216,8 +4283,23 @@ class SyncEngine:
                     raise ValueError(
                         f"candidate base failed verification: {base}"
                     )
+                # The only hub written is this one, also under an
+                # earlier identity.
                 candidates.append(
-                    InFlightCandidate(version, base, tuple(targets))
+                    InFlightCandidate(
+                        version,
+                        base,
+                        tuple(
+                            dict.fromkeys(
+                                (
+                                    self.hub_identity
+                                    if target.startswith("hub:")
+                                    else target
+                                )
+                                for target in targets
+                            )
+                        ),
+                    )
                 )
             if len(candidates) != len(payload["candidates"]):
                 self._write_inflight_candidates(candidates)
@@ -4737,7 +4819,8 @@ class SyncEngine:
                 + "\n",
             )
             reason = (
-                f"unresolved displaced content for {endpoint.identity} "
+                "unresolved displaced content for "
+                f"{self._label(endpoint.identity)} "
                 "was preserved "
                 f"in {', '.join(item['backup'] for item in marker_backups)}; "
                 "sync remains pending until it is resolved"
@@ -4964,7 +5047,10 @@ class SyncEngine:
         self._resolved_race = None
         from kp_sync.log import info
 
-        info(f"resolved preserved concurrent write to {identity}")
+        info(
+            "resolved preserved concurrent write to "
+            f"{self._label(identity)}"
+        )
 
     def _resolved_displaced(self) -> set[str]:
         path = self.run_directory / "resolved-displaced.json"
@@ -5314,7 +5400,9 @@ def _status_details(
                 {"kind": "session", "name": sessions[identity]["name"]}
             )
         else:
-            kind, name = _copy_display(identity, config, endpoints)
+            kind, name = _copy_display(
+                identity, config, endpoints, details["host"]
+            )
             details.update({"kind": kind, "name": name})
         details["identity"] = identity
         details["last_synchronized_at"] = details["synced_at"]
@@ -5410,9 +5498,10 @@ def _read_replica_acknowledgements(path: Path) -> dict[str, str]:
     return dict(stores)
 
 
-def _copy_display(identity: str, config: Config, endpoints):
+def _copy_display(identity: str, config: Config, endpoints, host=None):
     if identity.startswith("hub:"):
-        return "hub", identity.removeprefix("hub:")
+        # Only its own machine writes a hub's record: the alias.
+        return "hub", host or identity.removeprefix("hub:")
     if identity.startswith("drive:"):
         technical = identity.removeprefix("drive:")
         aliases = config.drives.get("aliases", {})

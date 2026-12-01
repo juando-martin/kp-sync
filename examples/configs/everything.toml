@@ -4,7 +4,7 @@
 
 hub = "/run/user/1000/kp/pass.kdbx"   # RAM hub, removed at logout
 hub_persistent = false
-host = "alpha"                          # name in hub:HOST; default hostname
+host = "alpha"                          # this machine's name; default hostname
 db_name = "pass.kdbx"
 key_file = "~/data/Personal/kp/pass.keyx"
 

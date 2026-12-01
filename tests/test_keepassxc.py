@@ -85,6 +85,34 @@ class KeePassXCTest(unittest.TestCase):
         self.assertFalse(path.exists())
         self.warn.assert_not_called()
 
+    def test_pairing_named_by_the_host_is_kept(self):
+        self.assertEqual(retrieve(self.config, self.warn), "test-secret")
+        earlier = association_directory(self.config)
+        with patch(
+            "kp_sync.host_identity.machine_id", return_value="0123abcd" * 4
+        ):
+            self.assertNotEqual(association_directory(self.config), earlier)
+            self.assertEqual(retrieve(self.config, self.warn), "test-secret")
+            self.assertTrue(
+                (
+                    association_directory(self.config) / "association.json"
+                ).exists()
+            )
+            renamed = replace(self.config, host="another-host")
+            self.assertEqual(
+                association_directory(renamed),
+                association_directory(self.config),
+            )
+            # Nor on the hub's path: the pairing is the machine's.
+            self.assertEqual(
+                association_directory(
+                    replace(self.config, hub=self.root / "moved.kdbx")
+                ),
+                association_directory(self.config),
+            )
+        self.assertFalse(earlier.exists())
+        self.client.associate.assert_called_once()
+
     def test_ambiguity_warns_without_choosing_or_disclosing_credentials(self):
         self.client.get_logins.return_value = [
             {"password": "secret-a"},

@@ -194,7 +194,7 @@ architecture chapter).
   work for any number of endpoints, including only the cloud.
 - **History, not mtimes**: `state.json` is a version DAG (versions with
   parents, files in `bases/<sha>.kdbx`) plus, per physical copy
-  (`cloud:…`, `drive:SERIAL:FS_UUID`, `hub:HOST`, `session:…`), the version
+  (`cloud:…`, `drive:SERIAL:FS_UUID`, `hub:ID`, `session:…`), the version
   it last held. Copies are compared by SHA-256 (plus a content hash to
   ignore plain re-saves). It lives in `kp-sync/` in the cloud, or on the
   configured writable pendrives for offline use; stores are merged

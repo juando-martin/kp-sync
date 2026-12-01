@@ -163,7 +163,7 @@ it is handled.
   time. The file itself is kept as `bases/<sha>.kdbx`. Separately, every
   **copy** records the version it last held after a sync. A copy is a
   physical location, keyed independently of the machine that synced it:
-  `cloud:REMOTE`, `drive:SERIAL:FS_UUID`, `hub:HOST`, `session:HOST:ID`.
+  `cloud:REMOTE`, `drive:SERIAL:FS_UUID`, `hub:ID`, `session:HOST:ID`.
   History and copy records together form `state.json`, which is shared by
   all machines through the baseline store (see below).
   - The ancestor for a 3-way merge between two copies is the newest common
@@ -206,7 +206,7 @@ it is handled.
   more than the highest of its parents.
   A missing hub (after a reboot or logout, since `$XDG_RUNTIME_DIR` is
   cleared) is only a target: it is filled from the endpoints, never
-  treated as a deletion. When the hub is found missing, its `hub:HOST`
+  treated as a deletion. When the hub is found missing, its `hub:ID`
   record is cleared, so a file that later appears there without being
   written by `kp-sync` (for example a new database created by KeePassXC
   on an empty path) is `new`, never `changed`, and cannot be promoted. A

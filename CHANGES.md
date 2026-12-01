@@ -5,8 +5,23 @@ hold the details; design decisions live in the `design/` chapters.
 
 ## Unreleased
 
+### Changed
+
+- A hub is identified by the machine (a hash of `/etc/machine-id`) and
+  its path, no longer by `host`: the hostname may change or be the same
+  on two machines. `host` is only the name shown; `kp-sync setup` writes
+  it to new profiles and `doctor` shows both. Update with everything
+  synchronized: edits not yet synchronized may wait for a review at the
+  first sync. Records under the old name stay in `status` until they
+  expire (`keep_days`). The KeePassXC pairing is kept.
+
 ### Fixed
 
+- A runtime hub could be removed as safe when the only other record of
+  its version was its own, under an earlier `host`.
+- A drive could be decommissioned when the only other record of its
+  version was this hub's own, under an earlier `host`. Other hubs'
+  records no longer count.
 - `kp-sync doctor` no longer reports `keyring-possession` "Permission
   denied", nor leaves its temporary diagnostic key (random bytes, no
   password) in the user keyring, in a session without the user keyring
@@ -19,8 +34,8 @@ hold the details; design decisions live in the `design/` chapters.
   password cached: the second one's save could replace the first one's
   in the cloud. Each machine now remembers the version its hub held at
   its own last sync, reports the shared name and merges. Not detected
-  in the first run after a reboot with `hub_persistent`: give each
-  machine's profile its own `host`.
+  in the first run after a reboot with `hub_persistent`. It now only
+  concerns machines without a machine ID and cloned disks.
 
 ## 0.7.2 (2026-11-30)
 

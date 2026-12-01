@@ -90,9 +90,15 @@ Set
 only for a hub on storage encrypted by other means.
 .TP
 .BR host " (string, default: the system host name)"
-Name of this machine in the history; the hub is recorded as the copy
-.BR hub:HOST .
-Must be unique among machines sharing a history and stay stable.
+Readable name of this machine in
+.B status
+and messages. The hub's identity is derived from
+.I /etc/machine-id
+and its path instead, so this name may change or be shared. Without a
+valid machine ID the hub is recorded as
+.BR hub:HOST ,
+and the name must then be unique among machines sharing a history and
+stay stable.
 .TP
 .BR db_name " (string, default \(dqpass.kdbx\(dq)"
 Database file name used on every copy: on the cloud remote, in the drive

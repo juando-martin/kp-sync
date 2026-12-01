@@ -221,8 +221,9 @@ send a request to the daemon, and in time-limited contexts return at once
   identification key, database identity and format version; no password)
   persists under
   `$XDG_STATE_HOME/kp-sync/HOST_SLOT/PROFILE/association.json`, falling back
-  to `~/.local/state/`. `HOST_SLOT` hashes the configured host, `PROFILE`
-  is `default` or `profile-NAME`; each directory is private (0700), the
+  to `~/.local/state/`. `HOST_SLOT` hashes the hub identity (the configured host without a
+  machine ID and in earlier releases, whose directory is renamed once),
+  `PROFILE` is `default` or `profile-NAME`; each directory is private (0700), the
   file is private (0600), no-follow read and atomically written. This is
   an approved exception to runtime-only storage, not permission to persist
   databases, key files or passwords. A per-association nonblocking flock

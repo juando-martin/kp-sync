@@ -65,7 +65,10 @@ class SetupHostTest(unittest.TestCase):
         )
         self.assertEqual(status, 0, text)
         self.assertEqual(stat.S_IMODE(self.profile.stat().st_mode), 0o600)
-        config = load_config(profile="beta", environ=self.environ)
+        config = load_config(
+            profile="beta", environ=self.environ, hostname="other"
+        )
+        self.assertEqual(config.host, "beta")
         self.assertTrue(config.hub_persistent)
         self.assertEqual(config.drives["directory"], "kp")
         self.assertEqual(config.baseline["dir"], "kp-sync")

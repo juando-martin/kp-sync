@@ -261,24 +261,15 @@ line and wait their turn.
       Not detected: the first run after a reboot with a persistent hub.
       With a database record, two machines with one name can still stop
       at load as "two histories" (the message now names `host`).
-    - *Identity*: `hub:ID`, ID = 16 hex digits of an HMAC-SHA256 keyed
-      by `/etc/machine-id` (never published itself) over the hub's
-      absolute path. Nothing to configure or store; a copied profile,
-      another hostname, and two profiles with different hubs on one
-      machine are all right. A UUID in the profile would be copied with
-      it. A changed machine-id (reinstall) or hub path makes a new
-      identity: known bytes sync, unsynced edits wait for review. A
-      cloned disk keeps its machine-id: the guard covers it. No
-      machine-id: `hub:HOST` as today, with a `doctor` warning.
-    - *Alias*: `host` becomes only the label in versions, copy records
-      (`CopyRecord.host`, so no schema change), `status` and questions;
-      `setup` writes it. `doctor` shows alias and ID and warns when two
-      hubs have one alias.
-    - *Migration*: the first run adopts the `hub:HOST` record only when
-      the runtime cache holds the same record; else the hub starts
-      without one. Old records expire after `keep_days`. Older releases
-      see `hub:ID` as an ordinary copy. The KeePassXC pairing directory
-      (named by `host`) moves to the ID, without pairing again.
+    - *Identity, alias, migration*: implemented, not released ("Hub
+      identity", history chapter; `host_identity.py`). Migration adopts
+      through `hub-version.json`, not the cached `hub:HOST` record: the
+      cache holds other machines' records too. Code review and live
+      check done (2026-12-01): update with and without unsynced edits,
+      changed name, shared alias, cloned machine ID, a kill while
+      saving. Not live: daemon, pendrive, KeePassXC pairing. Two
+      machines with one machine ID may merge more than needed: their
+      shared record pins only one version.
 
 20. **Record the database explicitly.** Proposed 2026-12-01, agreed as
     an idea, after 19. `kp-sync history --record-database`: opens the

@@ -16,6 +16,7 @@ from kp_sync import __version__
 from kp_sync.config import ConfigError, load_config
 from kp_sync.credentials import CredentialProvider
 from kp_sync.engine import SyncEngine, SyncError, endpoints_from_config
+from kp_sync.host_identity import copy_label
 from kp_sync.log import error
 from kp_sync.paths import ensure_run_dir
 from kp_sync.pending import PendingError
@@ -742,7 +743,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 ui=args.ui or config.ui["mode"],
                 **fields,
             )
-            _print_result(result, daemon=True)
+            _print_result(result, config, daemon=True)
             if idle:
                 idle_sync.record_run(run_directory)
             if result.get("pending"):
@@ -1009,7 +1010,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         else:
             print(f"{result.action}: {result.current or 'no known version'}")
             for identity, state in sorted(result.classifications.items()):
-                print(f"  {identity}: {state}")
+                print(f"  {copy_label(config, identity)}: {state}")
             if result.pending:
                 print(f"  pending: {result.pending}")
             if result.missing:
@@ -1066,7 +1067,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
     parser.error("not implemented yet")
 
 
-def _print_result(result, *, daemon=False):
+def _print_result(result, config, *, daemon=False):
     from kp_sync.log import info
 
     output = info if daemon else print
@@ -1079,7 +1080,7 @@ def _print_result(result, *, daemon=False):
     for identity, classification in sorted(
         result.get("classifications", {}).items()
     ):
-        output(f"  {identity}: {classification}")
+        output(f"  {copy_label(config, identity)}: {classification}")
     if result.get("pending"):
         output(f"  pending: {result['pending']}")
     if result.get("missing"):

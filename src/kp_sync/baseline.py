@@ -880,7 +880,8 @@ def _refuse_split_histories(
                 "remove the wrong one (for example a folder named by "
                 "mistake) before syncing again"
                 + (
-                    "; or another machine uses this machine's `host`"
+                    "; or another machine uses this machine's `host` "
+                    "or /etc/machine-id (a cloned disk)"
                     if "runtime cache" in (left_name, right_name)
                     else ""
                 )

@@ -314,14 +314,34 @@ Rules:
 - **Sensitivity**: base files are encrypted KDBX files, no more sensitive
   than the database next to them. `state.json` holds only metadata (hashes,
   endpoint names, drive UUIDs, host names), never secrets or the key file.
-- Copy records are keyed by the copy, not by the machine (`hub:HOST` for
+- **Hub identity** (PLAN 19): `hub:ID`, ID = the first 16 hex digits of
+  an HMAC-SHA256 keyed by `/etc/machine-id` (never published itself) over
+  the hub's absolute path. Nothing is configured or stored, so a copied
+  profile and a changed or shared hostname do not matter. `host` is only
+  the alias shown for it (`CopyRecord.host`: only its own machine writes a
+  hub's record); messages name this machine's hub `hub:HOST`. Another
+  machine-id (reinstall) or hub path is a new identity: known bytes sync.
+  Unsynced edits wait for review as an unknown copy, except after a
+  change of machine-id or of release in the same boot, when they are
+  compared through `hub-version.json`. Unfinished writes recorded under
+  an earlier identity follow the hub. Records of earlier identities (also
+  `hub:HOST` of earlier releases) expire after `keep_days`; another hub's
+  record never counts as a copy when a runtime hub is removed or a drive
+  decommissioned, since it may be that hub's own earlier one. The
+  KeePassXC pairing depends on the machine only, not on the hub's path. A
+  cloned
+  disk keeps its machine-id: the guard below reports it. Without a valid
+  machine-id the identity is `hub:HOST`, with a `doctor` warning.
+- Copy records are keyed by the copy, not by the machine (`hub:ID` for
   hubs), so several machines share one store and each sees what the others
   did to the cloud and to every pendrive. A machine's hub is compared only
   with the version it held at its own last sync (PLAN 19's guard): the
   runtime file `hub-version.json` (identity, hub path, version), written
-  after the history and removed with a missing runtime hub. A shared
+  before the history is saved (with the next version, used if the history
+  has it) and again after it, and removed with a missing runtime hub. A
+  shared
   record naming another version was written by another machine with the
-  same `host`: an error says so and the local version is the base, or,
+  same identity: an error says so and the local version is the base, or,
   when the two have no common ancestor, the hub is an unknown copy (never
   promoted). It is a file of its own because every run first saves the
   merged history, with the other machine's record, in the cache. Without

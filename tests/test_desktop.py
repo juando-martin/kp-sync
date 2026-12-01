@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from kp_sync.host_identity import hub_identity
 from kp_sync.config import load_config
 from kp_sync.daemon.apps import AppManager, NotificationError, notify_user
 from kp_sync.daemon.dbus import DBusMonitor, KEEPASSXC_NAME
@@ -571,6 +572,42 @@ class DesktopTest(unittest.TestCase):
         hub.write_bytes(b"changed")
         self.assertFalse(hub_is_safe_to_remove(config, self.runtime))
         self.assertTrue(hub.is_file())
+
+    def test_down_safety_never_counts_another_hub_record(self):
+        # It may be this hub's own, under an earlier identity.
+        hub = self.root / "pass.kdbx"
+        write_kdbx4(hub, b"database")
+        hub.chmod(0o600)
+        config = replace(self.config, hub=hub, host="test-host")
+        state = HistoryState()
+        state.commit(
+            hashlib.sha256(hub.read_bytes()).hexdigest(),
+            (),
+            config.host,
+            ("hub:test-host", "hub:earlier-name"),
+            size=hub.stat().st_size,
+        )
+        state.save(self.runtime / "state.json")
+        self.assertFalse(hub_is_safe_to_remove(config, self.runtime))
+
+    def test_down_safety_uses_the_hub_identity(self):
+        hub = self.root / "pass.kdbx"
+        write_kdbx4(hub, b"database")
+        hub.chmod(0o600)
+        config = replace(self.config, hub=hub, host="test-host")
+        with patch(
+            "kp_sync.host_identity.machine_id", return_value="0123abcd" * 4
+        ):
+            state = HistoryState()
+            state.commit(
+                hashlib.sha256(hub.read_bytes()).hexdigest(),
+                (),
+                config.host,
+                (hub_identity(config), "cloud:Drive"),
+                size=hub.stat().st_size,
+            )
+            state.save(self.runtime / "state.json")
+            self.assertTrue(hub_is_safe_to_remove(config, self.runtime))
 
     def test_down_safety_never_removes_persistent_hub(self):
         config = replace(self.config, hub_persistent=True)
