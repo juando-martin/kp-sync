@@ -3,6 +3,21 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Fixed
+
+- Entries lost with a deleted group (in the recycle bin, if enabled):
+  an entry that one machine moved into a group another machine deleted,
+  or that you chose to keep while deleting its group, was dropped by the
+  merge; a phone deleting a group from an old cache also deleted entries
+  added there since. Entries a phone added or changed in a group deleted
+  since were lost. What is not itself deleted now moves to the nearest
+  surviving group. (Recycling a group takes its contents along to the
+  bin, as before.)
+- Entries recycled on one machine while another removed the recycle bin
+  could vanish; the bin is now kept, and is the database's bin.
+
 ## 0.8.1 (2026-12-01)
 
 ### Added

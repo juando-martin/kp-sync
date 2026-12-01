@@ -9,7 +9,7 @@ import io
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from lxml import etree
 from pykeepass import PyKeePass
@@ -177,6 +177,7 @@ def merge_databases(
         hub_credentials if key_source is hub else other_credentials
     )
     master_key_changed = key_source.tree.findtext("./Meta/MasterKeyChanged")
+    bins = _settle_recycle_bins(root, output_database, base, hub, other)
     recycled = _recycle_deleted_entries(
         root, base, hub, other, output_database
     )
@@ -184,6 +185,7 @@ def merge_databases(
     _replace_root_group(output_database, root)
     _set_master_key_changed(output_database, master_key_changed)
     _merge_deleted_objects(output_database, base, hub, other)
+    _drop_deleted_records(output_database, bins)
     _record_deleted_entities(output_database, base, hub, other, root, recycled)
     _merge_custom_icons(output_database, base, hub, other)
     _trim_histories(root, output_database)
@@ -891,11 +893,45 @@ def filter_foreign_stale_cache(
     if root is None:
         raise MergeError("foreign copy has no root group")
     writer_groups = writer["groups"]
+
+    def surviving(group_id: str | None) -> etree._Element:
+        """Find the writer's nearest group of a recorded location."""
+        seen = set()
+        while (
+            group_id and group_id not in writer_groups and group_id not in seen
+        ):
+            seen.add(group_id)
+            group_id = _parent_id(baseline["group_parents"].get(group_id))
+        return writer_groups.get(group_id or "", root)
+
+    def move_group(group: etree._Element, parent: etree._Element) -> None:
+        if group is root or group.getparent() is parent:
+            return
+        if parent is group or group in parent.iterancestors():
+            parent = root
+        parent.append(group)
+
+    # A bin is kept while something in it is not deleted itself.
+    recorded_bins = _recycle_bins(recorded)
+    bins = recorded_bins | _recycle_bins(incoming)
+    kept_bins = {
+        identifier
+        for identifier in bins
+        if (identifier in baseline["groups"]) != (identifier in writer_groups)
+        and (
+            identifier in writer_deleted
+            if identifier in baseline["groups"]
+            else identifier in baseline_deleted
+        )
+    }
     missing_groups = [
         identifier
         for identifier, old in baseline["groups"].items()
         if identifier not in writer_groups
-        and writer_deleted.get(identifier, 0.0) <= _entity_change_time(old)
+        and (
+            identifier in kept_bins
+            or writer_deleted.get(identifier, 0.0) <= _entity_change_time(old)
+        )
     ]
     for identifier in sorted(
         missing_groups, key=lambda item: _group_depth(item, baseline)
@@ -904,10 +940,7 @@ def filter_foreign_stale_cache(
         clone = copy.deepcopy(old)
         _strip_children(clone)
         parent_id = _parent_id(baseline["group_parents"].get(identifier))
-        parent = writer_groups.get(parent_id)
-        if parent is None:
-            parent = root
-        parent.append(clone)
+        surviving(parent_id).append(clone)
         writer_groups[identifier] = clone
         writer["group_parents"][identifier] = baseline["group_parents"].get(
             identifier
@@ -927,11 +960,13 @@ def filter_foreign_stale_cache(
             suspicious.append(identifier)
         if changed and new_change <= old_change:
             _replace_components(new, old)
-            parent = writer_groups.get(
-                _parent_id(baseline["group_parents"].get(identifier))
-            )
-            if moved and parent is not None:
-                parent.append(new)
+            if moved:
+                move_group(
+                    new,
+                    surviving(
+                        _parent_id(baseline["group_parents"].get(identifier))
+                    ),
+                )
     for identifier, old in baseline["entries"].items():
         new = writer["entries"].get(identifier)
         old_change = _entity_change_time(old)
@@ -942,17 +977,7 @@ def filter_foreign_stale_cache(
                     suspicious.append(identifier)
                 continue
             parent_id = _parent_id(baseline["entry_parents"].get(identifier))
-            parent_group = baseline["groups"].get(parent_id)
-            if (
-                parent_id is not None
-                and parent_group is not None
-                and writer_deleted.get(parent_id, 0.0)
-                > _entity_change_time(parent_group)
-            ):
-                continue
-            parent = writer_groups.get(parent_id)
-            if parent is None:
-                parent = root
+            parent = surviving(parent_id)
             parent.append(copy.deepcopy(old))
             writer["entries"][identifier] = parent[-1]
             writer["entry_parents"][identifier] = parent
@@ -967,14 +992,13 @@ def filter_foreign_stale_cache(
         ):
             suspicious.append(identifier)
         if (content_changed or moved) and new_change <= old_change:
-            parent = writer_groups.get(
+            parent = surviving(
                 _parent_id(baseline["entry_parents"].get(identifier))
             )
             replacement = copy.deepcopy(old)
-            if parent is not None:
-                _remove_element(new)
-                parent.append(replacement)
-                writer["entries"][identifier] = replacement
+            _remove_element(new)
+            parent.append(replacement)
+            writer["entries"][identifier] = replacement
 
     for identifier, new in tuple(writer["entries"].items()):
         if (
@@ -982,12 +1006,42 @@ def filter_foreign_stale_cache(
             and identifier not in baseline["entries"]
         ):
             _remove_element(new)
-    for identifier, group in tuple(writer_groups.items()):
-        if (
-            identifier in baseline_deleted
-            and identifier not in baseline["groups"]
-        ):
+    # Groups the recorded version had deleted: first move out what the
+    # writer created or changed later in them.
+    doomed = {
+        identifier: group
+        for identifier, group in writer_groups.items()
+        if identifier in baseline_deleted
+        and identifier not in baseline["groups"]
+        and identifier not in kept_bins
+        and group is not root
+    }
+    for group in doomed.values():
+        outside = group.getparent()
+        while outside is not None and _uuid(outside) in doomed:
+            outside = outside.getparent()
+        recycled = not bins.isdisjoint(_ancestor_ids(outside))
+        for child in tuple(group):
+            if child.tag not in {"Group", "Entry"}:
+                continue
+            kind = "group" if child.tag == "Group" else "entry"
+            known = baseline[f"{kind}_parents"].get(_uuid(child))
+            parent = (
+                outside
+                if recycled or known is None
+                else surviving(_parent_id(known))
+            )
+            if kind == "group":
+                move_group(child, parent)
+            else:
+                parent.append(child)
+    for group in doomed.values():
+        _remove_element(group)
+    for identifier in tuple(kept_bins):
+        group = writer_groups[identifier]
+        if group.find("Entry") is None and group.find("Group") is None:
             _remove_element(group)
+            kept_bins.discard(identifier)
     for kind in ("entries", "groups"):
         for identifier, element in writer[kind].items():
             if identifier not in baseline[kind]:
@@ -1009,6 +1063,10 @@ def filter_foreign_stale_cache(
             ):
                 deleted_root.remove(record)
     _merge_deleted_objects(incoming, recorded)
+    _drop_deleted_records(incoming, kept_bins)
+    for identifier in kept_bins:
+        # Newer than the deletion that it outlives.
+        _touch_entity(writer_groups[identifier], incoming)
     _remove_kdbx3_header_hash(incoming)
     output = Path(output_path)
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1058,6 +1116,8 @@ def _build_merge(
 
     merged_groups: dict[str, etree._Element] = {}
     merged_parents: dict[str, str | None] = {}
+    # The side (base, hub or other) each location was taken from.
+    sides: dict[str, str | None] = {}
     group_ids = (
         set(bases["groups"]) | set(hubs["groups"]) | set(others["groups"])
     )
@@ -1119,6 +1179,7 @@ def _build_merge(
             "hub": _parent_id(hubs["group_parents"].get(identifier)),
             "other": _parent_id(others["group_parents"].get(identifier)),
         }.get(parent_choice or "")
+        sides[identifier] = parent_choice
 
     merged_entries: dict[str, etree._Element] = {}
     entry_parents: dict[str, str | None] = {}
@@ -1174,6 +1235,7 @@ def _build_merge(
             "hub": _parent_id(hubs["entry_parents"].get(identifier)),
             "other": _parent_id(others["entry_parents"].get(identifier)),
         }.get(parent_choice or "")
+        sides[identifier] = parent_choice
 
     if root_id not in merged_groups:
         raise MergeError("the root group could not be merged")
@@ -1187,23 +1249,131 @@ def _build_merge(
                 )
             seen.add(parent_id)
             parent_id = merged_parents.get(parent_id)
-    for identifier, element in merged_groups.items():
+    assert root_id is not None
+    maps = {"base": bases, "hub": hubs, "other": others}
+    bins = _recycle_bins(base, hub, other)
+
+    def surviving(parent_id: str | None, side: str | None) -> str:
+        """Find the nearest surviving group: deleting a group deletes
+        only what is deleted itself (see "Merge"). What was in the
+        recycle bin stays in it."""
+        parents = maps.get(side or "", hubs)
+        seen = set()
+        while (
+            parent_id and parent_id not in merged_groups
+        ) and parent_id not in seen:
+            seen.add(parent_id)
+            if parent_id in bins:
+                recycle = parents["groups"].get(parent_id)
+                if recycle is not None:
+                    merged_groups[parent_id] = copy.deepcopy(recycle)
+                    _strip_children(merged_groups[parent_id])
+                    # Newer than the deletion that it outlives.
+                    _touch_entity(merged_groups[parent_id], hub)
+                    merged_parents[parent_id] = root_id
+                    return parent_id
+            parent_id = _parent_id(parents["group_parents"].get(parent_id))
+        return parent_id if parent_id in merged_groups else root_id
+
+    for identifier in tuple(merged_groups):
         if identifier == root_id:
             continue
-        parent = merged_groups.get(merged_parents.get(identifier) or root_id)
-        if parent is not None:
-            parent.append(element)
-    for identifier, element in merged_entries.items():
-        parent = merged_groups.get(entry_parents.get(identifier) or root_id)
-        if parent is not None:
-            _merge_history(
-                element,
-                bases["entries"].get(identifier),
-                hubs["entries"].get(identifier),
-                others["entries"].get(identifier),
+        parent_id = merged_parents.get(identifier) or root_id
+        if parent_id not in merged_groups:
+            parent_id = surviving(parent_id, sides.get(identifier))
+            # Reattaching must not create a cycle either.
+            ancestor: str | None = parent_id
+            while ancestor is not None and ancestor != identifier:
+                ancestor = merged_parents.get(ancestor)
+            if ancestor == identifier:
+                parent_id = root_id
+        merged_parents[identifier] = parent_id
+    for identifier in merged_entries:
+        parent_id = entry_parents.get(identifier) or root_id
+        if parent_id not in merged_groups:
+            parent_id = surviving(parent_id, sides.get(identifier))
+        entry_parents[identifier] = parent_id
+    for identifier, element in merged_groups.items():
+        if identifier != root_id:
+            merged_groups[merged_parents[identifier] or root_id].append(
+                element
             )
-            parent.append(element)
+    for identifier, element in merged_entries.items():
+        _merge_history(
+            element,
+            bases["entries"].get(identifier),
+            hubs["entries"].get(identifier),
+            others["entries"].get(identifier),
+        )
+        merged_groups[entry_parents[identifier] or root_id].append(element)
     return merged_groups[root_id], conflicts, unresolved
+
+
+def _recycle_bins(*databases: PyKeePass) -> set[str]:
+    """Return the recycle bin groups that the databases name."""
+    result = set()
+    for database in databases:
+        encoded = database.tree.findtext("./Meta/RecycleBinUUID") or ""
+        try:
+            decoded = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError):
+            continue
+        result.add(decoded.hex())
+    return result
+
+
+def _settle_recycle_bins(
+    root: etree._Element,
+    output: PyKeePass,
+    *databases: PyKeePass,
+) -> set[str]:
+    """Make a bin that only another side still has the output's bin.
+
+    ``output`` provides the metadata: it names no such group, so what
+    is recycled in it would be live. With a bin of its own, the output
+    takes the contents into it. A bin that ``output`` has as a group is
+    left alone: it may no longer be one.
+
+    Returns:
+        The bins that are in the merged database.
+    """
+    groups = {_uuid(group): group for group in root.iter("Group")}
+    own = _entity_maps(output)["groups"]
+    bins = _recycle_bins(*databases)
+    named = next(
+        (groups[item] for item in _recycle_bins(output) if item in groups),
+        None,
+    )
+    for identifier in sorted(bins):
+        group = groups.get(identifier)
+        if group is None or group is named or identifier in own:
+            continue
+        if named is None:
+            meta = output.tree.find("./Meta")
+            element = meta.find("RecycleBinUUID")
+            if element is None:
+                element = etree.SubElement(meta, "RecycleBinUUID")
+            element.text = group.findtext("UUID")
+            named = group
+            continue
+        if group in named.iterancestors():
+            continue
+        for child in (*group.findall("Entry"), *group.findall("Group")):
+            named.append(child)
+        _remove_element(group)
+        del groups[identifier]
+    return bins & groups.keys()
+
+
+def _drop_deleted_records(
+    database: PyKeePass, identifiers: Iterable[str]
+) -> None:
+    """Remove the deletion records of live groups."""
+    container = database.tree.find("./Root/DeletedObjects")
+    if container is not None:
+        for record in tuple(container.findall("DeletedObject")):
+            if _uuid(record) in identifiers:
+                container.remove(record)
 
 
 def _entity_maps(database: PyKeePass) -> dict[str, dict[str, Any]]:
@@ -1466,6 +1636,15 @@ def _group_depth(identifier: str, maps: dict[str, dict[str, Any]]) -> int:
         depth += 1
         parent = maps["group_parents"].get(next_id)
     return depth
+
+
+def _ancestor_ids(group: etree._Element) -> set[str]:
+    """Return the UUIDs of a group and of the groups it is in."""
+    return {
+        identifier
+        for item in (group, *group.iterancestors("Group"))
+        if (identifier := _uuid(item)) is not None
+    }
 
 
 def _remove_element(element: etree._Element) -> None:

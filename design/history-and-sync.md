@@ -729,6 +729,16 @@ that host too.
    - moved to another group (including to the recycle bin): apply the move
      unless both moved it differently (conflict); an entry or group moved
      on one side and deleted on the other is an existence conflict.
+   - deleting a group deletes only what is deleted itself: an entry or
+     group that survives in a group that does not goes to its nearest
+     surviving ancestor (on the side its location was taken from; the root
+     if that would be a cycle), as from an unknown copy. A recycle bin
+     one side removed is kept, without its deletion record, while
+     something recycled in it on the other side survives. If the output's
+     metadata (the hub's) names no bin that exists, it becomes the bin;
+     else its contents go to the named one, so what is recycled never
+     becomes live. Only a bin the hub does not have as a group is treated
+     so: one it has may have become an ordinary group.
    Compared fields: standard fields, custom properties (including
    protected ones), attachments, tags, expiry, icon, and entry/group
    `CustomData` per item key. Entry history: the
@@ -809,7 +819,14 @@ that host too.
      deleted-object records (created by the writer), and deletions whose
      deletion time is later than the entry's last modification in the
      recorded version. Anything the copy lacks or holds older is kept as
-     in the current version. Conflicts go to review as usual; the user is
+     in the current version. This also holds inside groups: an entry or
+     group the writer did not delete itself survives in the nearest
+     surviving ancestor of a group it did delete, and what it created or
+     changed later in a group the recorded version had deleted is moved
+     out first (to its recorded location, or to that group's nearest
+     surviving ancestor). A recycle bin either of them removed is kept
+     while something in it is not deleted itself. Moving a group to the
+     bin is not deleting it: its contents go with it. Conflicts go to review as usual; the user is
      notified that the cloud held a stale-cache save, and the result is
      promoted to every copy, the cloud included (after a backup).
    Last-modification times come from the writer's clock; a phone clock far

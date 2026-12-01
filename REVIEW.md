@@ -100,18 +100,6 @@ nothing further there. Not yet reviewed in detail: the rest of
 existed before (reproduced with throwaway probes; the recycle bin, on
 by default, keeps the base version of an entry a merge drops):
 
-- **M1 Confirmed.** A stale-cache save that deletes a group also deletes
-  entries of the recorded version that the writer never saw in it: the
-  filter does not restore them, and the merge drops them without a
-  conflict (recycle bin, or gone without one).
-- **M2 Confirmed.** A three-way merge drops an entry whose chosen parent
-  group did not survive: moved into a group the other side deleted
-  (after accepting that deletion), or kept explicitly while its group is
-  deleted. No conflict names the entry.
-- **M3 Confirmed, after trusting the timestamps.** The stale-cache filter
-  removes a resurrected group with its whole subtree, including entries
-  the writer created there (lost, not in the bin) or edited later. Only
-  the timestamp question M7 asks too often precedes it: fix M3 first.
 - **M4 Confirmed.** `restore --merge` of fields keeps no history item of
   the values it replaces.
 - **M5 Confirmed.** A one-sided move loses its `LocationChanged` in the
@@ -125,5 +113,12 @@ by default, keeps the base version of an entry a merge drops):
 - **M8 Confirmed.** Default fields KeePassXC materializes count as an edit
   in a three-way merge (false deleted-versus-modified conflict).
 - **M9 Confirmed.** Two groups moved into each other on two machines: every
-  merge fails with "would create a cycle" until one is moved by hand.
+  merge fails with "would create a cycle" until one is moved by hand. It
+  also stops a review whose answer (a deleted group) removes the cycle.
 - **M10 Confirmed.** A three-way merge reorders groups and entries by UUID.
+- **H1 Confirmed** (found in a live check, reproduced at 0.8.1; not
+  `merge.py`). After one machine's merge, the other's sync may prune the
+  merged-in version and delete its base from the cloud (in batches). The
+  merging machine still has that version in its cache but not its base:
+  every sync reports "cannot publish history ... `repair-history`" until
+  its next commit. Nothing is lost.
