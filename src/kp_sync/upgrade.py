@@ -12,17 +12,19 @@ the top: a later import would load the new release into this process.
 """
 
 import contextlib
-import fcntl
+import dataclasses
 import hashlib
 import importlib.metadata
 import json
 import os
 import re
 import shlex
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -31,17 +33,21 @@ from urllib.parse import urlsplit
 
 import kp_sync
 from kp_sync.config import Config
+from kp_sync.daemon.apps import app_specs, scan_processes
 from kp_sync.daemon.client import Client
+from kp_sync.daemon.systemd import SystemdUser
 from kp_sync.engine import SyncEngine
 from kp_sync.integration import (
     _kp_sync_target,
+    _safe_write,
     default_install_paths,
     installed_executable,
+    render_desktop_entries,
     unit_names,
 )
 from kp_sync.lock import LockTimeout, file_lock
 from kp_sync.log import error, logged
-from kp_sync.paths import ensure_run_dir
+from kp_sync.paths import atomic_write, ensure_run_dir
 from kp_sync.pending import _read_private_json
 from kp_sync.services import (
     _ACTIVE_STATES,
@@ -138,28 +144,38 @@ def check_environment(*, pip: bool = True, runner=subprocess.run) -> str:
     return command
 
 
-def _pip(args, *, runner=subprocess.run):
+def _pip(args, *, runner=subprocess.run, **kwargs):
     """Run this environment's pip, capturing its output."""
     argv = [sys.executable, "-I", "-m", "pip", *args]
-    return logged(runner)(argv, capture_output=True, text=True, check=False)
+    return logged(runner)(
+        argv, capture_output=True, text=True, check=False, **kwargs
+    )
 
 
 # State ----------------------------------------------------------------
 
 
-def lock_held(path: Path) -> bool:
-    """Whether a process holds the flock at ``path``."""
+def lock_held(path: Path, *, table: Path = Path("/proc/locks")) -> bool:
+    """Whether a process holds the flock at ``path``.
+
+    Read from the kernel's table: taking the lock to find out would
+    make a daemon starting just then fail. A lock the table does not
+    show (another PID namespace) is met when the locks are taken.
+    """
     try:
-        fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+        metadata = path.lstat()
     except FileNotFoundError:
         return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return False
-    except BlockingIOError:
-        return True
-    finally:
-        os.close(fd)
+    key = (
+        f"{os.major(metadata.st_dev):02x}:{os.minor(metadata.st_dev):02x}:"
+        f"{metadata.st_ino}"
+    )
+    for line in table.read_text(encoding="ascii").splitlines():
+        fields = line.split()
+        # A waiting process has "->" in the second column.
+        if fields[1:2] == ["FLOCK"] and key in fields:
+            return True
+    return False
 
 
 def read_status(config: Config, directory: Path, *, ask: bool = True) -> dict:
@@ -183,27 +199,61 @@ def read_status(config: Config, directory: Path, *, ask: bool = True) -> dict:
             payload.get("leases"), list
         ):
             raise ValueError("invalid leases file")
-        leases = {row["name"]: row for row in payload["leases"]}
+        # A daemon drops expired ones when it loads them.
+        leases = {
+            row["name"]: row
+            for row in payload["leases"]
+            if row["expires"] is None or row["expires"] > time.time()
+        }
     result["leases"] = leases
     return result
 
 
-def lease_refusals(status: dict) -> list[str]:
-    """Reasons the leases and live sessions in ``status`` give.
+def running_apps(config: Config, *, runner=subprocess.run) -> set[str]:
+    """Return the lease names of the applications running now.
+
+    Their leases live only in the daemon's memory, and it looks for
+    processes it did not start only every ``poll_interval``.
+    """
+    prefix = "kp-sync-app-" + (f"{config.profile}-" if config.profile else "")
+    units = SystemdUser(runner=runner).active_units(prefix)
+    found = {
+        f"app:{unit.removeprefix(prefix).removesuffix('.service')}"
+        for unit in units
+    }
+    for name, spec in app_specs(config).items():
+        if (
+            spec.processes
+            and spec.discover
+            and scan_processes(Path("/proc"), spec.processes)
+        ):
+            found.add(f"app:{name}")
+    return found
+
+
+def use_refusals(
+    config: Config, status: dict, *, runner=subprocess.run
+) -> list[str]:
+    """Reasons the leases, live sessions and applications give.
 
     A pending decision's own lease is not one: ``post-install`` must
     work while a release that fixes the decision is being installed.
     """
-    reasons = [
-        f"in use: {name}"
-        + {
-            "app": " (quit the application)",
-            "drive": " (unplug the key drive)",
-            "session": " (end the session)",
-            "access": " (end the remote access)",
-        }.get(lease.get("kind"), "")
-        for name, lease in sorted(status.get("leases", {}).items())
+    kinds = {
+        name: lease.get("kind")
+        for name, lease in status.get("leases", {}).items()
         if lease.get("kind") != "pending"
+    }
+    kinds.update(dict.fromkeys(running_apps(config, runner=runner), "app"))
+    hints = {
+        "app": " (quit the application)",
+        "drive": " (unplug the key drive)",
+        "session": " (end the session)",
+        "access": " (end the remote access)",
+    }
+    reasons = [
+        f"in use: {name}{hints.get(kind, '')}"
+        for name, kind in sorted(kinds.items())
     ]
     reasons += [
         f"live session: {session.get('name', identity)}"
@@ -213,17 +263,26 @@ def lease_refusals(status: dict) -> list[str]:
     return reasons
 
 
-def refusals(config: Config, directory: Path, *, ask: bool = True):
+def refusals(
+    config: Config,
+    directory: Path,
+    *,
+    stopped: bool = False,
+    runner=subprocess.run,
+) -> list[str]:
     """Every reason not to replace the program now.
 
     Args:
         config: Loaded profile configuration.
         directory: The profile's runtime directory.
-        ask: Ask a running daemon; otherwise read only the files.
+        stopped: The daemons are stopped and their locks held by this
+            process; read only the files.
+        runner: Runs external commands.
     """
     reasons = []
     try:
-        status = read_status(config, directory, ask=ask)
+        status = read_status(config, directory, ask=not stopped)
+        used = use_refusals(config, status, runner=runner)
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         return [f"cannot read the status: {exc}"]
     decisions = status.get("decisions", {})
@@ -235,10 +294,12 @@ def refusals(config: Config, directory: Path, *, ask: bool = True):
         reasons.append("the hub was saved since the last sync")
     if status.get("rescue_needed"):
         reasons.append("the hub is the only copy of its content")
-    reasons += lease_refusals(status)
+    reasons += used
     runtime = ensure_run_dir()
     if any(runtime.glob("keydisk-up-*.pending")):
         reasons.append("a key drive's attachment is not finished")
+    if stopped:
+        return reasons
     for lock in sorted(
         {
             runtime / "daemon.lock",
@@ -348,7 +409,7 @@ def download(
             "one"
         )
     path = directory / release.filename
-    path.write_bytes(data)
+    atomic_write(path, data)
     return path
 
 
@@ -367,6 +428,7 @@ def _install_args(config: Config, wheel: Path) -> list[str]:
 def _planned(config, wheel, *, runner) -> list[str]:
     """What pip would install; raise when it could not."""
     report = wheel.parent / "report.json"
+    atomic_write(report, "")  # private whatever the umask
     result = _pip(
         [
             *_install_args(config, wheel),
@@ -394,13 +456,25 @@ def _planned(config, wheel, *, runner) -> list[str]:
 
 def _install(config, wheel, release, command, *, runner) -> None:
     """Install the wheel and check what resulted."""
-    result = _pip([*_install_args(config, wheel), "--quiet"], runner=runner)
+    # Its own session: closing the terminal or Ctrl-C must not interrupt
+    # it while files are being replaced.
+    result = _pip(
+        [*_install_args(config, wheel), "--quiet"],
+        runner=runner,
+        start_new_session=True,
+    )
     if result.returncode != 0:
         raise UpgradeError(
             "pip install failed: "
             + (result.stderr.strip() or f"exit {result.returncode}")
         )
     result = _pip(["check"], runner=runner)
+    if result.returncode != 0 and not (result.stdout or "").strip():
+        # Other packages' problems are listed on stdout; this is none.
+        raise UpgradeError(
+            "pip check failed: "
+            + (result.stderr.strip() or f"exit {result.returncode}")
+        )
     broken = [
         line
         for line in (result.stdout or "").splitlines()
@@ -441,39 +515,53 @@ def _systemctl(args, runner, *, timeout=None) -> str:
     return result.stdout.strip()
 
 
-def _reset_failed(config, runner) -> None:
+def _reset_failed(units, runner) -> None:
     """Forget a start limit reached while the locks were held.
 
     It fails for units that are not loaded, which need nothing.
     """
-    names = unit_names(config)
-    for kind in ("service", *TRIGGERS):
-        _daemon_systemctl(["reset-failed", names[kind]], runner=runner)
+    for unit in units:
+        _daemon_systemctl(["reset-failed", unit], runner=runner)
 
 
-def _active_triggers(config, runner) -> list[str]:
-    names = unit_names(config)
+def _profile_units(config, profiles) -> list[dict[str, str]]:
+    """Unit names of this profile, then of the others."""
+    return [
+        unit_names(dataclasses.replace(config, profile=profile))
+        for profile in (config.profile, *profiles)
+    ]
+
+
+def _active_triggers(units, runner) -> list[str]:
     return [
         names[kind]
+        for names in units
         for kind in TRIGGERS
         if _daemon_state(names[kind], runner=runner) in _ACTIVE_STATES
     ]
 
 
-def _stop(config, triggers, runner) -> None:
-    """Stop the triggers, the idle sync client and the daemon."""
+def _stop(config, units, triggers, runner) -> None:
+    """Stop the triggers, the idle sync clients and the daemon.
+
+    Other profiles' daemons are not running (:func:`refusals`).
+    """
     if triggers:
         _systemctl(["stop", *triggers], runner, timeout=_DAEMON_STOP_TIMEOUT)
-    client = unit_names(config)["sync_service"]
-    if _daemon_state(client, runner=runner) in _ACTIVE_STATES:
-        _systemctl(["stop", client], runner, timeout=_DAEMON_STOP_TIMEOUT)
+    for names in units:
+        client = names["sync_service"]
+        if _daemon_state(client, runner=runner) in _ACTIVE_STATES:
+            _systemctl(["stop", client], runner, timeout=_DAEMON_STOP_TIMEOUT)
     manage_daemon_service(config, "stop", runner=runner)
 
 
-def _restart_triggers(config, triggers, runner) -> None:
-    """Undo :func:`_stop` after a failure; report what cannot be."""
+def _start_triggers(units, triggers, runner) -> None:
+    """Start what :func:`_stop` stopped; report what cannot be."""
     try:
-        _reset_failed(config, runner)
+        for names in units:
+            _reset_failed(
+                [names[kind] for kind in ("service", *TRIGGERS)], runner
+            )
         if triggers:
             _systemctl(["start", *triggers], runner)
     except ServiceError as exc:
@@ -481,18 +569,61 @@ def _restart_triggers(config, triggers, runner) -> None:
 
 
 @contextlib.contextmanager
-def _locks(config, directory: Path):
+def _deferred_signals():
+    """Record termination signals instead of dying half way.
+
+    Yields a function raising ``UpgradeError`` once one has arrived.
+    """
+    received = []
+    previous = {
+        number: signal.signal(number, lambda n, _: received.append(n))
+        for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+    }
+
+    def stop_if_received():
+        if received:
+            raise UpgradeError(
+                f"interrupted ({signal.Signals(received[0]).name})"
+            )
+
+    try:
+        yield stop_if_received
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
+@contextlib.contextmanager
+def _locks(config, directory: Path, others):
     """Keep daemons, syncs and access operations from starting."""
     timeout = config.sync["lock_timeout"]
-    try:
-        with (
-            file_lock(directory / "daemon.lock", DAEMON_LOCK_TIMEOUT),
-            file_lock(directory / "access-op.lock", timeout),
-            file_lock(directory / "lock", timeout),
-        ):
-            yield
-    except LockTimeout:
-        raise UpgradeError("kp-sync is busy; try again") from None
+    with contextlib.ExitStack() as stack:
+        try:
+            for path, limit in (
+                (directory / "daemon.lock", DAEMON_LOCK_TIMEOUT),
+                (directory / "access-op.lock", timeout),
+                (directory / "lock", timeout),
+                *(
+                    (ensure_run_dir(profile) / name, DAEMON_LOCK_TIMEOUT)
+                    for profile in others
+                    for name in ("daemon.lock", "lock")
+                ),
+            ):
+                stack.enter_context(file_lock(path, limit))
+        except LockTimeout:
+            raise UpgradeError("kp-sync is busy; try again") from None
+        yield
+
+
+def _enabled(unit: str, runner) -> bool:
+    """Whether a unit is enabled; a failing systemctl is an error."""
+    result = _daemon_systemctl(["is-enabled", unit], runner=runner)
+    state = result.stdout.strip()
+    if result.returncode not in {0, 1, 3, 4} or not state:
+        raise ServiceError(
+            result.stderr.strip() or f"could not inspect {unit}"
+        )
+    return state == "enabled"
 
 
 def _profile_args(config) -> list[str]:
@@ -510,6 +641,7 @@ def upgrade(
     yes: bool = False,
     sha256: str | None = None,
     interactive: bool = False,
+    home: Path | None = None,
     runner: Callable = subprocess.run,
     opener=None,
     ask: Callable[[str], str] = input,
@@ -523,6 +655,7 @@ def upgrade(
         yes: Do not ask for confirmation.
         sha256: Expected hash of the wheel, from another source.
         interactive: Whether a terminal can confirm.
+        home: Home directory holding the units.
         runner: Runs external commands.
         opener: Opens URLs, as ``urllib.request.urlopen``.
         ask: Asks the confirmation.
@@ -554,13 +687,19 @@ def upgrade(
             "machine from PyPI' in examples/README.md"
         )
     directory = ensure_run_dir(config.profile)
+
+    def require_unused(**kwargs):
+        reasons = refusals(config, directory, runner=runner, **kwargs)
+        if reasons:
+            raise UpgradeError("not now:\n  " + "\n  ".join(reasons))
+
     _refuse_private_daemon(config, directory, runner)
-    reasons = refusals(config, directory)
-    if reasons:
-        raise UpgradeError("not now:\n  " + "\n  ".join(reasons))
+    require_unused()
     if check:
         print("can be upgraded")
         return 0
+    others = _other_profiles(config, default_install_paths(home).unit_dir)
+    units = _profile_units(config, others)
     with tempfile.TemporaryDirectory(
         prefix="upgrade.", dir=directory
     ) as temporary:
@@ -574,39 +713,73 @@ def upgrade(
         if not yes:
             if not interactive:
                 raise UpgradeError("--yes is needed without a terminal")
-            if ask("Stop the daemon and install? [y/N] ").lower() != "y":
+            try:
+                answer = ask("Stop the daemon and install? [y/N] ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() != "y":
                 print("nothing changed")
                 return 1
-        triggers = _active_triggers(config, runner)
-        try:
-            _stop(config, triggers, runner)
-            with _locks(config, directory):
-                reasons = refusals(config, directory, ask=False)
-                if reasons:
-                    raise UpgradeError("not now:\n  " + "\n  ".join(reasons))
-                _install(config, wheel, release, command, runner=runner)
-        except BaseException as exc:
-            _restart_triggers(config, triggers, runner)
-            print(f"installed now: {_version(command, runner)}")
-            if isinstance(exc, (OSError, subprocess.SubprocessError)):
-                raise UpgradeError(str(exc)) from exc
-            raise
-    print(f"installed {release.version}", flush=True)
+        # The download and the question took any time at all.
+        _refuse_private_daemon(config, directory, runner)
+        require_unused()
+        triggers = _active_triggers(units, runner)
+        with _deferred_signals() as stop_if_received:
+            try:
+                _stop(config, units, triggers, runner)
+                with _locks(config, directory, others):
+                    require_unused(stopped=True)
+                    stop_if_received()
+                    _install(config, wheel, release, command, runner=runner)
+                    stop_if_received()
+            except BaseException as exc:
+                _start_triggers(units, triggers, runner)
+                print(f"installed now: {_version(command, runner)}")
+                if isinstance(exc, (OSError, subprocess.SubprocessError)):
+                    raise UpgradeError(str(exc)) from exc
+                raise
+            return _hand_over(
+                config, release, command, units, triggers, runner
+            )
+
+
+def _hand_over(config, release, command, units, triggers, runner) -> int:
+    """Run the new release's post-install and return its status.
+
+    It starts this profile's enabled triggers; other profiles' ones,
+    and after a failure all of them, are started here.
+    """
+    own = set(units[0].values())
+    rest = [name for name in triggers if name not in own]
     argv = [command, *_profile_args(config), "post-install"]
-    status = logged(runner)(argv).returncode
+    try:
+        print(f"installed {release.version}", flush=True)
+        status = logged(runner)(argv).returncode
+    except (OSError, subprocess.SubprocessError) as exc:
+        error(f"cannot run post-install: {exc}")
+        status = 1
     if status != 0:
+        _start_triggers(units, triggers, runner)
         error(f"post-install failed; run '{shlex.join(argv)}' again")
+    else:
+        _start_triggers(units[1:], rest, runner)
     return status
 
 
 def _own_desktop(config: Config, entry: Path) -> bool:
-    """Whether a menu entry is this profile's kp-sync launcher."""
+    """Whether an entry is this profile's launcher and in use.
+
+    One the user disabled is theirs: rewriting would enable it again.
+    """
     try:
         metadata = entry.lstat()
         if not stat.S_ISREG(metadata.st_mode):
             return False
         lines = entry.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
+        return False
+    settings = {line.replace(" ", "").casefold() for line in lines}
+    if settings & {"hidden=true", "x-gnome-autostart-enabled=false"}:
         return False
     for line in lines:
         if line.startswith("Exec="):
@@ -622,14 +795,25 @@ def _own_desktop(config: Config, entry: Path) -> bool:
     return False
 
 
-def _other_profiles(config: Config, unit_dir: Path) -> list[str]:
-    """Other profiles with installed daemon units."""
+def _refresh_desktop(config: Config, paths, command: str) -> None:
+    """Rewrite each desktop entry that is this profile's own."""
+    entries = render_desktop_entries(config, executable=command)
+    for directory, name in (
+        (paths.applications_dir, "org.keepassxc.KeePassXC.desktop"),
+        (paths.autostart_dir, "kp-sync-keepassxc.desktop"),
+    ):
+        if _own_desktop(config, directory / name):
+            print(f"refreshed {_safe_write(directory / name, entries[name])}")
+
+
+def _other_profiles(config: Config, unit_dir: Path) -> list[str | None]:
+    """Other profiles with installed daemon units (None: default)."""
     own = unit_names(config)["service"]
     found = []
     for path in sorted(unit_dir.glob("kp-sync*.service")):
         match = re.fullmatch(r"kp-sync(?:@([A-Za-z0-9_-]+))?", path.stem)
         if match and path.name != own:
-            found.append(match.group(1) or "(default)")
+            found.append(match.group(1))
     return found
 
 
@@ -669,7 +853,9 @@ def post_install(
     directory = ensure_run_dir(config.profile)
     _refuse_private_daemon(config, directory, runner)
     try:
-        reasons = lease_refusals(read_status(config, directory))
+        reasons = use_refusals(
+            config, read_status(config, directory), runner=runner
+        )
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         raise UpgradeError(f"cannot read the status: {exc}") from exc
     if reasons:
@@ -677,31 +863,26 @@ def post_install(
     manage_daemon_service(
         config,
         "install",
-        desktop=_own_desktop(
-            config, paths.applications_dir / "org.keepassxc.KeePassXC.desktop"
-        ),
         paths=paths,
         runner=runner,
     )
-    _reset_failed(config, runner)
+    _refresh_desktop(config, paths, command)
+    names = unit_names(config)
+    _reset_failed([names[kind] for kind in ("service", *TRIGGERS)], runner)
+    # Asked before stopping, so that a failure leaves it running.
+    enabled = [
+        names[kind] for kind in TRIGGERS if _enabled(names[kind], runner)
+    ]
     # Stopped before the triggers start: the socket unit must own the
     # control socket the new daemon is given.
     manage_daemon_service(config, "stop", runner=runner)
-    names = unit_names(config)
-    enabled = [
-        names[kind]
-        for kind in TRIGGERS
-        if _daemon_systemctl(
-            ["is-enabled", names[kind]], runner=runner
-        ).stdout.strip()
-        == "enabled"
-    ]
     if enabled:
         _systemctl(["start", *enabled], runner)
     manage_daemon_service(config, "start", runner=runner, readiness=readiness)
     print("daemon ready; triggers: " + (", ".join(enabled) or "none enabled"))
     for profile in _other_profiles(config, paths.unit_dir):
-        print(f"profile {profile} also has units: run post-install for it")
+        name = profile or "(default)"
+        print(f"profile {name} also has units: run post-install for it")
     return 0
 
 

@@ -284,9 +284,10 @@ join this list as one line and wait their turn.
     "Upgrading an installation", configuration/commands chapter).
     Synthetic tests with mutation checks. Live (2026-12-01, a throwaway
     uv environment with real pip and locks, a stand-in for PyPI and no
-    units): refusals, upgrade, hand-over and rollback. Not live: stopping
-    and restarting a real daemon and its triggers, real PyPI, pipx. Code
-    review pending.
+    units): refusals, upgrade, hand-over, rollback and SIGHUP while pip
+    installs. Not live: stopping and restarting a real daemon and its
+    triggers, real PyPI, pipx. Code reviewed (10 findings, fixed; the
+    fixes not reviewed again).
 
 22. **Own KeePassXC client on PyNaCl.** Approved in principle
     2026-12-01, after 21; design not written. Replace

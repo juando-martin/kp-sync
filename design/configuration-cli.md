@@ -283,41 +283,49 @@ it sends nothing but the requests for its package. Steps:
 2. **State.** Refuse, listing every reason together: pending decisions;
    a hub saved since the last sync; any lease (applications, drives,
    sessions, access); a `keydisk-up-*.pending` marker; another profile's
-   daemon running. The daemon is asked without activating it; when it
-   does not run, the cached status is used. There is no `--force`: the
-   user closes KeePassXC and unplugs the drives.
+   daemon running. A running daemon is asked; whether one runs is read
+   from `/proc/locks`, because connecting would start one and taking its
+   lock would make a starting one fail. Otherwise the cached status and
+   the unexpired leases on disk are used. Applications are looked for
+   directly (units and processes): their leases exist only in the
+   daemon's memory. There is no `--force`: the user closes KeePassXC and
+   unplugs the drives.
 3. **Package.** Download the wheel to a private runtime directory and
    compare its SHA-256 with PyPI's and, if given, `--sha256` (a hash
    from another source is the only check of origin: the file and PyPI's
    hash come from one place). `pip install --dry-run` then checks that
    the dependencies resolve. Nothing has changed so far.
 4. **Confirmation.** Show the versions and the packages to install, and
-   ask; without a terminal, `--yes` is required.
-5. **Stop.** Stop the profile's triggers, the idle-sync client and the
-   daemon as `service disable --now` does but without changing
-   enablement, then take `daemon.lock`, `access-op.lock` and the engine
-   lock, in the daemon's order, and repeat step 2 from the files. The
+   ask; without a terminal, `--yes` is required. Then repeat step 2.
+5. **Stop.** Stop the triggers and idle-sync clients of every profile
+   with units, and this profile's daemon, without changing enablement.
+   Take this profile's `daemon.lock`, `access-op.lock` and engine lock
+   and the other profiles' daemon and engine locks, and repeat step 2
+   from the files. The
    locks matter because a client that cannot start the socket unit
    starts a private daemon; while they are held, launches and drive
    events fail with an error instead of mixing two releases.
 6. **Install.** `pip install` of the verified wheel with its
    dependencies, upgrading only what the release does not accept. The
    `keepassxc` extra is included when `[credentials.keepassxc]` is set.
-   `pip check` must report nothing for kp-sync.
+   `pip check` must run and report nothing for kp-sync. pip runs in its
+   own session and SIGINT, SIGHUP and SIGTERM are deferred until it ends,
+   so closing the terminal cannot leave the package half replaced.
 7. **Hand over.** Release the locks and run the new `post-install` by
    the same path as this program, so units keep naming it.
 
-If step 5 refuses or step 6 fails, the triggers that were running are
-started again, and the message gives the version now installed. There is
+If step 5 refuses, or step 6 or 7 fails, the triggers that were running
+are started again (other profiles' ones always are), and the message gives the version now installed. There is
 no automatic rollback; `kp-sync upgrade OLD` is the rollback.
 
 `kp-sync post-install` needs no network of its own and is also the step
-after a manual pip or pipx upgrade. It refuses on step 2's leases, but
+after a manual pip or pipx upgrade. It refuses on step 2's leases and applications, but
 the daemon may be running and a pending decision's own lease does not
 count, so a release fixing a stuck decision can be installed by hand. It
 rewrites the units only when this profile has
 them (otherwise it names `service install daemon`), and the desktop
-entries only when they are this profile's; clears a start-limit failure
+entries each only when it exists, is this profile's and was not disabled
+by the user; clears a start-limit failure
 left by a launch during step 5; restarts the daemon with the checks of
 `service restart`; starts the enabled triggers, leaving disabled ones
 alone; and reports the version, readiness, and other profiles' units

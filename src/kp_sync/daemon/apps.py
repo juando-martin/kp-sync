@@ -153,6 +153,43 @@ def app_specs(config: Any) -> dict[str, AppSpec]:
     return specs
 
 
+def scan_processes(proc_root: Path, names: Sequence[str]) -> set[int]:
+    """Return this user's processes running one of ``names``.
+
+    Raises:
+        AppError: If the processes cannot be inspected.
+    """
+    wanted = {name.casefold() for name in names}
+    matches: set[int] = set()
+    try:
+        entries = tuple(proc_root.iterdir())
+    except OSError as exc:
+        raise AppError(f"cannot inspect application processes: {exc}") from exc
+    for entry in entries:
+        if not entry.name.isdecimal():
+            continue
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            comm = (entry / "comm").read_text(encoding="utf-8").strip()
+            raw = (entry / "cmdline").read_bytes()
+        except FileNotFoundError:
+            continue
+        except PermissionError as exc:
+            raise AppError(
+                f"cannot inspect process {entry.name}: {exc}"
+            ) from exc
+        argv = [
+            part.decode("utf-8", "replace")
+            for part in raw.split(b"\0")
+            if part
+        ]
+        executable = Path(argv[0]).name.casefold() if argv else ""
+        if comm.casefold() in wanted or executable in wanted:
+            matches.add(int(entry.name))
+    return matches
+
+
 class AppManager:
     """Keep app lifetime independent of its requesting client."""
 
@@ -412,37 +449,7 @@ class AppManager:
                 pids.discard(pid)
 
     def _scan_processes(self, names: Sequence[str]) -> set[int]:
-        wanted = {name.casefold() for name in names}
-        matches: set[int] = set()
-        try:
-            entries = tuple(self.proc_root.iterdir())
-        except OSError as exc:
-            raise AppError(
-                f"cannot inspect application processes: {exc}"
-            ) from exc
-        for entry in entries:
-            if not entry.name.isdecimal():
-                continue
-            try:
-                if entry.stat().st_uid != os.getuid():
-                    continue
-                comm = (entry / "comm").read_text(encoding="utf-8").strip()
-                raw = (entry / "cmdline").read_bytes()
-            except FileNotFoundError:
-                continue
-            except PermissionError as exc:
-                raise AppError(
-                    f"cannot inspect process {entry.name}: {exc}"
-                ) from exc
-            argv = [
-                part.decode("utf-8", "replace")
-                for part in raw.split(b"\0")
-                if part
-            ]
-            executable = Path(argv[0]).name.casefold() if argv else ""
-            if comm.casefold() in wanted or executable in wanted:
-                matches.add(int(entry.name))
-        return matches
+        return scan_processes(self.proc_root, names)
 
     def _refresh_pidfds(self, pids: set[int]) -> None:
         for pid in set(self._pidfds) - pids:

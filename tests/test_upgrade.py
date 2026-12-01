@@ -9,9 +9,12 @@ import hashlib
 import io
 import json
 import os
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -73,6 +76,10 @@ class FakeSystem:
         self.installed = "0.9.0"
         self.installs = "0.11.0"
         self.pip_check = ""
+        self.pip_check_code = 1
+        self.check_ok = 0
+        self.app_units = []
+        self.kwargs = {}
         self.fail = set()
         self.post_install = 0
         self.on_stop = None
@@ -80,6 +87,7 @@ class FakeSystem:
 
     def __call__(self, argv, **kwargs):
         self.calls.append(list(argv))
+        self.kwargs[tuple(argv)] = kwargs
         out, code = "", 0
         if argv[:2] == ["systemctl", "--user"]:
             out, code = self.systemctl(argv[2:])
@@ -88,6 +96,8 @@ class FakeSystem:
         elif argv == [COMMAND, "--version"]:
             out = f"kp-sync {self.installed}\n"
         elif argv[-1] == "post-install":
+            if isinstance(self.post_install, Exception):
+                raise self.post_install
             code = self.post_install
             self.test.assertFalse(
                 up.lock_held(self.test.run / "daemon.lock"),
@@ -99,11 +109,23 @@ class FakeSystem:
         action, units = args[0], args[1:]
         if (action, "systemctl") in self.fail:
             return "", 1
+        if action == "list-units":
+            prefix = units[-1].split("*")[0]
+            return (
+                "".join(
+                    f"{unit} loaded active running x\n"
+                    for unit in self.app_units
+                    if unit.startswith(prefix)
+                ),
+                0,
+            )
         if action == "is-active":
             active = units[0] in self.active
             return ("active\n", 0) if active else ("inactive\n", 3)
         if action == "is-enabled":
             on = units[0] in self.enabled
+            if "is-enabled" in self.fail:
+                return "", 1
             return ("enabled\n", 0) if on else ("disabled\n", 1)
         if action == "stop":
             self.active -= set(units)
@@ -120,7 +142,9 @@ class FakeSystem:
 
     def pip(self, args):
         if args[0] == "check":
-            return self.pip_check, 1 if self.pip_check else 0
+            return self.pip_check, (
+                self.pip_check_code if self.pip_check else self.check_ok
+            )
         if args[0] == "install" and "--dry-run" in args:
             if "dry-run" in self.fail:
                 return "", 1
@@ -136,6 +160,9 @@ class FakeSystem:
             for name in ("daemon.lock", "access-op.lock", "lock"):
                 self.test.assertTrue(up.lock_held(self.test.run / name), name)
             self.test.assertEqual(self.active, set())
+            for path in Path(args[-2]).parent.iterdir():
+                mode = stat.S_IMODE(path.stat().st_mode)
+                self.test.assertEqual(mode, 0o600, path)
             if self.on_install:
                 self.on_install()
             if "install" in self.fail:
@@ -173,7 +200,9 @@ class Base(unittest.TestCase):
         self.assertEqual(self.run, self.runtime / "kp-sync-t")
         self.system = FakeSystem(self)
         self.pypi = FakePyPI({"0.9.0": [{}], "0.11.0": [{}]})
+        self.processes = set()
         for target, value in (
+            ("scan_processes", lambda root, names: self.processes),
             ("check_environment", Mock(return_value=COMMAND)),
             ("installed_executable", Mock(return_value=COMMAND)),
         ):
@@ -194,6 +223,7 @@ class Base(unittest.TestCase):
                 self.config,
                 version,
                 yes=yes,
+                home=self.home,
                 runner=self.system,
                 opener=self.pypi,
                 **kwargs,
@@ -206,8 +236,8 @@ class Base(unittest.TestCase):
         self.assertEqual(self.system.ran("stop"), [])
         self.assertEqual(self.system.installed, "0.9.0")
 
-    def write_lease(self, name="drive:X", kind="drive"):
-        row = {"name": name, "kind": kind, "owner": None, "expires": None}
+    def write_lease(self, name="drive:X", kind="drive", expires=None):
+        row = {"name": name, "kind": kind, "owner": None, "expires": expires}
         path = self.run / "leases.json"
         path.write_text(json.dumps({"version": 1, "leases": [row]}))
         path.chmod(0o600)
@@ -367,6 +397,140 @@ class UpgradeTest(Base):
             self.upgrade()
         self.assertIn("kp-sync@t.socket", self.system.active)
         self.assertFalse(up.lock_held(self.run / "daemon.lock"))
+
+    def test_applications_are_seen_without_the_daemon(self):
+        # App leases live in the daemon's memory, lost when it stops.
+        self.processes = {123}
+        self.refused("app:keepassxc .quit the application")
+        with self.daemon({}):
+            self.refused("app:keepassxc")
+        self.processes = set()
+        self.system.app_units = ["kp-sync-app-t-viewer.service"]
+        self.refused("app:viewer")
+        self.system.app_units = ["kp-sync-app-u-viewer.service"]
+        self.assertEqual(self.upgrade(), 0)
+
+    def test_an_application_started_at_the_question_refuses(self):
+        def ask(_):
+            self.processes = {123}
+            return "y"
+
+        self.refused("app:keepassxc", yes=False, interactive=True, ask=ask)
+
+    def test_an_application_started_while_stopping_refuses(self):
+        def start():
+            self.processes = {123}
+
+        self.system.on_stop = start
+        with self.assertRaisesRegex(up.UpgradeError, "app:keepassxc"):
+            self.upgrade()
+        self.assertEqual(self.system.installed, "0.9.0")
+        self.assertIn("kp-sync@t.socket", self.system.active)
+
+    def test_an_expired_lease_does_not_refuse(self):
+        self.write_lease("access:a", "access", time.time() + 60)
+        self.refused("end the remote access")
+        self.write_lease("access:a", "access", time.time() - 1)
+        self.assertEqual(self.upgrade(), 0)
+
+    def test_a_failing_pip_check_is_not_success(self):
+        self.system.check_ok = 2
+        with self.assertRaisesRegex(up.UpgradeError, "pip check failed"):
+            self.upgrade()
+
+    def test_end_of_input_at_the_question_means_no(self):
+        ask = Mock(side_effect=EOFError)
+        self.assertEqual(self.upgrade(yes=False, interactive=True, ask=ask), 1)
+        self.assertEqual(self.system.ran("stop"), [])
+
+    def test_failed_hand_over_starts_the_triggers_again(self):
+        for failure in (1, OSError("no program")):
+            with self.subTest(failure):
+                self.system = FakeSystem(self)
+                self.system.post_install = failure
+                self.assertEqual(self.upgrade(), 1)
+                self.assertEqual(
+                    self.system.active,
+                    {"kp-sync@t.socket", "kp-sync-hub@t.path"},
+                )
+                self.assertIn("post-install' again", self.output.getvalue())
+
+    def test_termination_waits_for_pip_then_recovers(self):
+        for number in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+            for moment in ("on_stop", "on_install"):
+                with self.subTest(signal=number, moment=moment):
+                    self.system = FakeSystem(self)
+                    before = signal.getsignal(number)
+                    # Fails the test instead of killing it.
+                    self.addCleanup(signal.signal, number, before)
+                    signal.signal(number, Mock())
+                    expected = signal.getsignal(number)
+                    setattr(
+                        self.system,
+                        moment,
+                        lambda: os.kill(os.getpid(), number),
+                    )
+                    with self.assertRaisesRegex(
+                        up.UpgradeError, "interrupted"
+                    ):
+                        self.upgrade()
+                    self.assertIs(signal.getsignal(number), expected)
+                    self.assertIn("kp-sync@t.socket", self.system.active)
+                    self.assertEqual(
+                        self.system.installed,
+                        "0.11.0" if moment == "on_install" else "0.9.0",
+                    )
+                    self.assertEqual(self.system.ran("post-install"), [])
+
+    def test_only_the_installation_leaves_the_terminals_group(self):
+        self.upgrade()
+        call = self.system.ran("pip", "install", "--quiet")[-1]
+        self.assertNotIn("--dry-run", call)
+        self.assertTrue(
+            self.system.kwargs[tuple(call)].get("start_new_session")
+        )
+
+    def test_other_profiles_are_held_and_started_again(self):
+        units = self.home / ".config" / "systemd" / "user"
+        units.mkdir(parents=True)
+        (units / "kp-sync@o.service").write_text("")
+        (units / "kp-sync@.service").write_text("")
+        (units / "kp-sync.service").write_text("")
+        others = {"kp-sync@o.socket", "kp-sync-sync@o.timer"}
+        own = {"kp-sync@t.socket"}
+
+        def held():
+            for profile in ("o", None):
+                for name in ("daemon.lock", "lock"):
+                    path = up.ensure_run_dir(profile) / name
+                    self.assertTrue(up.lock_held(path), path)
+
+        for prepare in (
+            lambda s: None,
+            lambda s: s.fail.add("install"),
+            lambda s: setattr(s, "post_install", 1),
+        ):
+            self.system = FakeSystem(self)
+            self.system.active = others | own
+            self.system.on_install = held
+            prepare(self.system)
+            with contextlib.suppress(up.UpgradeError):
+                self.upgrade()
+            self.assertTrue(others <= self.system.active)
+
+    def test_another_profile_starting_up_is_busy(self):
+        units = self.home / ".config" / "systemd" / "user"
+        units.mkdir(parents=True)
+        (units / "kp-sync@o.service").write_text("")
+        lock = up.ensure_run_dir("o") / "daemon.lock"
+        with patch.object(up, "DAEMON_LOCK_TIMEOUT", 0):
+            with contextlib.ExitStack() as stack:
+                self.system.on_stop = lambda: stack.enter_context(
+                    file_lock(lock, 0)
+                )
+                with self.assertRaisesRegex(up.UpgradeError, "busy"):
+                    self.upgrade()
+        self.assertEqual(self.system.installed, "0.9.0")
 
     def test_other_packages_problems_do_not_matter(self):
         self.system.pip_check = "flask 1 requires x, which is not installed."
@@ -586,21 +750,49 @@ class PostInstallTest(Base):
         start = self.system.calls.index(self.system.ran("start")[0])
         self.assertLess(stop, start)
         self.assertEqual(self.system.ran("enable"), [])
+        for call in self.system.calls:
+            if call[2] == "stop":
+                break
+        else:
+            self.fail("the daemon was not stopped")
         self.ready.assert_called_once()
         self.assertFalse(self.entry.exists())
 
-    def test_desktop_entries_only_when_they_are_this_profiles(self):
+    def test_each_desktop_entry_is_refreshed_only_when_it_is_ours(self):
+        autostart = self.home / ".config/autostart/kp-sync-keepassxc.desktop"
+        autostart.parent.mkdir(parents=True)
         mine = "[Desktop Entry]\nExec=/x/kp-sync --profile t run\n"
-        for text, changed in (
+        cases = (
             (mine, True),
             (mine.replace(" t ", " t2 "), False),
             (mine.replace(" --profile t", ""), False),
             ("[Desktop Entry]\nExec=keepassxc --profile t\n", False),
+            (mine + "Hidden=true\n", False),
+            (mine + "X-GNOME-Autostart-enabled = false\n", False),
+        )
+        for first, second in (
+            (self.entry, autostart),
+            (autostart, self.entry),
         ):
-            with self.subTest(text):
-                self.entry.write_text(text)
-                self.assertEqual(self.post_install(), 0)
-                self.assertEqual(self.entry.read_text() != text, changed)
+            for text, changed in cases:
+                with self.subTest(text, entry=first.name):
+                    first.write_text(text)
+                    second.unlink(missing_ok=True)
+                    self.assertEqual(self.post_install(), 0)
+                    self.assertEqual(first.read_text() != text, changed)
+                    self.assertFalse(second.exists())
+
+    def test_unreadable_enablement_fails_before_stopping(self):
+        self.system.fail.add("is-enabled")
+        with self.assertRaises(ServiceError):
+            self.post_install()
+        self.assertEqual(self.system.ran("stop"), [])
+
+    def test_an_application_refuses_without_a_daemon(self):
+        self.processes = {123}
+        with self.assertRaisesRegex(up.UpgradeError, "app:keepassxc"):
+            self.post_install()
+        self.assertEqual(self.system.ran("stop"), [])
 
     def test_a_lease_refuses_but_a_pending_decision_does_not(self):
         PendingStore(self.run).save("k", "reason")
@@ -654,7 +846,30 @@ class ImportTest(unittest.TestCase):
             ]
             self.assertEqual(late, [], module)
 
-    def test_lock_held_neither_creates_nor_keeps_the_lock(self):
+    def test_lock_held_never_takes_the_lock(self):
+        # A daemon starting meanwhile would fail to take it.
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "lock"
+            path.touch()
+            with patch.object(fcntl, "flock") as flock:
+                self.assertFalse(up.lock_held(path))
+            flock.assert_not_called()
+            table = Path(root) / "locks"
+            info = path.stat()
+            key = (
+                f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:"
+                f"{info.st_ino}"
+            )
+            for line, held in (
+                (f"1: FLOCK  ADVISORY  WRITE 1 {key} 0 EOF", True),
+                (f"1: -> FLOCK  ADVISORY  WRITE 1 {key} 0 EOF", False),
+                (f"1: POSIX  ADVISORY  WRITE 1 {key} 0 EOF", False),
+                (f"1: FLOCK  ADVISORY  WRITE 1 {key}9 0 EOF", False),
+            ):
+                table.write_text(line + "\n")
+                self.assertEqual(up.lock_held(path, table=table), held, line)
+
+    def test_lock_held_sees_real_locks_and_creates_nothing(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "lock"
             self.assertFalse(up.lock_held(path))
