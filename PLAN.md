@@ -254,14 +254,14 @@ line and wait their turn.
     database record and no password, the second one's save replaces the
     first one's in the cloud (the first hub stays, diverged). Until
     then each profile sets `host`. In this order:
-    - *Guard*: implemented, not released (`hub-version.json`, rule in
+    - *Guard*: implemented, 0.8.0 (`hub-version.json`, rule in
       "Copy records", history chapter; `tests/test_host_identity.py`).
       Not the approved comparison with the runtime cache: each run saves
       the merged history there first, so that would detect it only once.
       Not detected: the first run after a reboot with a persistent hub.
       With a database record, two machines with one name can still stop
       at load as "two histories" (the message now names `host`).
-    - *Identity, alias, migration*: implemented, not released ("Hub
+    - *Identity, alias, migration*: implemented, 0.8.0 ("Hub
       identity", history chapter; `host_identity.py`). Migration adopts
       through `hub-version.json`, not the cached `hub:HOST` record: the
       cache holds other machines' records too. Code review and live
