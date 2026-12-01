@@ -390,6 +390,15 @@ def _build_parser() -> argparse.ArgumentParser:
                 metavar="HEX",
                 help="required SHA-256 of the wheel, from another source",
             )
+        elif name == "post-install":
+            # From upgrade: the triggers it stopped.
+            command_parser.add_argument(
+                "--start",
+                metavar="UNIT",
+                action="append",
+                default=[],
+                help=argparse.SUPPRESS,
+            )
         elif name == "completion":
             command_parser.add_argument(
                 "action", choices=("install",), help="what to do"
@@ -627,7 +636,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         try:
             config = load_config(args.config, profile=args.profile)
             if args.command == "post-install":
-                return post_install(config)
+                return post_install(config, start=args.start)
             return upgrade(
                 config,
                 args.version,

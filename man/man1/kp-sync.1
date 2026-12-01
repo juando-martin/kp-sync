@@ -767,7 +767,8 @@ that were running are started again; there is no automatic rollback
 .TP
 .B post\-install
 Refresh this profile's units (and its menu entries) and restart its
-daemon after an installation, starting only the enabled triggers. Run
+daemon after an installation, with the triggers that are active or
+enabled. Run
 by
 .BR upgrade ,
 or by hand after a manual pip or pipx upgrade; needs no network itself

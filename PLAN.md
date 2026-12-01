@@ -286,10 +286,11 @@ join this list as one line and wait their turn.
     uv environment with real pip and locks, a stand-in for PyPI and no
     units): refusals, upgrade, hand-over, rollback and SIGHUP while pip
     installs; then with a real daemon under a transient systemd unit:
-    asked, refusing on its lease, stopped and upgraded. Not live: unit
-    refresh, triggers and the restart through real units, real PyPI,
-    pipx. Code reviewed twice (20 findings, fixed; the second round's
-    fixes not reviewed again).
+    asked, refusing on its lease, stopped and upgraded; then with
+    transient socket, path, timer and service units: upgrade,
+    `post-install` alone, a failing hand-over and SIGHUP. Not live: the
+    installed production units, real PyPI, pipx. Code reviewed three
+    times (30 findings, fixed; the third round's fixes not reviewed).
 
 22. **Own KeePassXC client on PyNaCl.** Approved in principle
     2026-12-01, after 21; design not written. Replace

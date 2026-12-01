@@ -281,16 +281,19 @@ it sends nothing but the requests for its package. Steps:
    environment without pip are refused. A `VERSION` older than the first
    release with `post-install` is refused, naming the manual steps.
 2. **State.** Refuse, listing every reason together: pending decisions;
-   a hub saved since the last sync; any lease (applications, drives,
-   sessions, access); a `keydisk-up-*.pending` marker; another profile's
-   daemon running. A running daemon is asked; whether one runs is read
-   from `/proc/locks`, because connecting would start one and taking its
-   lock would make a starting one fail. Otherwise the cached status and
-   the unexpired leases on disk are used, with a lease per session
-   record and the daemon's check of a runtime hub that is the only copy. Applications are looked for
-   directly (units and processes): their leases exist only in the
-   daemon's memory. There is no `--force`: the user closes KeePassXC and
-   unplugs the drives.
+   a hub saved since the last sync, or a runtime hub that is the only
+   copy (checked from the files, also while a daemon runs); any lease
+   (applications, drives, sessions, access); a `keydisk-up-*.pending`
+   marker; another profile's daemon running. A running daemon is asked;
+   whether one runs is read from `/proc/locks`, because connecting would
+   start one and taking its lock would make a starting one fail.
+   Otherwise the cached status and the unexpired leases on disk are used,
+   with a lease per session record. Applications are looked for directly
+   (this profile's exact units, and processes): their leases exist only
+   in the daemon's memory. There is no `--force`: the user closes
+   KeePassXC and unplugs the drives. One upgrade or `post-install` runs
+   at a time, of any profile (`upgrade.lock` in the default runtime
+   directory; `--check` does not take it).
 3. **Package.** Download the wheel to a private runtime directory and
    compare its SHA-256 with PyPI's and, if given, `--sha256` (a hash
    from another source is the only check of origin: the file and PyPI's
@@ -302,42 +305,47 @@ it sends nothing but the requests for its package. Steps:
    with units, and this profile's daemon, without changing enablement.
    Take this profile's `daemon.lock`, `access-op.lock` and engine lock
    and the other profiles' daemon and engine locks, and repeat step 2
-   from the files. The
-   locks matter because a client that cannot start the socket unit
-   starts a private daemon; while they are held, launches and drive
-   events fail with an error instead of mixing two releases.
+   from the files. The locks matter because a client that cannot start
+   the socket unit starts a private daemon; while they are held, launches
+   and drive events fail with an error instead of mixing two releases.
 6. **Install.** `pip install` of the verified wheel with its
    dependencies, upgrading only what the release does not accept. The
    `keepassxc` extra is included when `[credentials.keepassxc]` is set.
    `pip check` must run and report nothing for kp-sync. pip runs in its
    own session and SIGINT, SIGHUP and SIGTERM are deferred until it ends,
    so closing the terminal cannot leave the package half replaced.
-7. **Hand over.** Release the locks, start the triggers that were
-   running (enabled or not: the new daemon must be given the socket
-   unit's socket) and run the new `post-install` by the same path as
-   this program, so units keep naming it.
+7. **Hand over.** Release the locks and run the new `post-install` by
+   the same path as this program, so units keep naming it, with the
+   triggers of this profile that were running (hidden `--start`). Then
+   start the other profiles' ones.
 
-If step 5 refuses or step 6 fails, the triggers that were running are
-started again, and the message gives the version now installed and, when that is the new
-one, the `post-install` command. There is
-no automatic rollback; `kp-sync upgrade OLD` is the rollback.
+If step 5 refuses, or step 6 or 7 fails, everything that was running is
+started again, the daemon included, and the message gives the version
+now installed and, when that is the new one, the `post-install` command.
+There is no automatic rollback; `kp-sync upgrade OLD` is the rollback.
 
 `kp-sync post-install` needs no network of its own and is also the step
-after a manual pip or pipx upgrade. It refuses on step 2's leases and applications, but
-the daemon may be running and neither a pending decision's own
-lease nor an unfinished session (its owner dead; the restarted daemon
-finds it again from its record) counts, so a release fixing either can
-be installed by hand. It
-rewrites the units only when this profile has
-them (otherwise it names `service install daemon`), and the desktop
-entries each only when it exists, is this profile's and was not disabled
-by the user; clears a start-limit failure
-left by a launch during step 5; restarts the daemon with the checks of
-`service restart`; starts the enabled triggers, leaving disabled ones
-alone; and reports the version, readiness, and other profiles' units
-that need their own `post-install`. The daemon's normal startup sync
-follows and contacts the endpoints. A second run changes nothing but the
-restart.
+after a manual pip or pipx upgrade; it does not require a virtual
+environment, only that the program the units would name is this release
+(not a checkout or an editable installation). It refuses on step 2's
+leases and applications, but the daemon may be running, and neither a
+pending decision's own lease nor an unfinished session (its owner dead;
+the restarted daemon finds it again from its record) counts, so a
+release fixing either can be installed by hand. It rewrites the units
+only when this profile has them (otherwise it names `service install
+daemon`), and each desktop entry only when it exists, is this profile's
+and was not disabled by the user; one that cannot be rewritten safely is
+reported and skipped. Then, with termination signals deferred, it stops
+the active triggers and the daemon; clears start-limit failures; starts
+the socket and hub path units (so that a changed socket takes effect and
+owns the control socket); starts the daemon with the readiness check of
+`service restart`; and starts the timer last, since that can synchronize
+at once. The triggers started are the active, the enabled and the
+`--start` ones; others stay stopped. A failure starts them, and a daemon
+that was running, again. It reports the version, readiness, and other
+profiles' units that need their own `post-install`. The daemon's normal
+startup sync follows and contacts the endpoints. A second run changes
+nothing but the restart.
 
 Outside both: configuration, udevmon, closing applications, the tests
 (`tools/releases.py test` stays) and `doctor --history`.

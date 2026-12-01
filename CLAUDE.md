@@ -24,7 +24,9 @@ requirements broken. `test vX.Y.Z --report FILE` tests an export and
 writes a report, reporting missing dependencies first. With `--pypi`,
 both take version `X.Y.Z` from PyPI's source package (checksum
 verified) instead of the Git repository; releases reach PyPI by pushing
-their tag to GitHub (`.github/workflows/release.yml`).
+their tag to GitHub (`.github/workflows/release.yml`). From 0.10.0
+machines update with `kp-sync upgrade`, which runs `post-install`
+("Upgrading an installation" in the configuration/commands chapter).
 Documentation tooling is optional (`docs`/`dev` extras). See DESIGN's
 Documentation and integration API section for PEP 257/Google docstrings
 and the provisional 0.x API policy. Build with
@@ -404,7 +406,9 @@ architecture chapter).
   not continuing authorization.
   Treat `status` as cached state, not proof of endpoint reachability.
   `doctor`, `history`, `sync`, `resolve`, `run` and hooks can contact real endpoints:
-  do not use them merely to validate a real configuration.
+  do not use them merely to validate a real configuration. So do
+  `upgrade` (also PyPI) and `post-install`, which restart the daemon:
+  they deploy to production and need approval each time.
   Never reset shared history or delete pending/recovery files to bypass a
   decision. Second-laptop attach/detach must not become main-laptop up/down.
 - Never write state, backups, temp copies or the key file to a machine's
