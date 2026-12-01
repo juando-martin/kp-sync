@@ -266,6 +266,8 @@ choices.json   conflict choices already made, reused if a merge is redone
 inflight.json  locally staged candidate versions awaiting consistent promotion
 foreign-copies.json  copies found to be another database (PLAN 17), by
                identity: their SHA-256 and root group UUIDs
+hub-version.json  the version this machine's hub held at its last local
+               sync (see "Copy records" in the history chapter)
 log            current-boot log (also sent to the journal / stderr)
 ```
 

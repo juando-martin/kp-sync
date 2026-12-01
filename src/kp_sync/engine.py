@@ -200,6 +200,8 @@ def _drive_copy_identity(identity: str) -> str:
 
 
 RECOVERED_PREFIX = "recovered:"
+# What this machine's hub last held, by this machine's own account.
+HUB_VERSION_FILE = "hub-version.json"
 RESOLVED_DISPLACED_LIMIT = 64
 
 
@@ -1074,6 +1076,9 @@ class SyncEngine:
             state_snapshot = (
                 state_path.read_bytes() if state_path.exists() else None
             )
+            # After the save: the cache keeps the merged record, so only
+            # the local file can tell them apart in every later run.
+            self._use_own_hub_version(state)
             write_race = self._load_write_race()
             if write_race is not None and not dry_run:
                 write_race = self._stage_write_race(state)
@@ -1128,6 +1133,8 @@ class SyncEngine:
                     raise PersistentHubMissing(
                         f"persistent hub is missing: {self.config.hub}"
                     )
+                if not dry_run:
+                    self._hub_version_path().unlink(missing_ok=True)
                 if (
                     state.copies.pop(self.hub_identity, None) is not None
                     and not dry_run
@@ -1509,6 +1516,14 @@ class SyncEngine:
                                 remote_hashes=previous.remote_hashes,
                             )
                     state.save(state_path)
+                    self._save_hub_version(
+                        candidate_sha,
+                        (
+                            item.identity
+                            for item in observations
+                            if item.sha256 == candidate_sha
+                        ),
+                    )
                     self._publish(state, temporary, observations)
                     self._finish_inflight_candidates(
                         self._completed_inflight_candidates(
@@ -1902,6 +1917,7 @@ class SyncEngine:
                         ),
                     )
             state.save(state_path)
+            self._save_hub_version(candidate_sha, copy_keys)
             self._publish(state, temporary, observations)
             self._finish_inflight_candidates(resolved_inflight)
             self._prune_cached_bases(state)
@@ -2154,6 +2170,84 @@ class SyncEngine:
         observations.append(
             Observation(endpoint.identity, endpoint, None, None, None, None)
         )
+
+    def _hub_version_path(self) -> Path:
+        return self.run_directory / HUB_VERSION_FILE
+
+    def _own_hub_version(self) -> str | None:
+        """Version this machine's hub held at its last local sync."""
+        path = self._hub_version_path()
+        try:
+            payload = json.loads(path.read_text())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            raise SyncError(f"cannot read {path.name}: {exc}") from exc
+        if not isinstance(payload, dict) or not all(
+            isinstance(payload.get(key), str)
+            for key in ("identity", "hub", "version")
+        ):
+            raise SyncError(f"{path.name} is malformed")
+        if payload["identity"] != self.hub_identity or payload["hub"] != str(
+            self.config.hub
+        ):
+            # Renamed or moved: it says nothing about this record.
+            return None
+        return payload["version"]
+
+    def _save_hub_version(self, version: str, identities) -> None:
+        if self.hub_identity in identities:
+            atomic_write(
+                self._hub_version_path(),
+                json.dumps(
+                    {
+                        "identity": self.hub_identity,
+                        "hub": str(self.config.hub),
+                        "version": version,
+                    },
+                    sort_keys=True,
+                )
+                + "\n",
+            )
+
+    def _use_own_hub_version(self, state: HistoryState) -> None:
+        """Never take another machine's record for this machine's hub.
+
+        Two machines with one ``host`` share a hub record. Comparing
+        this hub with the version the other one last held would let a
+        save made from an older version replace the newer ones.
+        """
+        own = self._own_hub_version()
+        record = state.copies.get(self.hub_identity)
+        if own is None or record is None or record.version == own:
+            return
+        from kp_sync.log import error
+
+        error(
+            f"{self.hub_identity} was recorded at version "
+            f"{record.version[:12]} by {record.host} "
+            f"({record.synced_at}), but this machine's hub last held "
+            f"{own[:12]}: another machine may use the same name; give "
+            "each machine's profile its own `host`"
+        )
+        if (
+            own in state.versions
+            and record.version in state.versions
+            and merge_base(own, record.version, state.versions) is not None
+        ):
+            state.copies[self.hub_identity] = replace(
+                record, version=own, sha256=own, remote_hashes={}
+            )
+            return
+        # The other machine pruned what connected them (its record was
+        # the only one of both hubs): an unknown copy, never promoted.
+        # Without a common ancestor the version left in the cache could
+        # not be merged either; drop it unless something refers to it.
+        del state.copies[self.hub_identity]
+        if not any(
+            item.version == own for item in state.copies.values()
+        ) and not any(own in item.parents for item in state.versions.values()):
+            state.versions.pop(own, None)
 
     def _foreign_copies_path(self) -> Path:
         return self.run_directory / "foreign-copies.json"

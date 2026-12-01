@@ -48,7 +48,11 @@ from kp_sync.drives import (
     pending_attach_path,
     register_drive,
 )
-from kp_sync.engine import SyncEngine, endpoints_from_config
+from kp_sync.engine import (
+    HUB_VERSION_FILE,
+    SyncEngine,
+    endpoints_from_config,
+)
 from kp_sync.endpoints.base import EndpointChanged
 from kp_sync.endpoints.file import _fsync_directory, _rename_noreplace
 from kp_sync import log
@@ -1493,6 +1497,7 @@ class Controller:
             "last-sync.json",
             "pending.json",
             "choices.json",
+            HUB_VERSION_FILE,
         ):
             path = self.directory / name
             if path.is_symlink():

@@ -246,20 +246,21 @@ line and wait their turn.
     (`dummy_hcd` and the mass-storage gadget, root) would cover the
     whole chain; its feasibility is unchecked. Small to medium.
 
-19. **Stable host identity.** Design proposed 2026-12-01, not approved.
+19. **Stable host identity.** Approved 2026-12-01; guard first.
     Problem: a hub's record is `hub:HOST`, and `host` defaults to the
     hostname, which can change or be shared. Synthetic tests: renamed
     with unsynced edits, the hub is unknown (pending, kept); two
     machines with one name stop at load as "two histories", or, with no
     database record and no password, the second one's save replaces the
     first one's in the cloud (the first hub stays, diverged). Until
-    then each profile sets `host`. Proposal, in this order:
-    - *Guard* (alone prevents the overwrite): only a machine's own runs
-      write its hub's record, so a merged hub record that differs from
-      the runtime cache's means another machine uses that identity. The
-      hub is then unknown (never promoted), with an error naming it. No
-      cache (reboot with a persistent hub): not detected. Prototype: the
-      overwrite became a pending decision; no sync test changed.
+    then each profile sets `host`. In this order:
+    - *Guard*: implemented, not released (`hub-version.json`, rule in
+      "Copy records", history chapter; `tests/test_host_identity.py`).
+      Not the approved comparison with the runtime cache: each run saves
+      the merged history there first, so that would detect it only once.
+      Not detected: the first run after a reboot with a persistent hub.
+      With a database record, two machines with one name can still stop
+      at load as "two histories" (the message now names `host`).
     - *Identity*: `hub:ID`, ID = 16 hex digits of an HMAC-SHA256 keyed
       by `/etc/machine-id` (never published itself) over the hub's
       absolute path. Nothing to configure or store; a copied profile,

@@ -879,6 +879,11 @@ def _refuse_split_histories(
                 f"of one database (root group {left.database.root_uuid}): "
                 "remove the wrong one (for example a folder named by "
                 "mistake) before syncing again"
+                + (
+                    "; or another machine uses this machine's `host`"
+                    if "runtime cache" in (left_name, right_name)
+                    else ""
+                )
             )
 
 

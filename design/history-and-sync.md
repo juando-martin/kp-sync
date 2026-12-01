@@ -316,7 +316,17 @@ Rules:
   endpoint names, drive UUIDs, host names), never secrets or the key file.
 - Copy records are keyed by the copy, not by the machine (`hub:HOST` for
   hubs), so several machines share one store and each sees what the others
-  did to the cloud and to every pendrive.
+  did to the cloud and to every pendrive. A machine's hub is compared only
+  with the version it held at its own last sync (PLAN 19's guard): the
+  runtime file `hub-version.json` (identity, hub path, version), written
+  after the history and removed with a missing runtime hub. A shared
+  record naming another version was written by another machine with the
+  same `host`: an error says so and the local version is the base, or,
+  when the two have no common ancestor, the hub is an unknown copy (never
+  promoted). It is a file of its own because every run first saves the
+  merged history, with the other machine's record, in the cache. Without
+  it (the first run after a reboot with a persistent hub) the shared
+  record is used.
 - Phones and other Drive clients see the `kp-sync/` folder but ignore it.
 
 ## Explicit base cleanup

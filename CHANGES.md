@@ -15,6 +15,12 @@ hold the details; design decisions live in the `design/` chapters.
   record is learned "at the next commit". It is learned at the next
   commit made with the password, which an ordinary save is not; they
   now say so.
+- Two machines with the same `host` (by default the hostname) and no
+  password cached: the second one's save could replace the first one's
+  in the cloud. Each machine now remembers the version its hub held at
+  its own last sync, reports the shared name and merges. Not detected
+  in the first run after a reboot with `hub_persistent`: give each
+  machine's profile its own `host`.
 
 ## 0.7.2 (2026-11-30)
 
