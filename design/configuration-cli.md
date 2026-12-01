@@ -263,6 +263,68 @@ Global options: `--config`, `--profile`, `--ui`, `--no-wait`,
 `--no-daemon`, `--verbose` / `--debug` (message levels are defined under
 Logging in the architecture chapter).
 
+### Upgrading an installation (planned, PLAN 21)
+
+Two commands, so that everything after the installation runs the new
+release's code. Neither is ever run by the daemon, a timer or a hook.
+
+`kp-sync upgrade [VERSION] [--check] [--yes] [--sha256 HEX]` installs a
+release from PyPI (default: the newest final, not yanked one).
+`--check` prints the installed and the available version and what would
+refuse the upgrade, and changes nothing. Only `upgrade` contacts PyPI;
+it sends nothing but the requests for its package. Steps:
+
+1. **Environment.** The running kp-sync must be an ordinary installation
+   in its own interpreter's environment: an editable install, a checkout
+   (the imported package is not the installed distribution's) and an
+   environment without pip are refused. A `VERSION` older than the first
+   release with `post-install` is refused, naming the manual steps.
+2. **State.** Refuse, listing every reason together: pending decisions;
+   a hub saved since the last sync; any lease (applications, drives,
+   sessions, access); a `keydisk-up-*.pending` marker; another profile's
+   daemon running. The daemon is asked without activating it; when it
+   does not run, the cached status is used. There is no `--force`: the
+   user closes KeePassXC and unplugs the drives.
+3. **Package.** Download the wheel to a private runtime directory and
+   compare its SHA-256 with PyPI's and, if given, `--sha256` (a hash
+   from another source is the only check of origin: the file and PyPI's
+   hash come from one place). `pip install --dry-run` then checks that
+   the dependencies resolve. Nothing has changed so far.
+4. **Confirmation.** Show the versions and the packages to install, and
+   ask; without a terminal, `--yes` is required.
+5. **Stop.** Stop the profile's triggers, the idle-sync client and the
+   daemon as `service disable --now` does but without changing
+   enablement, then take `daemon.lock`, `access-op.lock` and the engine
+   lock, in the daemon's order, and repeat step 2 from the files. The
+   locks matter because a client that cannot start the socket unit
+   starts a private daemon; while they are held, launches and drive
+   events fail with an error instead of mixing two releases.
+6. **Install.** `pip install` of the verified wheel with its
+   dependencies, upgrading only what the release does not accept. The
+   `keepassxc` extra is included when `[credentials.keepassxc]` is set.
+   `pip check` must report nothing for kp-sync.
+7. **Hand over.** Release the locks and run the new `post-install` by
+   the same path as this program, so units keep naming it.
+
+If step 5 refuses or step 6 fails, the triggers that were running are
+started again, and the message gives the version now installed. There is
+no automatic rollback; `kp-sync upgrade OLD` is the rollback.
+
+`kp-sync post-install` needs no network of its own and is also the step
+after a manual pip or pipx upgrade. It refuses on step 2's leases, except
+that the daemon may be running. It rewrites the units only when this profile has
+them (otherwise it names `service install daemon`), and the desktop
+entries only when they are this profile's; clears a start-limit failure
+left by a launch during step 5; restarts the daemon with the checks of
+`service restart`; starts the enabled triggers, leaving disabled ones
+alone; and reports the version, readiness, and other profiles' units
+that need their own `post-install`. The daemon's normal startup sync
+follows and contacts the endpoints. A second run changes nothing but the
+restart.
+
+Outside both: configuration, udevmon, closing applications, the tests
+(`tools/releases.py test` stays) and `doctor --history`.
+
 ### Explicit maintenance commands
 
 `cleanup` previews obsolete base files across attached configured baseline

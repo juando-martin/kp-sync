@@ -64,7 +64,7 @@ it is handled.
 | Component | Decision |
 |---|---|
 | `linux-keyctl`, `udevmon` | `linux-keyctl` is a Python dependency (the kernel keyring); `udevmon` is a separately installed tool (`pipx install udevmon`, not a dependency or extra: kp-sync only runs its commands and reads their `--json` output, never its files; see "How kp-sync uses udevmon" under Integration points), 0.7.0+ for kp-sync's drop-in (`config.d/50-kp-sync.toml`), 0.9.0+ for the commands that edit or inspect it; both are on PyPI |
-| daemon | `kp-sync daemon` as a systemd user service with socket activation and a path unit on the hub; `kp-sync service install daemon --desktop` writes units and desktop entries, then `service enable daemon --now` enables/starts triggers |
+| daemon | `kp-sync daemon` as a systemd user service with socket activation and a path unit on the hub; `kp-sync service install daemon --desktop` writes units and desktop entries, then `service enable daemon --now` enables/starts triggers; upgrades: "Upgrading an installation" in the configuration/commands chapter (planned) |
 | merge | 3-way engine and review model in `kp_sync/merge.py` (pykeepass), reusing field diff, masking and conflict prompts of `kdbx-merge-review`; review is presented through `kp_sync/ui/`, in a small tkinter window or the terminal |
 | `kdbx-url-sync` | stays in `keepass-attr`, not part of this project |
 | `kp-access` | stays a separate package and needs **no change**: its existing `file-ops` feature already provides uploads; `kp-sync access-op` is its `--file-op-cmd` |

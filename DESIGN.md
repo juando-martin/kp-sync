@@ -59,6 +59,7 @@ This is a navigation aid, not a second specification of the rules.
 | UI, applications or credentials | Interaction, lifecycle, configuration/commands, testing |
 | Configuration or CLI changes | Configuration/commands and the chapter owning the affected behavior |
 | Packaging, documentation or API work | Development, packaging decisions, affected contracts |
+| Upgrading an installation | Configuration/commands (upgrading), packaging decisions, lifecycle, testing |
 
 ## Maintaining this design
 

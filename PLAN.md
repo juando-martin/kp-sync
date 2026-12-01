@@ -41,10 +41,10 @@ for implementation until its design decisions are recorded in the
 owning `design/` chapter and the owner agrees. Numbers stay stable,
 since design chapters refer to them; released items keep one line.
 
-Order of work (owner, 2026-11-20): one implementation item at a time.
-First release what `main` holds, then 16, 17 and 18; later 2, 4, 12
-and the lineage marker (end of 17). New ideas join this list as one
-line and wait their turn.
+Order of work (owner, 2026-12-01): one implementation item at a time.
+21, then 22, released together; then the module reviews (REVIEW.md);
+then 18; later 2, 4, 12 and the lineage marker (end of 17). New ideas
+join this list as one line and wait their turn.
 
 1. **Cloud staleness warnings.** Released in 0.4.0 (`cloud_contact.py`,
    the launch dialog, `cloud_warning_hours`; Lifecycle).
@@ -278,6 +278,20 @@ line and wait their turn.
     belongs both to the user and to the history, without a download.
     Code review and live check done (2026-12-01; not live: daemon,
     KeePassXC lookup).
+
+21. **`kp-sync upgrade` and `post-install`.** Approved in principle
+    2026-12-01; design awaiting the owner's review, nothing implemented
+    ("Upgrading an installation", configuration/commands chapter).
+    Install a release from PyPI with the daemon stopped, then refresh
+    and restart through the new version. Medium.
+
+22. **Own KeePassXC client on PyNaCl.** Approved in principle
+    2026-12-01, after 21; design not written. Replace
+    `keepassxc-proxy-client` 0.1.7, whose framing, nonce check and
+    timeouts `keepassxc.py` already overrides. Adapt (not depend on) the
+    client of the same owner's sesscred; keep the pairing file, the
+    database hash check on every reply, the limit on the whole
+    transaction and the 1 MiB reply bound; add `SO_PEERCRED`. Small.
 
 ## Deferred and supervised work
 
