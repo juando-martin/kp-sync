@@ -13,6 +13,11 @@ hold the details; design decisions live in the `design/` chapters.
   unsynced or in use. `post-install` alone completes a manual pip or
   pipx upgrade.
 
+### Fixed
+
+- The release tool's `install` no longer enables or recreates a
+  KeePassXC autostart or menu entry that you disabled or removed.
+
 ## 0.9.0 (2026-12-01)
 
 ### Fixed

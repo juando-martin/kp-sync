@@ -266,12 +266,13 @@ class InstallTest(unittest.TestCase):
         unit.parent.mkdir(parents=True)
         unit.write_text("[Service]\n")
         if desktop:
-            entry = (
-                self.home
-                / ".local/share/applications/org.keepassxc.KeePassXC.desktop"
-            )
-            entry.parent.mkdir(parents=True)
-            entry.write_text("Exec=kp-sync --profile beta run\n")
+            for name in (
+                ".local/share/applications/org.keepassxc.KeePassXC.desktop",
+                ".config/autostart/kp-sync-keepassxc.desktop",
+            ):
+                entry = self.home / name
+                entry.parent.mkdir(parents=True)
+                entry.write_text("Exec=kp-sync --profile beta run\n")
 
     def test_install_refreshes_units_with_desktop_and_restarts(self):
         self.installed_units(desktop=True)
@@ -299,6 +300,34 @@ class InstallTest(unittest.TestCase):
         )
         self.assertFalse(self.exported[0].exists())
         self.assertIn("installed kp-sync 1.2.4", done[0])
+
+    def test_install_leaves_removed_or_disabled_desktop_entries(self):
+        self.installed_units(desktop=True)
+        own = "Exec=kp-sync --profile beta run\n"
+        for name in (
+            ".config/autostart/kp-sync-keepassxc.desktop",
+            ".local/share/applications/org.keepassxc.KeePassXC.desktop",
+        ):
+            for text in (
+                None,
+                own + "X-GNOME-Autostart-enabled=false\n",
+                own + "Hidden = true\n",
+                own.replace("beta", "other"),
+            ):
+                with self.subTest(text, entry=name):
+                    entry = self.home / name
+                    if text is None:
+                        entry.unlink()
+                    else:
+                        entry.write_text(text)
+                    self.calls.clear()
+                    done = self.install()
+                    self.assertEqual(self.calls[2][-2:], ["install", "daemon"])
+                    self.assertIn("desktop entries left as they are", done)
+            (self.home / name).write_text(own)
+        self.calls.clear()
+        self.install()
+        self.assertIn("--desktop", self.calls[2])
 
     def test_install_prefers_the_local_bin_link_and_can_skip_restart(self):
         self.installed_units(desktop=False)

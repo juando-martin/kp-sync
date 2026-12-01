@@ -340,6 +340,19 @@ def _profile_args(profile: str) -> list[str]:
     return ["--profile", profile] if profile else []
 
 
+def _own_entry(entry: Path, profile: str) -> bool:
+    """Whether a desktop entry is this profile's and not disabled."""
+    if not entry.is_file():
+        return False
+    text = entry.read_text(encoding="utf-8")
+    settings = {line.replace(" ", "").casefold() for line in text.splitlines()}
+    if settings & {"hidden=true", "x-gnome-autostart-enabled=false"}:
+        return False
+    if profile:
+        return f"--profile {profile} " in text
+    return "--profile " not in text
+
+
 def install(
     tag: str,
     *,
@@ -409,15 +422,17 @@ def install(
             "install daemon --desktop' and 'service enable daemon --now'"
         )
         return done
-    entry = (
-        home / ".local" / "share" / "applications"
-    ) / "org.keepassxc.KeePassXC.desktop"
-    text = entry.read_text(encoding="utf-8") if entry.exists() else None
-    desktop = text is not None and (
-        f"--profile {profile} " in text
-        if profile
-        else "--profile " not in text
+    # --desktop writes both entries: only when that brings back neither
+    # one the user removed nor one they disabled or gave away.
+    desktop = all(
+        _own_entry(home / entry, profile)
+        for entry in (
+            ".local/share/applications/org.keepassxc.KeePassXC.desktop",
+            ".config/autostart/kp-sync-keepassxc.desktop",
+        )
     )
+    if not desktop:
+        done.append("desktop entries left as they are")
     for action in ["install"] + (["restart"] if restart else []):
         argv = [command, *_profile_args(profile), "service", action, "daemon"]
         if action == "install" and desktop:
