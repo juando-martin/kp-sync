@@ -1,6 +1,8 @@
 # Style, tests and the strict documentation build on every push and pull
 # request. Tests needing bwrap or sshd skip on the runner; udevmon is
-# installed for its contract tests only. Tests run with a
+# installed for its contract tests only. The test jobs install no gui
+# extra, as most installations; the qt job runs the Qt tests offscreen
+# with it and fails if any of them skips. Tests run with a
 # private TMPDIR: installs refuse paths below a group- or world-writable
 # directory such as /tmp, as they must on a real machine.
 name: CI
@@ -54,3 +56,40 @@ jobs:
         run: python tools/run_tests.py
       - name: Documentation
         run: python tools/docs.py build --output "$RUNNER_TEMP/html"
+
+  qt:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest and the newest supported Python.
+        python-version: ["3.11", "3.13"]
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Private temporary directory
+        run: |
+          mkdir -p -m 700 "$HOME/kp-sync-tmp"
+          echo "TMPDIR=$HOME/kp-sync-tmp" >> "$GITHUB_ENV"
+      - name: Libraries for Qt's offscreen platform
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 \
+            libfontconfig1 libdbus-1-3
+      - name: Install with the gui extra
+        run: python -m pip install -e '.[gui,dev]'
+      - name: Qt tests (none may skip)
+        # The screenshot test runs too: its pictures stay on the runner.
+        run: |
+          export KP_SYNC_GUI_SHOTS="$RUNNER_TEMP/gui-shots"
+          python -m unittest -v tests.test_gui tests.test_ui_qt \
+            2>&1 | tee "$RUNNER_TEMP/qt-tests.log"
+          test "${PIPESTATUS[0]}" -eq 0
+          if grep -E '\.\.\. skipped' "$RUNNER_TEMP/qt-tests.log"; then
+            echo "Qt tests skipped: PySide6 or a library is missing" >&2
+            exit 1
+          fi
