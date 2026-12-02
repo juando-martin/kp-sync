@@ -47,7 +47,10 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   profile's runtime directory; a second start connects to the first's
   private local socket `gui.sock` beside it, which shows the window,
   and exits. Its settings (window size, last page, per profile) go to
-  `$XDG_CONFIG_HOME/kp-sync/gui.ini`, never anything secret.
+  `$XDG_CONFIG_HOME/kp-sync/gui.ini`, never anything secret. Its menu
+  entry is a template, `examples/kp-sync-gui.desktop`, that the user
+  copies with the profile filled in; kp-sync installs no entry for it
+  (and tests never install one).
 - Pages read `gui/model.py`'s snapshot, in a thread, one reading at a
   time: the running daemon's `status` answer (never activating one), or
   the cached status `kp-sync status` reads without a daemon. A reading

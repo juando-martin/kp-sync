@@ -178,9 +178,10 @@ one instance per profile, the window (category list, toolbar,
 Drives (Safely remove = daemon `eject`, confirmed), Pending decisions
 (Resolve now), Password (cached or not, Forget) and Activity pages
 (daemon events), Sync now, Open KeePassXC, the tray icon with its
-state and menu, and the Qt shutdown rescue question (zenity as its
-fallback). Left: the desktop entry (installed only on request), the
-owner's look on a real display.
+state and menu, the Qt shutdown rescue question (zenity as its
+fallback), and the menu entry template `examples/kp-sync-gui.desktop`
+(copied by hand; nothing installs it). Left: the owner's look on a
+real display (owner gate).
 
 ### G4. Wizards
 

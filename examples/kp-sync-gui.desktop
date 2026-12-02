@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Juan Domingo Martín
+# Menu entry for kp-sync's window (needs the gui extra). Install it only
+# if you want it, for your profile:
+#   sed 's/PROFILE/your-profile/' kp-sync-gui.desktop \
+#     > ~/.local/share/applications/kp-sync-gui.desktop
+# For the default profile, drop "--profile PROFILE" from Exec.
+[Desktop Entry]
+Type=Application
+Name=KeePass sync
+Comment=Synchronization status, drives and pending decisions
+Exec=kp-sync --profile PROFILE gui
+Icon=keepassxc
+Terminal=false
+Categories=Utility;Security;
+StartupWMClass=kp-sync

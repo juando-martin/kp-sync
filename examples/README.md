@@ -47,6 +47,9 @@ The `rclone-config` helper and its drop-in (`udevmon.toml.example`, to
 ## Other files
 
 - [keepass](keepass): `~/bin/keepass` wrapper around `kp-sync run`.
+- [kp-sync-gui.desktop](kp-sync-gui.desktop): a menu entry for
+  `kp-sync gui`, copied by hand to `~/.local/share/applications/` with
+  the profile filled in; nothing installs it for you.
 
 ## Setting up another machine
 
