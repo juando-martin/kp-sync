@@ -524,3 +524,31 @@ class Wizards:
             ),
             parent,
         )
+
+
+class AnotherMachineDialog(QDialog):
+    """The steps to set up another machine; read and copy only."""
+
+    def __init__(self, profile: str | None = None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Set up another machine"))
+        layout = QVBoxLayout(self)
+        self.view = _text()
+        self.view.setAccessibleName(tr("Steps"))
+        from kp_sync.gui.model import another_machine_text, guide_url
+
+        self.view.setPlainText(another_machine_text(profile, guide_url()))
+        layout.addWidget(self.view)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        self.copy = buttons.addButton(
+            tr("Copy"), QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self.copy.clicked.connect(self.copy_text)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.resize(640, 420)
+
+    def copy_text(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.clipboard().setText(self.view.toPlainText())

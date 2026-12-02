@@ -278,3 +278,53 @@ def describe_event(
             else:
                 lines.append(f"{count} decisions are waiting")
     return lines
+
+
+def guide_url() -> str | None:
+    """The "Setting up another machine" guide, from the package's
+    ``Source`` URL (``None`` when the metadata has none)."""
+    from importlib import metadata
+
+    try:
+        urls = metadata.metadata("kp-sync").get_all("Project-URL") or []
+    except metadata.PackageNotFoundError:
+        return None
+    for entry in urls:
+        label, _, url = entry.partition(",")
+        if label.strip() == "Source" and url.strip().startswith("https://"):
+            return (
+                url.strip().rstrip("/")
+                + "/blob/main/examples/README.md#setting-up-another-machine"
+            )
+    return None
+
+
+def another_machine_text(profile: str | None, url: str | None) -> str:
+    """The steps, as text to read and copy; it runs nothing."""
+    host = "HOST"
+    lines = [
+        "On the other machine, with its owner's approval there; nothing "
+        "here moves or overwrites a database:",
+        "",
+        "1. Install kp-sync from PyPI with the release's own tool (the "
+        'guide\'s "Updating a machine from PyPI"), with the gui extra '
+        "for this window.",
+        f"2. See the plan: kp-sync setup {host} --dry-run",
+        "   (--drive MOUNT=NAME for each plugged key drive, --alias kps)",
+        f"3. Apply it: kp-sync setup {host}",
+        "   It writes the profile from your answers, installs the "
+        "daemon and syncs, stopping at the first step that fails.",
+        "4. Install udevmon 0.9.0 or later yourself and start it, then "
+        f"check everything: kp-sync --profile {host} doctor",
+        "",
+        "The other machine joins through the cloud and the key drives; "
+        "this machine needs no change.",
+    ]
+    if profile:
+        lines += [
+            "",
+            f"Profiles are named after their host; this one is {profile}.",
+        ]
+    if url:
+        lines += ["", f"The full guide: {url}"]
+    return "\n".join(lines)

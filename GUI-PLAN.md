@@ -155,14 +155,12 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
   remote; database creation by KeePassXC (open it and wait for the
   file; decided in G0: no password handling of ours);
   first sync; `history --record-database`. Built on `setup`.
-- New key drive: insert, pick from the plugged-in drives, role, show
-  the udevmon drop-in that will be written, run `drive-setup`, first
-  sync. Retire as preview → confirm.
 - Done on `gui-g4-wizards`: the new key drive wizard and the retire
   dialog (Drives page), through `gui/commands.py` (the CLI's own
   commands and `--json` previews; see the GUI chapter's "Wizards"),
-  and the SSH sessions page (named sessions' start/stop and the
-  running sessions with their key expiry).
+  the SSH sessions page (named sessions' start/stop and the running
+  sessions with their key expiry) and the "Set up another machine"
+  steps (Machines page).
 - SSH sessions, still to do: revoking a live session's key, the
   `doctor --self-test` session check and `retire-session`; ad hoc
   targets stay in the terminal (`kp-sync session`), since their login
@@ -174,7 +172,7 @@ History graph and restore browser (needs PLAN 2's diff), doctor with
 safe local fixes, services, journal viewer, maintenance previews,
 upgrade with live refusal reasons, credentials (cache, KeePassXC
 pairing), sessions and kp-access leases, settings forms, profile
-switching, the "set up another machine" helper.
+switching.
 
 ### G6. Packaging and release
 

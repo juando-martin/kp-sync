@@ -24,7 +24,8 @@ hold the details; design decisions live in the `design/` chapters.
   `drive-setup`) and a dialog retires one (preview, then `drive-retire
   --confirm`).
 - The window's SSH sessions page starts and stops the named sessions
-  and shows the running ones with their key expiry.
+  and shows the running ones with their key expiry; the machines page
+  shows the steps to set up another machine.
 - `examples/kp-sync-gui.desktop`: a menu entry for the window, to copy
   by hand with your profile filled in.
 - With the Qt dialogs, the shutdown question offering to save an

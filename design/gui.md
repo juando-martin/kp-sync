@@ -254,6 +254,10 @@ command printed is shown.
   keys, an agent or the desktop's askpass helper; the window never asks
   for a password, and a login that needs typing goes through
   `kp-sync session TARGET` in a terminal.
+- **Set up another machine** (Machines page): the steps as text to
+  read and copy (install from PyPI, `kp-sync setup HOST --dry-run`, then
+  `setup`, udevmon, `doctor`) with a link to the guide built from the
+  package's `Source` URL; it runs nothing.
 
 ## Pages, wizards and what they call
 

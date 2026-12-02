@@ -438,6 +438,11 @@ class MachinesPage(Page):
             ]
         )
         self.layout_.addWidget(self.table)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.another = QPushButton(tr("Set up another machine..."))
+        row.addWidget(self.another)
+        self.layout_.addLayout(row)
 
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
         self.table.fill(
@@ -850,10 +855,11 @@ class MainWindow(QMainWindow):
         self._forget = forget
         self.wizards = wizards
         self.dialogs: list = []
+        self.machines = MachinesPage()
         self.pages: list[Page] = [
             StatusPage(),
             CopiesPage(),
-            MachinesPage(),
+            self.machines,
             self.drives,
             self.sessions,
             self.decisions,
@@ -928,6 +934,7 @@ class MainWindow(QMainWindow):
         self.remove_action.triggered.connect(self.remove_from_tray)
         self.password.forget.clicked.connect(self.forget_passwords)
         self.drives.new_drive.clicked.connect(self.open_drive_wizard)
+        self.machines.another.clicked.connect(self.open_another_machine)
         self.drives.retire.clicked.connect(
             lambda: self.open_retire(self.drives.selected())
         )
@@ -1074,6 +1081,11 @@ class MainWindow(QMainWindow):
 
         dialog.finished.connect(closed)
         dialog.show()
+
+    def open_another_machine(self) -> None:
+        from kp_sync.gui.wizards import AnotherMachineDialog
+
+        self._keep(AnotherMachineDialog(self.profile, self))
 
     def open_drive_wizard(self) -> None:
         if self.wizards is None:

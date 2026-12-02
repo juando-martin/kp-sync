@@ -707,6 +707,10 @@ class DrivesPageWizardsTest(QtCase):
         self.assertEqual(
             opened, ["wizard", ("retire", "SERIAL1:0000-0001"), "asked"]
         )
+        from kp_sync.gui.wizards import AnotherMachineDialog
+
+        window.machines.another.click()
+        self.assertIsInstance(window.dialogs[-1], AnotherMachineDialog)
         for dialog in list(window.dialogs):
             dialog.reject()
         self.assertEqual(window.dialogs, [])
@@ -749,3 +753,46 @@ class WizardScreenshotTest(QtCase):
         wizard.grab().save(str(directory / "wizard-drive-4-done.png"))
         retire = RetireDialogTest.dialog(case)
         retire.grab().save(str(directory / "retire-preview.png"))
+
+
+class AnotherMachineTextTest(unittest.TestCase):
+    def test_steps_and_guide(self):
+        from email.message import Message
+
+        from kp_sync.gui import model as wizards_text
+
+        text = wizards_text.another_machine_text("alpha", "https://x/guide")
+        self.assertIn("kp-sync setup HOST --dry-run", text)
+        self.assertIn("this one is alpha", text)
+        self.assertIn("The full guide: https://x/guide", text)
+        self.assertNotIn(
+            "guide:", wizards_text.another_machine_text(None, None)
+        )
+        metadata = Message()
+        metadata["Project-URL"] = "Homepage, https://example.org/kp"
+        metadata["Project-URL"] = "Source, https://example.org/src/"
+        with patch("importlib.metadata.metadata", return_value=metadata):
+            self.assertEqual(
+                wizards_text.guide_url(),
+                "https://example.org/src/blob/main/examples/README.md"
+                "#setting-up-another-machine",
+            )
+        metadata = Message()
+        metadata["Project-URL"] = "Source, http://plain.example/src"
+        with patch("importlib.metadata.metadata", return_value=metadata):
+            self.assertIsNone(wizards_text.guide_url())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class AnotherMachineDialogTest(QtCase):
+    def test_read_and_copy_only(self):
+        from PySide6.QtWidgets import QApplication
+
+        from kp_sync.gui.wizards import AnotherMachineDialog
+
+        with patch("subprocess.run", side_effect=AssertionError("ran")):
+            dialog = AnotherMachineDialog("alpha")
+            self.addCleanup(dialog.deleteLater)
+            self.assertTrue(dialog.view.isReadOnly())
+            dialog.copy.click()
+        self.assertIn("kp-sync setup HOST", QApplication.clipboard().text())
