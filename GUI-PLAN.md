@@ -166,20 +166,12 @@ Work in this order, one branch each (`rel12-...`), merged into local
 `main` with the owner's approval, never pushed. Run the checks of
 "Rules for these phases" before each commit.
 
-1. **Preview documentation.** CHANGES (Unreleased) opens its GUI
-   items with one line: the window is a preview, the CLI stays the
-   reference for what it does not do yet; the man page's `gui`
-   section says the same and lists the pages that exist; README gets
-   a short "Graphical window (preview)" paragraph with
-   `pip install 'kp-sync[gui]'` and the menu entry template;
-   `examples/README.md`'s "Setting up another machine" mentions the
-   extra as optional. `python tools/docs.py build` must stay clean.
-2. **Live session with the owner** (G4 item 2 below). Prepare a
+1. **Live session with the owner** (G4 item 2 below). Prepare a
    checklist file (Git-ignored, in the runtime directory) with each
    step and the command to verify it; run it only with the owner at
    the display; record the results in the local notes. Fix what it
    finds on a branch, then repeat only the failed steps.
-3. **Release candidate (owner gates).** With the owner's go:
+2. **Release candidate (owner gates).** With the owner's go:
    `python tools/releases.py release 0.12.0 "GUI preview, rescue fix"
    --full-tests` on clean `main` (it bumps, writes the CHANGES
    section, commits and tags), then `python tools/releases.py test

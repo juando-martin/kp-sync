@@ -421,8 +421,10 @@ ask to pair again.
 .B gui
 Open the profile's main window (needs the
 .B gui
-extra, PySide6): a list of pages on the left (status, copies,
-machines, drives, pending decisions, password, activity) showing the
+extra, PySide6). The window is a preview: the command-line interface
+remains the reference for behavior and operations it does not provide
+yet. Its pages are status, copies, machines, drives, SSH sessions,
+daemon, pending decisions, password and activity. It shows the
 same cached state as
 .BR status ,
 read again every ten seconds, on

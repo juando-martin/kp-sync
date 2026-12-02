@@ -12,6 +12,9 @@ hold the details; design decisions live in the `design/` chapters.
 - `kp-sync upgrade` keeps the installed `gui` and `keepassxc` extras.
   The preview and confirmation name the extras; an extra is not added
   unless its packages are already installed or configured.
+- The graphical window is a preview. The command-line interface remains
+  the reference for behavior and operations that the window does not
+  provide yet.
 - For the coming graphical client: the daemon streams state changes to
   a `subscribe` request (an older daemon refuses it), and its status
   says whether a sync is running.
