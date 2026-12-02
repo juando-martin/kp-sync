@@ -303,6 +303,13 @@ join this list as one line and wait their turn.
     first one must confirm that 2.6.6 and 2.7.10 name the database
     (`hash`) in every encrypted reply, which the client now requires.
 
+23. **Qt GUI client.** Proposed 2026-12-02, not approved for
+    implementation; not yet placed in the order of work. Architecture
+    and toolkit chosen by the owner (a PySide6 client using the daemon
+    socket and the in-process commands; KeePassXC's look); the Qt
+    conflict review replaces the tkinter one. Route, decisions and
+    phases G0-G6 in [GUI-PLAN.md](GUI-PLAN.md). Large.
+
 ## Deferred and supervised work
 
 - Old-script retirement on `alpha`: compare feature parity, then obtain

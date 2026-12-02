@@ -8,6 +8,7 @@ machines, test profile and approval boundaries); read it when present.
 
 `DESIGN.md` is the authoritative design index for the `design/`
 chapters; `PLAN.md` owns implementation and acceptance status;
+`GUI-PLAN.md` is the phase-by-phase route for PLAN 23 (the Qt GUI);
 `REVIEW.md` retains useful review lessons and lists open code-review
 findings (remove each entry when it is fixed or rejected); `CHANGES.md`
 records user-visible changes per release. A release bumps
