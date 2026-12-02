@@ -3,6 +3,16 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Added
+
+- `--json` for `history`, `doctor`, `drive-setup --dry-run` and the
+  `drive-retire` preview (keys in kp-sync(1), JSON OUTPUT).
+- For the coming graphical client: the daemon streams state changes to
+  a `subscribe` request (an older daemon refuses it), and its status
+  says whether a sync is running.
+
 ## 0.11.0 (2026-12-02)
 
 ### Added
@@ -15,11 +25,6 @@ hold the details; design decisions live in the `design/` chapters.
 - With the Qt dialogs, the window shown while a desktop sync runs is a
   Qt one too (zenity's without PySide6). As before, **Hide** closes
   only the window; it also closes if the daemon stops unexpectedly.
-- `--json` for `history`, `doctor`, `drive-setup --dry-run` and the
-  `drive-retire` preview (keys in kp-sync(1), JSON OUTPUT).
-- For the coming graphical client: the daemon streams state changes to
-  a `subscribe` request (an older daemon refuses it), and its status
-  says whether a sync is running.
 
 ### Changed
 

@@ -7,11 +7,11 @@ Keep only current status, unfinished work and lessons with continuing value.
 
 ## Current status
 
-Release `v0.10.0` (2026-12-02) is current, on PyPI and on both laptops
-(`alpha`, the main one, and `beta`); from it, machines update with
-`kp-sync upgrade`. `main` also holds, unreleased: the optional Qt
-backend (PLAN 23, phases G0 and G1), readable conflict-review labels,
-and the release tool's idle-exit fix (PLAN 24). Phases 0-6, 8 and 9 of
+Release `v0.11.0` (2026-12-02) is current, on PyPI; both laptops
+(`alpha`, the main one, and `beta`) run `v0.10.0`, from which machines
+update with `kp-sync upgrade`. 0.11.0 brought the Qt dialogs (PLAN 23,
+G0, G1, G1b and G1d: default with PySide6), readable conflict-review
+labels and the release tool's idle-exit fix (PLAN 24). Phases 0-6, 8 and 9 of
 "Implementation phases" in `design/development.md` are implemented,
 with the later post-release work: maintenance commands (`cleanup`,
 `repair-history`, `service`), cold offline pendrive startup, session
@@ -34,7 +34,7 @@ needs the owner's approval.
 | Optional KeePassXC provider | Deployed; owner approved live pairing/lookup without remembering access; full provider-driven merge acceptance not verified. Own client (0.10.0, PLAN 22) tested against a fake KeePassXC only; no real pairing with it yet |
 | Engine desktop notices (0.5.1) | Unit-tested; not yet seen live |
 | Upgrades (`upgrade`, `post-install`, 0.10.0) | Synthetic tests and live checks with transient units; not yet run on a production laptop |
-| Qt GUI (PLAN 23 G1, unreleased) | Offscreen tests with mutation checks; owner gate passed on a real display with test data |
+| Qt dialogs (PLAN 23 G1-G1d, 0.11.0) | Offscreen tests with mutation checks; G1's owner gate passed on a real display with test data; the Qt waiting window not yet seen on a real display |
 | Documentation/API | Strict HTML, offline safety, loopback preview, responsive navigation and source packaging validated |
 
 ## Proposed improvements
@@ -327,10 +327,10 @@ join this list as one line and wait their turn.
     helper subprocess, a real daemon server in-process), 13 safety
     mutations killed with an unmutated control. Owner gate passed
     2026-12-02 on a real display (a synthetic conflict on the test
-    profile, with entry titles in the rows). G1b on branch
-    `gui-g1b-default`: default `[ui].gui = "auto"` (qt with PySide6).
-    G1d on `gui-g1d-progress` (from G1b's): the Qt waiting window.
-    G2 done on `gui-g2-groundwork` (from G1d's): restart when idle,
+    profile, with entry titles in the rows). G1b (default
+    `[ui].gui = "auto"`, qt with PySide6) and G1d (the Qt waiting
+    window) released in 0.11.0.
+    G2 done on `gui-g2-groundwork` (from `main`): restart when idle,
     validated configuration writing, daemon events, `--json` outputs.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
