@@ -12,6 +12,9 @@ hold the details; design decisions live in the `design/` chapters.
 - For the coming graphical client: the daemon streams state changes to
   a `subscribe` request (an older daemon refuses it), and its status
   says whether a sync is running.
+- `kp-sync gui` (needs the `gui` extra): a main window with the cached
+  status, every recorded copy and each machine's copy. It reads only
+  local, cached state and never starts the daemon.
 
 ## 0.11.0 (2026-12-02)
 

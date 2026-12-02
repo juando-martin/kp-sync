@@ -43,10 +43,17 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
 ## Process model
 
 - `kp-sync gui` (G3) starts the main window and tray icon in the user's
-  session: one instance per profile, held by a lock in the profile's
-  runtime directory; a second start raises the first window and exits.
-  Its settings (window size, last page) go to
+  session: one instance per profile, held by `gui.lock` in the
+  profile's runtime directory; a second start connects to the first's
+  private local socket `gui.sock` beside it, which shows the window,
+  and exits. Its settings (window size, last page, per profile) go to
   `$XDG_CONFIG_HOME/kp-sync/gui.ini`, never anything secret.
+- Pages read `gui/model.py`'s snapshot, in a thread, one reading at a
+  time: the running daemon's `status` answer (never activating one), or
+  the cached status `kp-sync status` reads without a daemon. A reading
+  that fails is shown as the problem, never a crash. It is read again
+  every ten seconds and on **Refresh**; nothing in it contacts an
+  endpoint.
 - `kp-sync gui-dialog` (hidden from help) is a short helper the daemon,
   or an in-process command, runs for **one** question, as it runs zenity
   today: one JSON request on stdin, one JSON answer on stdout, exit. It

@@ -417,6 +417,19 @@ Remove this host and profile's local KeePassXC browser-protocol pairing,
 without contacting KeePassXC. Also revoke the connection in KeePassXC to
 remove the authorization there. A later interactive credential request may
 ask to pair again.
+.TP
+.B gui
+Open the profile's main window (needs the
+.B gui
+extra, PySide6): a list of pages on the left (status, copies,
+machines) showing the same cached state as
+.BR status ,
+read again every ten seconds and on
+.BR Refresh .
+It never starts the daemon or contacts an endpoint by itself. One
+window per profile: starting it again shows the open one. Its size and
+last page are kept in
+.IR $XDG_CONFIG_HOME/kp\-sync/gui.ini .
 .SS "Removable drives"
 A drive is identified by
 .IR SERIAL:FS_UUID ,

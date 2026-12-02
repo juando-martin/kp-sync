@@ -84,3 +84,6 @@ Module reference
 
 .. automodule:: kp_sync.gui.protocol
    :members:
+
+.. automodule:: kp_sync.gui.model
+   :members:

@@ -157,6 +157,7 @@ class SkeletonTest(unittest.TestCase):
                 "retire-session",
                 "cleanup",
                 "repair-history",
+                "gui",
             }:
                 continue
             with self.subTest(command=command):

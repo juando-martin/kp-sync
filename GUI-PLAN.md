@@ -172,6 +172,13 @@ decisions (resolve, using G1's dialogs); Activity (events from G2).
 (never by tests for the test profile; see the local notes on
 `--desktop`).
 
+Progress (branch `gui-g3-main-window`, from G2's): `kp-sync gui` with
+one instance per profile, the window (category list, toolbar,
+`gui.ini`), the Qt-free snapshot model, and the Status, Copies and
+Machines pages. Next: events and the Activity page, the tray, Pending
+decisions with Sync now, Drives with safe removal (daemon `eject`),
+Password cache, Open KeePassXC, the Qt rescue prompt.
+
 ### G4. Wizards
 
 - New profile and database: profile values, hub, key file, cloud

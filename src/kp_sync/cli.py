@@ -48,6 +48,7 @@ COMMANDS = (
     ("forget", "Forget the cached passwords"),
     ("keepassxc-disconnect", "Remove local KeePassXC pairing"),
     ("status", "Show synchronization status"),
+    ("gui", "Open the main window (needs the gui extra)"),
     ("doctor", "Check the installation"),
     ("completion", "Install Bash completion for kp-sync and aliases"),
     ("setup", "Set up this machine for a profile"),
@@ -1229,6 +1230,24 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         except (ConfigError, OSError, RuntimeError, ValueError) as exc:
             error(str(exc))
             return 1
+    if args.command == "gui":
+        import importlib.util
+
+        try:
+            config = load_config(args.config, profile=args.profile)
+            run_directory = ensure_run_dir(config.profile)
+        except (ConfigError, OSError) as exc:
+            error(str(exc))
+            return 1
+        if importlib.util.find_spec("PySide6") is None:
+            error(
+                "the window needs PySide6; install the gui extra "
+                "(pip install 'kp-sync[gui]')"
+            )
+            return 1
+        from kp_sync.gui.app import run as run_gui
+
+        return run_gui(config, run_directory)
     if args.command == "forget":
         try:
             config = load_config(args.config, profile=args.profile)
