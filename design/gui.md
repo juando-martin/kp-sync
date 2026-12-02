@@ -356,7 +356,7 @@ never refresh by themselves.
 | G5 | Maintenance previews | `cleanup`, `repair-history` |
 | G5 | Upgrade with live refusal reasons | `upgrade --check` |
 | G5 | KeePassXC pairing and test lookup | `keepassxc` module, `keepassxc-disconnect` |
-| G5 | kp-access leases and uploads | `status --json` |
+| — | kp-access leases, uploads and owners: left out (owner, 2026-12-03; to be replaced) | — |
 | G5 | Settings forms, profiles and switching | G2 `config_edit.py` |
 | all | Keyboard and screen-reader use | Qt accessibility names |
 | later | Translations | Qt Linguist files |

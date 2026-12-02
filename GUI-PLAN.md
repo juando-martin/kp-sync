@@ -149,43 +149,200 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
 `examples/kp-sync-gui.desktop` (copied by hand). Merged by the owner
 2026-12-02. Details in the GUI chapter's "Process model".
 
-### G4. Wizards
+### Release (owner, 2026-12-03)
 
-- Done (merged): the new database wizard (Machines page; see the
-  GUI chapter's "Wizards"), not yet run live with KeePassXC.
-- Done (merged): the new key drive wizard and the retire
-  dialog (Drives page), through `gui/commands.py` (the CLI's own
-  commands and `--json` previews; see the GUI chapter's "Wizards"),
-  the SSH sessions page (named sessions' start/stop and the running
-  sessions with their key expiry) and the "Set up another machine"
-  steps (Machines page).
-- Also done (merged): ending a running session (`end-session`) and retiring
-  old session records (`retire-session --json`), on the sessions page.
-- Done (branch `gui-close-and-sessions`): adding and removing named
-  sessions (`[ssh_sessions.NAME]`, with a login check), and closing the
-  window quits unless "keep running in the tray" is on. The Daemon
-  page (state, Start/Stop/Restart, Turn on/off, journal), and status
-  reads that never wake a stopped daemon.
-- SSH sessions, still to do: the `doctor --self-test` session check;
-  ad hoc targets stay in the terminal (`kp-sync session`), since their
-  login may need typing.
+No release until G4, G5 and G6 are done: the GUI ships complete. The
+unreleased work since 0.11.0 waits on `main`; the version is chosen
+at release time (0.12.0 unless G5/G6 bring an incompatible change).
+
+### How to build what is left
+
+Read "Rules for these phases" above and the GUI chapter first. The
+code already has a pattern for every kind of work below; follow it.
+
+- **Layout.** `gui/commands.py` (no Qt) runs kp-sync's own CLI as a
+  subprocess: `commands.run(config, *arguments)` builds `python -m
+  kp_sync [--profile P] ...`, stdin `DEVNULL`, `--` before positional
+  values, JSON parsed from stdout only; `Outcome` and `CommandError`.
+  Other Qt-free logic gets its own module (as `gui/session_setup.py`).
+  Qt dialogs and wizards live in `gui/wizards.py`, pages in
+  `gui/app.py`. A page takes a provider object (`Wizards` in
+  `wizards.py`, one method per action) so tests pass a fake.
+- **Threads.** Anything that runs a command, reads files or contacts
+  something runs in a `Task` (`wizards.py`), one at a time per kind;
+  the window thread only shows results. A question that must sit
+  between two steps (as **Restart now**) splits the work into two
+  Tasks.
+- **Daemon.** Never connect to the control socket unless
+  `model.daemon_running(run_directory)` (its lock): with socket
+  activation a connection starts it. Starting it is only ever a button
+  (Daemon page) or an action that needs it (Sync now, Open KeePassXC).
+- **Configuration.** Write with `config_edit.edit_config` (validated,
+  comments kept, refused as a whole), then `daemon_after_change` /
+  `restart_daemon` from `session_setup.py`: **Restart now** for an idle
+  daemon (Later the default), never a forced restart. Read the profile
+  afresh (`Wizards.current_config()`), not the config the window
+  started with.
+- **Dialogs.** Confirmations default to No. A dialog applying a change
+  sets `applying = True` (its Close is disabled and `reject` ignored)
+  and is kept in its page's `dialogs` list; `MainWindow.all_dialogs`
+  must list every page's dialogs, so closing the window or Quit brings
+  a busy one forward instead of killing it (extend `all_dialogs` when a
+  new page opens dialogs). Close, Escape, timeout or crash = defer.
+- **Passwords.** The window never asks for the database password
+  except through the existing credential path (G1 helper, keyring).
+  None in argv, environment, logs, `gui.ini` or JSON shown on screen.
+- **Endpoints.** Anything that contacts the cloud, drives, ssh or PyPI
+  runs only on a button press, never on the 10-second refresh.
+- **Tests.** `tests/test_gui_*.py`; Qt cases derive from
+  `tests.test_gui.QtCase` (offscreen) and skip without PySide6;
+  Qt-free logic is tested without Qt. Each safety behavior gets a test
+  that fails without it, shown by a mutation run (copy the tree under
+  runtime storage, apply one replacement, run the named test modules
+  with a timeout and `stdin=DEVNULL`, expect a failure, not a timeout;
+  an unmutated control must pass). Add new test modules to the `qt`
+  job in `.github/workflows/ci.yml`.
+- **Each change also updates:** the GUI chapter (and any other chapter
+  owning a new CLI contract), the man page, CHANGES (Unreleased), this
+  file (delete what is done), PLAN item 23, and `docs/internals.rst`
+  for a new module.
+- **Live checks:** only the test profile and temporary synthetic
+  profiles (local notes). `service install daemon` for any profile
+  rewrites the shared unit templates: hash them before, compare after.
+  A window on the real desktop only with the owner present.
+
+### G4. Wizards: what is left
+
+Done and merged: new database, new key drive and retire, the SSH
+sessions page (add/remove, check login, start/stop, end, old records),
+"Set up another machine", the Daemon page, closing that quits.
+
+1. **Session self-test** (SSH sessions page): a **Self-test...**
+   button runs `doctor --self-test --json` (it authorizes a
+   five-minute key in `~/.ssh/authorized_keys` for a confined
+   localhost SFTP round trip and removes it). Ask first (No default,
+   say what it writes), run in a Task, show the checks as a list
+   (name, level, message; the self-test check first). The dialog is
+   `applying` while it runs. Tests: a fake runner returning the JSON;
+   argv exactly `doctor --self-test --json`; no run when refused.
+2. **Live verification with the owner** (none can be done unattended):
+   the new database wizard with KeePassXC on the display; the Daemon
+   page on the test profile with its socket unit enabled (Start, Stop,
+   Turn off/on, and that the open window no longer starts a stopped
+   daemon: watch `systemctl --user is-active` for a minute); closing
+   versus keeping in the tray on a real desktop; **Check login**
+   against a real host.
 
 ### G5. Administration and recovery
 
-Owner (2026-12-03): everything the CLI does, except the kp-access
-service (to be replaced). History graph and restore browser (needs
-PLAN 2's diff), doctor with safe local fixes, the other services,
-journal with per-request debug, maintenance previews,
-upgrade with live refusal reasons, credentials (cache, KeePassXC
-pairing), sessions and kp-access leases, settings forms, profile
-switching.
+Owner (2026-12-03): the window covers everything the CLI does, except
+the kp-access service and its owners (`service ... access-owner`,
+`access-op`, `[access]`, `[access_owners]`, kp-access leases), which
+are to be replaced. `session TARGET` (ad hoc, may need typing) stays in
+the terminal. Work items, in this order; each is one branch.
+
+1. **Doctor page.** **Check** runs `doctor --json`; a **Also read the
+   history stores** box adds `--history` (contacts the cloud and
+   drives; off by default). Table: check, level, message; errors first.
+   Fixes: a per-check button only where the fix is a local kp-sync
+   command the user could run (`service install daemon` for missing or
+   stale units, `completion install`, `drive-setup` for the udevmon
+   check), each confirmed with the exact command shown. Write the
+   check-to-fix table into the GUI chapter first; checks are named in
+   `integration.doctor` (`host`, `integrations`, `pending-state`,
+   `rclone`, `udevmon`, `key-file`, `keyring-possession`,
+   `socket-protocol`, `encrypted-hub`, `encrypted-swap`,
+   `autostart-entry`, `desktop-override`, `keepassxc-reload`). Checks
+   with no safe fix show their message only.
+2. **History and restore.** A History page with **Read history**
+   (`history --json`; contacts stores): versions (time, host, short
+   hash, parents; a simple lane drawing of the DAG, newest on top) and
+   the runtime backups. Selecting a version or a backup offers
+   **Preview** (`restore --version SHA --dry-run`, or `--backup NAME`)
+   and **Restore...** with Merge (default) or Replace (a second
+   confirmation, No default, saying that current content not in the old
+   version is dropped). Restore goes through the daemon as the CLI does;
+   run it with `--ui gui` (the subprocess has no terminal) so a
+   password or merge question appears through the G1 helper, and check
+   that closing that question defers. **Restore from a
+   file...** uses `--file PATH` with a file chooser. Differences
+   between versions need PLAN item 2 (`kp-sync diff --json`, masked):
+   ask the owner to schedule PLAN 2 before this item, or ship the page
+   without a diff column and add it when PLAN 2 lands.
+3. **Maintenance.** `cleanup` and `repair-history` previews first need
+   `--json` (CLI change: the preview's items, store, sizes, and why
+   each is obsolete or missing; document in the commands chapter).
+   The page shows the preview per scope (each store, `--runtime`);
+   **Apply** needs a ticked, unticked-by-default box "Other machines'
+   kp-sync is paused" when the preview says shared writers matter
+   (`--confirm-writers-paused`), then a No-default confirmation.
+4. **Upgrade.** `upgrade --check` needs `--json` (current version,
+   newest, the refusal reasons; CLI change). The page shows them;
+   **Upgrade...** is enabled only with no refusals, asks (No default;
+   this is a production deployment: units refreshed, daemon
+   restarted), runs `upgrade --yes`, then offers to restart the window
+   (the running process still has the old code). Never `--sha256`
+   guessing; an optional field takes one from the user.
+5. **Services and debug.** The Daemon page gains **Install units** /
+   **Remove units** (`service install|uninstall daemon`, without
+   `--desktop`; the desktop entries are a separate, explained box
+   because they replace KeePassXC's entries). **Sync now with
+   details** sends the daemon `sync` with `"debug": true` and shows
+   the DEBUG lines it streams back (as `kp-sync --debug sync` prints
+   them) in a closable window.
+6. **Credentials.** The Password page adds KeePassXC pairing: state
+   (paired or not, from the pairing metadata under
+   `$XDG_STATE_HOME/kp-sync/`, never a secret), **Test lookup** (needs
+   a CLI or in-process entry point that pairs if needed and reports
+   only whether a matching entry was found and whether it opens this
+   database; design it in the interaction chapter first; it must
+   never display or cache the password itself), **Disconnect**
+   (`keepassxc-disconnect`, confirmed). Shown only with
+   `[credentials.keepassxc]` configured.
+7. **Settings.** One form per configuration section with scalar keys
+   (`ui`, `credentials.cache_timeout`, `daemon`, `sync`, `launch`,
+   `verify`, `merge`, `backups`, `baseline`, `drives`, `sessions`),
+   field types and allowed values from `config.py`'s tables, unknown
+   keys left as they are, written as in "Configuration". Tables of
+   tables (`endpoints`, `apps`, `[drives.aliases]`) get add/edit/remove
+   dialogs after the scalar forms. Never `[access]` or
+   `[access_owners]`. The key file is a path chooser; nothing secret
+   is stored in a profile.
+8. **Profiles.** A **Profile** menu lists `~/.config/kp-sync/*.toml`;
+   choosing one starts `python -m kp_sync --profile NAME gui` detached
+   (new session, stdio `DEVNULL`); its own instance lock handles a
+   second start. **Join an existing database...**: a wizard for this
+   machine with a database that already exists elsewhere (`setup HOST
+   --remote ... --dry-run`, then `--yes`; no KeePassXC step), next to
+   the new database wizard. Renaming waits for PLAN item 4.
+9. **Large-deletion confirmation listing entries:** waits for an owner
+   decision (it needs an engine field); not started without one.
 
 ### G6. Packaging and release
 
-`gui` extra (`PySide6-Essentials`, `tomlkit`), console entry unchanged
-(`kp-sync gui`), man pages, README, examples, the release tool's
-`test` and `install` covering the extra, `upgrade` keeping it when
-installed.
+1. **Upgrade keeps the extras.** `upgrade._install_args` installs
+   `[keepassxc]` only when configured. Make it add every extra whose
+   distributions are installed now (`gui` when `PySide6-Essentials` or
+   `PySide6` and `tomlkit` are; `keepassxc` as now or when PyNaCl is),
+   so a release that raises a GUI minimum installs it; never add one
+   that is not installed. Tests on `_install_args` and `_planned`.
+2. **Release tool.** `tools/releases.py test` and `install` gain
+   `--extra gui` (install `.[gui]`; `test` then runs the GUI test
+   modules offscreen); the report says which extras were tested.
+3. **Desktop entry.** Today `examples/kp-sync-gui.desktop` is copied
+   by hand. Owner decision: whether `setup` or `service install daemon
+   --desktop` installs it (and an autostart for the tray). Default:
+   stays manual.
+4. **Documentation.** The man page's GUI section complete for every
+   page; README (what the window does, `pip install 'kp-sync[gui]'`);
+   `examples/README.md` ("Setting up another machine" mentions the
+   extra); `docs/` builds clean (`tools/docs.py build`).
+5. **Accessibility pass:** every control has an accessible name;
+   keyboard-only use of each page and wizard (tab order, default
+   buttons); a test walks each page's focus chain.
+6. **CI:** the `qt` job runs every `tests.test_gui*` module.
+7. Then the release (owner): `tools/releases.py release X.Y.Z`, push
+   only when asked.
 
 ## Open decisions (defaults for unattended work)
 
@@ -197,3 +354,8 @@ installed.
 | Event stream framing | Done: same JSON lines, `type: "event"`, on a separate connection |
 | GUI settings file | `$XDG_CONFIG_HOME/kp-sync/gui.ini`, non-secret only |
 | Translations | English only; strings wrapped for Qt Linguist |
+| Doctor fixes (G5.1) | Only local kp-sync commands, each confirmed with the command shown |
+| PLAN 2 before History (G5.2) | Owner to schedule; else the page ships without a diff |
+| KeePassXC test lookup entry point (G5.6) | Designed in the interaction chapter first |
+| Desktop entry and tray autostart (G6.3) | Manual copy, no autostart |
+| Large-deletion listing (G5.9) | Not started without a decision |

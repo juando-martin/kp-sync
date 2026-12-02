@@ -348,7 +348,8 @@ join this list as one line and wait their turn.
     page (state, start/stop/restart, turn on/off, journal); the GUI no
     longer wakes a stopped daemon through its socket. Owner
     (2026-12-03): the GUI should cover everything the CLI does, except
-    the kp-access service, which is to be replaced.
+    the kp-access service, which is to be replaced; no release until
+    G4–G6 are done. The remaining work is specified in GUI-PLAN.md.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released
