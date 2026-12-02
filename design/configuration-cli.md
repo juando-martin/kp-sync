@@ -326,6 +326,11 @@ it sends nothing but the requests for its package. Steps:
    `--upgrade-lock`): post-install confirms it is that lock and holds it,
    never unlocking it, so no other upgrade or post-install comes in
    between. Then start the other profiles' ones.
+   The release installed runs a command line written by the release
+   it replaces, so `post-install` keeps accepting every hidden option
+   an earlier `upgrade` passes (from 0.10.0: `--start UNIT`,
+   `--upgrade-lock FD`). Options are only added; an old one may later
+   be ignored, never rejected. A test parses 0.10.0's command line.
 
 If step 5 refuses, or step 6 or 7 fails, everything that was running is
 started again, the daemon included, and the message gives the version

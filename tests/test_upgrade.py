@@ -347,6 +347,10 @@ class UpgradeTest(Base):
             "--upgrade-lock",
         ]  # fmt: skip
         self.assertEqual(calls[-1][:-1], last)
+        from kp_sync.cli import _build_parser
+
+        parsed = _build_parser().parse_args(calls[-1][1:])
+        self.assertEqual(parsed.upgrade_lock, int(calls[-1][-1]))
         self.assertEqual(self.system.active_at_post_install, set())
         stops = [call[3:] for call in self.system.ran("stop")]
         self.assertEqual(
@@ -1197,6 +1201,28 @@ class PostInstallTest(Base):
             with self.assertRaisesRegex(up.UpgradeError, "another kp-sync"):
                 self.post_install()
         self.assertEqual(self.system.calls, [])
+
+    def test_what_earlier_upgrades_pass_is_still_accepted(self):
+        # Kept for good: 0.10.0's upgrade runs the installed release's
+        # post-install like this ("Upgrading an installation").
+        from kp_sync.cli import main
+
+        argv = [
+            "--profile", "t", "post-install",
+            "--start", "kp-sync@t.socket", "--start", "kp-sync-hub@t.path",
+            "--start", "kp-sync-sync@t.timer", "--upgrade-lock", "3",
+        ]  # fmt: skip
+        with patch.object(up, "post_install", return_value=0) as run:
+            self.assertEqual(main(argv), 0)
+        self.assertEqual(
+            run.call_args.kwargs.get("start"),
+            [
+                "kp-sync@t.socket",
+                "kp-sync-hub@t.path",
+                "kp-sync-sync@t.timer",
+            ],
+        )
+        self.assertEqual(run.call_args.kwargs.get("upgrade_lock"), 3)
 
     def test_command_line(self):
         from kp_sync.cli import main
