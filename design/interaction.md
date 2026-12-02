@@ -140,6 +140,15 @@ send a request to the daemon, and in time-limited contexts return at once
     protocol, review window and the rest of the Qt client are in the
     [GUI chapter](gui.md). Without PySide6 each question defers;
   - `none`: never asks.
+
+  Every backend's review row names its entry by title (a group by
+  name), the first 8 hex digits of its UUID and its group path, and its
+  field by a readable name (`Notes`, `Attribute X`, `Attachment X`);
+  location values are group paths. The merge sends this as `label` and
+  also apart as `where` and `field`. Display only: conflict IDs stay
+  `KIND:UUID:KEY`, which choices, pending decisions and `resolve` use.
+  Labels are never masked, so a title protected by its entry or by the
+  database's memory protection shows as `(protected title)`.
   Each decision has a safe answer for `none` and for a timed-out dialog:
   defer, overwrite nothing. The exception is "launch without the cloud?",
   whose safe answer is to launch (the hub is usable) and notify.

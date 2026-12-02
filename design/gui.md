@@ -84,8 +84,9 @@ engine turns into a deferral.
   comes back on stdout; neither is logged nor put in argv or the
   environment. The caller logs only the helper's argv.
 - **`review`** receives the conflicts list the merge builds (`merge.py`:
-  `id`, `label`, `base`, `hub`, `other`, `secret`, plus optional
-  fields it ignores). Its answer names every conflict exactly once with
+  `id`, `label`, `base`, `hub`, `other`, `secret`, and `where` and
+  `field` (the entry or group and its field, see the interaction
+  chapter's labels); other fields are ignored). Its answer names every conflict exactly once with
   `hub`, `other` or `base`; anything else (a missing or unknown ID,
   another value, not an object) is rejected by `QtUI` as
   `UIUnavailable`, so a broken helper defers instead of choosing.
@@ -103,8 +104,9 @@ engine turns into a deferral.
 
 Parity with the tkinter window first, KeePassXC's look:
 
-- One row per conflicting field, grouped under its entry or group label
-  (the part of `label` before `: `), with base, hub and other side by
+- One row per conflicting field, grouped under its entry or group
+  (`where`; a conflict with only a `label` is split at its first `: `),
+  named by `field`, with base, hub and other side by
   side and one radio-button group per row (`Hub`, `Other`, `Base`).
   The default choice is `hub`, as in the tkinter window.
 - Buttons to choose one side for every row, **Apply** and **Defer**.

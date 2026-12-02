@@ -121,9 +121,8 @@ window" say; `[ui].gui = "qt"` is optional, zenity the default.
 Owner gate: the owner tries the review once with test data (a
 synthetic conflict on the test profile) before G1b. Left for later
 phases: KeePassXC 2.7 installs only its application icon on disk, so
-action icons fall back to the theme's or Qt's own; labels are the
-merge's (`entry UUID: field`), so entry titles in the review need an
-engine-side label change (owner decision, not G1).
+action icons fall back to the theme's or Qt's own. Rows name entries
+by title, short ID and group path (merge labels, owner 2026-12-02).
 
 G1b (after the gate): `qt` becomes the default `[ui].gui` when PySide6
 is importable, zenity otherwise; the Tk review stays only as the

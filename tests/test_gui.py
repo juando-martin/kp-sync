@@ -37,7 +37,9 @@ HELPER = [sys.executable, "-m", "kp_sync", "gui-dialog"]
 CONFLICTS = [
     {
         "id": "entry:aa:Password",
-        "label": "entry Mail account: Password",
+        "label": "Mail: personal (aa) in Root/Mail: Password",
+        "where": "Mail: personal (aa) in Root/Mail",
+        "field": "Password",
         "base": "old-password",
         "hub": "hub-password",
         "other": "other-password",
@@ -45,7 +47,9 @@ CONFLICTS = [
     },
     {
         "id": "entry:aa:URL",
-        "label": "entry Mail account: URL",
+        "label": "Mail: personal (aa) in Root/Mail: URL",
+        "where": "Mail: personal (aa) in Root/Mail",
+        "field": "URL",
         "base": "https://mail.example.org",
         "hub": "https://mail.example.org/login",
         "other": "https://webmail.example.org",
@@ -112,6 +116,15 @@ class ProtocolTest(unittest.TestCase):
                 }
             ],
         )
+
+    def test_review_rows_keep_the_entry_and_field_when_both_are_text(self):
+        row = {"id": "a", "label": "E: f", "where": "E", "field": "f"}
+        (kept,) = conflict_rows([row])
+        self.assertEqual((kept["where"], kept["field"]), ("E", "f"))
+        for bad in ({"where": "E"}, {"where": 1, "field": "f"}, {"field": ""}):
+            (dropped,) = conflict_rows([{"id": "a", "label": "E: f", **bad}])
+            self.assertNotIn("where", dropped)
+            self.assertNotIn("field", dropped)
 
     def test_malformed_requests_are_refused(self):
         for text in (
@@ -200,7 +213,7 @@ class ReviewWindowTest(QtCase):
         self.assertFalse(window.show_protected.isChecked())
         self.assertEqual(window.shown_value(password, "hub"), MASK)
 
-    def test_values_are_plain_text_and_grouped_by_label(self):
+    def test_values_are_plain_text_and_grouped_by_entry(self):
         window = self.review()
         # "&" stays a character, not a keyboard shortcut.
         self.assertEqual(
@@ -214,7 +227,14 @@ class ReviewWindowTest(QtCase):
             window.tree.topLevelItem(index).text(0)
             for index in range(window.tree.topLevelItemCount())
         ]
-        self.assertEqual(groups, ["entry Mail account", "entry Bank & cards"])
+        # The merge's entry and field, even with ": " in a title; a
+        # conflict with only a label is split at its first ": ".
+        self.assertEqual(
+            groups,
+            ["Mail: personal (aa) in Root/Mail", "entry Bank & cards"],
+        )
+        self.assertEqual(window.items["entry:aa:URL"].text(0), "URL")
+        self.assertEqual(window.items["entry:bb:Notes"].text(0), "Notes")
 
     def test_choices_default_to_hub_and_follow_clicks(self):
         from PySide6.QtCore import Qt

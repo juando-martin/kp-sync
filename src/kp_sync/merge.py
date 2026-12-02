@@ -360,6 +360,13 @@ def merge_unknown_copy(
         elif choice == "other":
             selected_groups.append(group)
 
+    _describe_conflicts(
+        conflicts,
+        [
+            (incoming_maps, _protects_title(incoming)),
+            (current_maps, _protects_title(current)),
+        ],
+    )
     if unresolved and ui is not None:
         response = ui.review(
             [item for item in conflicts if item["id"] in unresolved]
@@ -644,6 +651,13 @@ def merge_restore(
         else:
             offer("entry", identifier, old, source)
 
+    _describe_conflicts(
+        conflicts,
+        [
+            (incoming_maps, _protects_title(incoming)),
+            (current_maps, _protects_title(current)),
+        ],
+    )
     unresolved = {
         str(item["id"])
         for item in conflicts
@@ -1408,6 +1422,14 @@ def _build_merge(
             others["entries"].get(identifier),
         )
         merged_groups[entry_parents[identifier] or root_id].append(element)
+    _describe_conflicts(
+        conflicts,
+        [
+            (hubs, _protects_title(hub)),
+            (others, _protects_title(other)),
+            (bases, _protects_title(base)),
+        ],
+    )
     return merged_groups[root_id], conflicts, unresolved
 
 
@@ -2511,6 +2533,159 @@ def _deleted_uuid_set(database: PyKeePass) -> set[str]:
 
 def _entry_title(entry: etree._Element) -> str:
     return entry.findtext("String[Key='Title']/Value", default="(untitled)")
+
+
+#: Readable names of the merge's component keys, for the review.
+_FIELD_NAMES = {
+    "String:Title": "Title",
+    "String:UserName": "User name",
+    "String:Password": "Password",
+    "String:URL": "URL",
+    "String:Notes": "Notes",
+    "Name": "Name",
+    "Notes": "Notes",
+    "Tags": "Tags",
+    "IconID": "Icon",
+    "CustomIconUUID": "Custom icon",
+    "ForegroundColor": "Text color",
+    "BackgroundColor": "Background color",
+    "OverrideURL": "Override URL",
+    "AutoType": "Auto-Type",
+    "DefaultAutoTypeSequence": "Auto-Type sequence",
+    "EnableAutoType": "Auto-Type enabled",
+    "EnableSearching": "Searching enabled",
+    "IsExpanded": "Expanded",
+    "QualityCheck": "Password quality check",
+    "PreviousParentGroup": "Previous group",
+    "Times:Expires": "Expires",
+    "Times:ExpiryTime": "Expiry time",
+    "location": "Location",
+    "existence": "Deleted versus modified",
+}
+_FIELD_PREFIXES = {
+    "String": "Attribute",
+    "Binary": "Attachment",
+    "CustomData": "Custom data",
+}
+
+
+def _field_name(key: str) -> str:
+    if key in _FIELD_NAMES:
+        return _FIELD_NAMES[key]
+    kind, separator, name = key.partition(":")
+    if separator and kind in _FIELD_PREFIXES:
+        return f"{_FIELD_PREFIXES[kind]} {name}"
+    return key
+
+
+def _protects_title(database: PyKeePass) -> bool:
+    """Whether the database protects every entry's title."""
+    setting = database.tree.findtext("Meta/MemoryProtection/ProtectTitle")
+    return (setting or "").strip().casefold() == "true"
+
+
+def _shown_title(entry: etree._Element, protected: bool) -> str:
+    """An entry's title for a review label; a protected one is hidden.
+
+    Labels are never masked, so a title protected by the entry or by the
+    database's memory protection must not reach one.
+    """
+    value = entry.find("String[Key='Title']/Value")
+    if protected or (
+        value is not None and value.get("Protected", "").casefold() == "true"
+    ):
+        return "(protected title)"
+    return (value.text if value is not None else None) or "(untitled)"
+
+
+def _group_path(group: etree._Element) -> str:
+    names = []
+    node: etree._Element | None = group
+    while node is not None and node.tag == "Group":
+        names.append(node.findtext("Name") or "(unnamed)")
+        node = node.getparent()
+    return "/".join(reversed(names))
+
+
+_ENTITIES = {"entry": "entries", "group": "groups"}
+
+
+def _place(
+    kind: str,
+    identifier: str,
+    sides: list[tuple[dict[str, dict[str, Any]], bool]],
+) -> str:
+    """Where an entry or group is: name or title, short ID, group."""
+    for maps, protected in sides:
+        element = maps[_ENTITIES[kind]].get(identifier)
+        if element is None:
+            continue
+        if kind == "entry":
+            name = f"{_shown_title(element, protected)} ({identifier[:8]})"
+        else:
+            name = (
+                f"Group {element.findtext('Name') or '(unnamed)'} "
+                f"({identifier[:8]})"
+            )
+        parent = element.getparent()
+        if parent is not None and parent.tag == "Group":
+            return f"{name} in {_group_path(parent)}"
+        return name
+    return f"{kind} {identifier}"
+
+
+def _location_text(
+    value: object, sides: list[tuple[dict[str, dict[str, Any]], bool]]
+) -> object:
+    """A location value (a parent group's ID) as that group's path."""
+    for maps, _protected in sides:
+        group = maps["groups"].get(value) if isinstance(value, str) else None
+        if group is not None:
+            return _group_path(group)
+    return value
+
+
+def _describe_conflicts(
+    conflicts: list[dict[str, object]],
+    sides: list[tuple[dict[str, dict[str, Any]], bool]],
+) -> None:
+    """Give each conflict a readable ``where``, ``field`` and ``label``.
+
+    Display only: IDs, choices and values (apart from locations shown as
+    group paths) are unchanged. ``sides`` are the databases' entity maps
+    and whether each protects titles, the preferred source first.
+    """
+    for conflict in conflicts:
+        identifier_text = str(conflict["id"])
+        head = identifier_text.split(":", 1)[0]
+        prefix = ""
+        if head in _ENTITIES:
+            kind, identifier, key = identifier_text.split(":", 2)
+        elif head == "restore":
+            _, kind, identifier, key = identifier_text.split(":", 3)
+            prefix = "Restore "
+            if key == "existence":
+                key = f"whole {kind}"
+        elif head in {"unknown-entry", "unknown-group"}:
+            kind = head.removeprefix("unknown-")
+            identifier = identifier_text.split(":", 1)[1]
+            key = f"newer {kind}"
+        else:
+            continue
+        if kind not in _ENTITIES:
+            continue
+        where = _place(kind, identifier, sides)
+        field = {
+            f"whole {kind}": f"Whole {kind}",
+            f"newer {kind}": f"Newer {kind}",
+        }.get(key) or _field_name(key)
+        conflict["where"] = where
+        conflict["field"] = field
+        conflict["label"] = f"{prefix}{where}: {field}"
+        if key == "location":
+            for side in ("base", "hub", "other"):
+                if side in conflict:
+                    conflict[side] = _location_text(conflict[side], sides)
 
 
 def _entry_summary(entry: etree._Element | None) -> str:

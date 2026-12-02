@@ -41,7 +41,14 @@ def tr(text: str) -> str:
     return QCoreApplication.translate("ReviewDialog", text)
 
 
-def _split_label(label: str) -> tuple[str, str]:
+def _split_label(row: dict[str, object]) -> tuple[str, str]:
+    """The row's entry or group and its field.
+
+    The merge sends them apart; older conflicts only have a label.
+    """
+    if "field" in row:
+        return str(row.get("where", "")), str(row["field"])
+    label = str(row["label"])
     group, separator, field = label.partition(": ")
     return (group, field) if separator else ("", label)
 
@@ -106,7 +113,7 @@ class ReviewDialog(QDialog):
         self.tree.setColumnWidth(0, 200)
         parents: dict[str, QTreeWidgetItem] = {}
         for row in self.conflicts:
-            group, field = _split_label(str(row["label"]))
+            group, field = _split_label(row)
             parent = parents.get(group)
             if parent is None:
                 parent = QTreeWidgetItem(self.tree, [group or tr("Fields")])

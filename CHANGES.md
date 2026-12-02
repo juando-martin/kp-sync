@@ -13,6 +13,13 @@ hold the details; design decisions live in the `design/` chapters.
   Needs the new `gui` extra (`pip install 'kp-sync[gui]'`, PySide6);
   without it questions are deferred. The default stays `zenity`.
 
+### Changed
+
+- Conflict reviews name each entry by its title, short ID and group
+  (`Mail (1a2b3c4d) in Root/Work: URL`) instead of its UUID, fields by
+  readable names, and moves by group paths. A protected title shows as
+  `(protected title)`. Pending decisions keep working.
+
 ## 0.10.0 (2026-12-02)
 
 ### Added

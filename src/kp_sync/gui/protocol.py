@@ -40,7 +40,9 @@ def conflict_rows(conflicts: object) -> list[dict[str, object]]:
     """Return the review rows of a conflicts list, checked.
 
     Each row keeps ``id``, ``label``, ``base``, ``hub``, ``other`` (as
-    text) and ``secret``; other fields are dropped.
+    text) and ``secret``, plus ``where`` and ``field`` (the entry or
+    group and its field, for grouping rows) when both are text; other
+    fields are dropped.
 
     Raises:
         RequestError: If the list is empty, a row is malformed or an
@@ -70,6 +72,10 @@ def conflict_rows(conflicts: object) -> list[dict[str, object]]:
         for side in SIDES:
             value = item.get(side)
             row[side] = "" if value is None else str(value)
+        where, field = item.get("where"), item.get("field")
+        if isinstance(where, str) and isinstance(field, str) and field:
+            row["where"] = where
+            row["field"] = field
         rows.append(row)
     return rows
 
