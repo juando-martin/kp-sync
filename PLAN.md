@@ -322,9 +322,9 @@ join this list as one line and wait their turn.
     zenity stays the default, the progress dialog stays zenity (now
     also shown with `qt`). Tested offscreen (`tests/test_gui.py`: real
     helper subprocess, a real daemon server in-process), 13 safety
-    mutations killed with an unmutated control. Not tried on a real
-    display; owner gate (a synthetic conflict on the test profile)
-    open.
+    mutations killed with an unmutated control. Owner gate passed
+    2026-12-02 on a real display (a synthetic conflict on the test
+    profile, with entry titles in the rows); next G1b.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released

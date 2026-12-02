@@ -118,8 +118,9 @@ chapter.
 
 Built as the chapter's "Dialog helper protocol" and "Conflict review
 window" say; `[ui].gui = "qt"` is optional, zenity the default.
-Owner gate: the owner tries the review once with test data (a
-synthetic conflict on the test profile) before G1b. Left for later
+Owner gate passed 2026-12-02: the owner ran the review on a real
+display with a synthetic conflict on the test profile (password,
+review, defer and apply; titled rows), everything fine. Left for later
 phases: KeePassXC 2.7 installs only its application icon on disk, so
 action icons fall back to the theme's or Qt's own. Rows name entries
 by title, short ID and group path (merge labels, owner 2026-12-02).
