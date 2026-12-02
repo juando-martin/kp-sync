@@ -315,16 +315,19 @@ architecture chapter).
   with strict field/argument validation. Mask protected conflict values
   before socket serialization; a password reply acknowledges local
   caching rather than carrying the password.
-- **Optional credential source**: `keepassxc.py` lazily loads the optional
-  browser client; `[credentials.keepassxc].url` enables lookup only when
+- **Optional credential source**: `keepassxc.py` (pairing, lookup rules)
+  uses kp-sync's own protocol client `keepassxc_client.py`, which imports
+  PyNaCl (the `keepassxc` extra) only when a lookup starts;
+  `[credentials.keepassxc].url` enables lookup only when
   the engine needs credentials. `_request_credentials` validates its result
   against observed database bytes and the key file before falling back to
   manual cache/UI. `_cache_selected_password` excludes browser-origin
   passwords from every cache-write path. `UI.credential_lookup` runs the
   callback locally outside both synchronization locks, never transports
   its result over daemon IPC, and is skipped by `NoneUI`. Pairing metadata
-  is persistent but passwords are operation-only. Connector tests should
-  exercise the real optional client's framing/helpers as well as fakes.
+  is persistent but passwords are operation-only. Connector tests run the
+  real client against `tests/fakekeepassxc.py` (real NaCl, KeePassXC's
+  message format), not mocks of the client.
 - **sshfs sessions**: per-session key, no `ssh -A`, forced
   command `/abs/path/kp-sync --profile P sftp-serve ID` running `sftp-server` under `bwrap`
   with only `sessions/<id>/` visible. The key goes in

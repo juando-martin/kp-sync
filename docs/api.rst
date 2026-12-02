@@ -123,7 +123,8 @@ Headless UIs skip it because browser entry approval may display dialogs.
 Inject or mock ``kp_sync.keepassxc.retrieve`` for synthetic engine tests;
 never pair a real database as part of tests or documentation builds.
 
-The ``keepassxc`` extra is optional and loaded lazily. Pairing metadata is
+The ``keepassxc`` extra (PyNaCl, for kp-sync's own protocol client) is
+optional and loaded lazily. Pairing metadata is
 private persistent state under ``$XDG_STATE_HOME/kp-sync/``, not runtime
 database state. ``keepassxc-disconnect`` removes local pairing;
 ``forget`` clears manual password caches, not KeePassXC authorization.

@@ -41,7 +41,7 @@ Issues = "https://github.com/juando-martin/kp-sync/issues"
 Changelog = "https://github.com/juando-martin/kp-sync/blob/main/CHANGES.md"
 
 [project.optional-dependencies]
-keepassxc = ["keepassxc-proxy-client==0.1.7"]
+keepassxc = ["PyNaCl>=1.5"]
 docs = ["sphinx>=8,<10"]
 dev = ["black>=26,<27", "pycodestyle>=2.14,<3"]
 

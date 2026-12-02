@@ -1,31 +1,47 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
 import base64
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import socket
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from kp_sync import keepassxc_client
 from kp_sync.config import load_config
 from kp_sync.keepassxc import (
-    ConnectorError,
-    _connection,
     association_directory,
     disconnect,
     retrieve,
 )
+from kp_sync.keepassxc_client import (
+    Client,
+    KeePassXCError,
+    BrowserProtocolError,
+    increment,
+    socket_path,
+)
 
-HAS_CLIENT = importlib.util.find_spec("keepassxc_proxy_client") is not None
+HAS_NACL = importlib.util.find_spec("nacl") is not None
+URL = "https://kp-sync-test.invalid"
 
 
-@unittest.skipUnless(HAS_CLIENT, "optional KeePassXC client not installed")
-class KeePassXCTest(unittest.TestCase):
+def socket_file(root):
+    return root / "org.keepassxc.KeePassXC.BrowserServer"
+
+
+@unittest.skipUnless(HAS_NACL, "PyNaCl (keepassxc extra) not installed")
+class Base(unittest.TestCase):
     def setUp(self):
+        from tests.fakekeepassxc import FakeKeePassXC
+
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(self.temp)
         self.enterContext(
@@ -39,40 +55,43 @@ class KeePassXCTest(unittest.TestCase):
             environ={"HOME": self.temp, "XDG_RUNTIME_DIR": self.temp},
             hostname="synthetic",
         )
-        self.config.credentials["keepassxc"] = {
-            "url": "https://kp-sync-test.invalid"
-        }
-        self.socket = socket.socket(socket.AF_UNIX)
-        self.addCleanup(self.socket.close)
-        self.socket.bind(str(self.root / "browser.sock"))
-        self.client = Mock()
-        self.client.get_socket_path.return_value = str(
-            self.root / "browser.sock"
-        )
-        self.client.get_databasehash.return_value = "database-identity"
-        self.client.response_hash = "database-identity"
-        self.client.dump_associate.return_value = ("kp-sync-test", b"x" * 32)
-        self.client.get_logins.return_value = [{"password": "test-secret"}]
-        self.factory = self.enterContext(
-            patch("kp_sync.keepassxc._connection", return_value=self.client)
-        )
+        self.config.credentials["keepassxc"] = {"url": URL}
+        self.config.ui["dialog_timeout"] = 5
+        self.server = FakeKeePassXC(socket_file(self.root))
+        self.addCleanup(self.server.close)
+        self.server.entries[URL] = [{"login": "u", "password": "test-secret"}]
         self.warn = Mock()
+        self.log = io.StringIO()
 
+    def retrieve(self):
+        with contextlib.redirect_stderr(self.log):
+            return retrieve(self.config, self.warn)
+
+    def warned(self, text):
+        self.warn.assert_called()
+        self.assertIn(text, self.warn.call_args.args[0])
+        self.warn.reset_mock()
+
+    def state_path(self):
+        return association_directory(self.config) / "association.json"
+
+
+class RetrieveTest(Base):
     def test_pair_reconnect_profile_isolation_and_local_disconnect(self):
-        self.assertEqual(retrieve(self.config, self.warn), "test-secret")
+        self.assertEqual(self.retrieve(), "test-secret")
         directory = association_directory(self.config)
         path = directory / "association.json"
         saved = json.loads(path.read_text())
-        self.assertEqual(saved["id"], "kp-sync-test")
+        self.assertEqual(saved["id"], "kp-sync-1")
+        self.assertEqual(saved["database"], "database-identity")
+        self.assertEqual(saved["key"], self.server.associations["kp-sync-1"])
         self.assertNotIn("test-secret", path.read_text())
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(retrieve(self.config, self.warn), "test-secret")
-        self.client.associate.assert_called_once()
-        self.client.test_associate.assert_called_once()
-        self.client.get_logins.assert_called_with(
-            "https://kp-sync-test.invalid"
-        )
+        self.assertEqual(self.retrieve(), "test-secret")
+        actions = [outer["action"] for outer, _ in self.server.requests]
+        self.assertEqual(actions.count("associate"), 1)
+        self.assertEqual(actions.count("test-associate"), 1)
         self.assertNotEqual(
             directory,
             association_directory(replace(self.config, profile="default")),
@@ -85,19 +104,37 @@ class KeePassXCTest(unittest.TestCase):
         self.assertFalse(path.exists())
         self.warn.assert_not_called()
 
+    def test_a_pairing_saved_by_the_earlier_adapter_keeps_working(self):
+        # keepassxc-proxy-client's adapter saved the same file: the
+        # identifier and the base64 public identification key.
+        key = base64.b64encode(bytes(range(32))).decode()
+        self.server.associations["earlier"] = key
+        path = self.state_path()
+        association_directory(self.config).mkdir(mode=0o700, parents=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "database": "database-identity",
+                    "id": "earlier",
+                    "key": key,
+                }
+            )
+        )
+        path.chmod(0o600)
+        self.assertEqual(self.retrieve(), "test-secret")
+        actions = [outer["action"] for outer, _ in self.server.requests]
+        self.assertNotIn("associate", actions)
+
     def test_pairing_named_by_the_host_is_kept(self):
-        self.assertEqual(retrieve(self.config, self.warn), "test-secret")
+        self.assertEqual(self.retrieve(), "test-secret")
         earlier = association_directory(self.config)
         with patch(
             "kp_sync.host_identity.machine_id", return_value="0123abcd" * 4
         ):
             self.assertNotEqual(association_directory(self.config), earlier)
-            self.assertEqual(retrieve(self.config, self.warn), "test-secret")
-            self.assertTrue(
-                (
-                    association_directory(self.config) / "association.json"
-                ).exists()
-            )
+            self.assertEqual(self.retrieve(), "test-secret")
+            self.assertTrue(self.state_path().exists())
             renamed = replace(self.config, host="another-host")
             self.assertEqual(
                 association_directory(renamed),
@@ -111,223 +148,253 @@ class KeePassXCTest(unittest.TestCase):
                 association_directory(self.config),
             )
         self.assertFalse(earlier.exists())
-        self.client.associate.assert_called_once()
+        self.assertEqual(len(self.server.associations), 1)
 
     def test_ambiguity_warns_without_choosing_or_disclosing_credentials(self):
-        self.client.get_logins.return_value = [
+        self.server.entries[URL] = [
             {"password": "secret-a"},
             {"password": "secret-b"},
         ]
-        self.assertIsNone(retrieve(self.config, self.warn))
-        self.assertIn(
-            "Multiple KeePassXC entries", self.warn.call_args.args[0]
-        )
+        self.assertIsNone(self.retrieve())
         self.assertNotIn("secret", self.warn.call_args.args[0])
+        self.warned("Multiple KeePassXC entries")
 
     def test_revoked_pairing_is_not_silently_replaced(self):
-        from keepassxc_proxy_client.protocol import (
-            ResponseUnsuccesfulException,
-        )
-
-        retrieve(self.config, self.warn)
-        self.client.test_associate.side_effect = ResponseUnsuccesfulException(
-            {"errorCode": "8", "error": "must not appear in logs"}
-        )
-        self.assertIsNone(retrieve(self.config, self.warn))
-        self.client.associate.assert_called_once()
-        self.assertIn("association rejected", self.warn.call_args.args[0])
+        self.retrieve()
+        self.server.associations.clear()
+        self.assertIsNone(self.retrieve())
+        self.warned("association rejected")
+        self.assertEqual(self.server.associations, {})
+        self.assertNotIn("e8", self.log.getvalue())
 
     def test_locked_denied_no_match_and_timeout_close_connection(self):
-        from keepassxc_proxy_client.protocol import (
-            ResponseUnsuccesfulException,
-        )
-
-        for code in ("1", "6", "15", "19"):
-            with self.subTest(code=code):
-                self.client.get_databasehash.side_effect = (
-                    ResponseUnsuccesfulException({"errorCode": code})
-                )
-                self.assertIsNone(retrieve(self.config, self.warn))
+        self.retrieve()
+        for prepare in (
+            lambda s: setattr(s, "locked", True),
+            lambda s: setattr(s, "allow", False),
+            lambda s: s.entries.clear(),
+        ):
+            with self.subTest(prepare):
+                self.server.locked, self.server.allow = False, True
+                self.server.entries[URL] = [{"password": "test-secret"}]
+                prepare(self.server)
+                self.assertIsNone(self.retrieve())
                 self.warn.assert_not_called()
-        self.client.get_databasehash.side_effect = TimeoutError
-        self.assertIsNone(retrieve(self.config, self.warn))
-        self.warn.assert_called_once()
-        self.assertEqual(self.client.socket.close.call_count, 5)
+        self.server.locked = False
+        self.server.silent.add("get-logins")
+        self.config.ui["dialog_timeout"] = 0.5
+        self.assertIsNone(self.retrieve())
+        self.warned("connection, timeout")
+        # Every connection was closed, the failing ones included.
+        deadline = time.monotonic() + 5
+        while self.server.closed < self.server.connections:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
+    def test_pairing_is_refused_when_the_user_declines(self):
+        self.server.approve = False
+        self.assertIsNone(self.retrieve())
+        self.warn.assert_not_called()
+        self.assertFalse(self.state_path().exists())
 
     def test_corrupt_or_symlink_state_is_preserved_and_warned(self):
-        retrieve(self.config, self.warn)
-        path = association_directory(self.config) / "association.json"
+        self.retrieve()
+        path = self.state_path()
         for content in ("invalid json", '{"version": 1}'):
             path.write_text(content)
-            self.assertIsNone(retrieve(self.config, self.warn))
+            self.assertIsNone(self.retrieve())
             self.assertEqual(path.read_text(), content)
         path.unlink()
         elsewhere = self.root / "elsewhere"
         elsewhere.write_text("untouched")
         path.symlink_to(elsewhere)
-        self.assertIsNone(retrieve(self.config, self.warn))
+        self.assertIsNone(self.retrieve())
         self.assertTrue(path.is_symlink())
         self.assertEqual(elsewhere.read_text(), "untouched")
         with self.assertRaises(OSError):
             disconnect(self.config)
 
     def test_disconnect_can_remove_corrupt_private_regular_state(self):
-        retrieve(self.config, self.warn)
-        path = association_directory(self.config) / "association.json"
+        self.retrieve()
+        path = self.state_path()
         path.write_text("invalid json")
         disconnect(self.config)
         self.assertFalse(path.exists())
 
-    def test_other_database_and_changed_reply_are_rejected(self):
-        retrieve(self.config, self.warn)
-        self.client.get_databasehash.return_value = "another-database"
-        self.assertIsNone(retrieve(self.config, self.warn))
-        self.assertIn("select the paired", self.warn.call_args.args[0])
-        self.client.get_databasehash.return_value = "database-identity"
-        self.client.response_hash = "another-database"
-        self.assertIsNone(retrieve(self.config, self.warn))
-        self.assertIn("invalid protocol", self.warn.call_args.args[0])
+    def test_other_database_and_changed_replies_are_rejected(self):
+        self.retrieve()
+        self.server.database = "another-database"
+        self.assertIsNone(self.retrieve())
+        self.warned("select the paired")
+        self.server.database = "database-identity"
+        for action in ("test-associate", "get-logins"):
+            for spoil in ("hash", "no-hash"):
+                with self.subTest(action=action, spoil=spoil):
+                    self.server.wrong = {action: spoil}
+                    self.assertIsNone(self.retrieve())
+                    self.warned("invalid protocol")
+        disconnect(self.config)
+        self.server.wrong = {"associate": "hash"}
+        self.assertIsNone(self.retrieve())
+        self.warned("invalid protocol")
+        self.assertFalse(self.state_path().exists())
 
     def test_duplicate_lookup_does_not_wait_or_open_second_dialog(self):
         from kp_sync.lock import file_lock
 
-        retrieve(self.config, self.warn)
-        self.factory.reset_mock()
+        self.retrieve()
+        before = self.server.connections
         with file_lock(
             association_directory(self.config) / "association.lock"
         ):
-            self.assertIsNone(retrieve(self.config, self.warn))
-        self.factory.assert_not_called()
+            self.assertIsNone(self.retrieve())
+        self.assertEqual(self.server.connections, before)
 
-    def test_bounded_reader_handles_fragments_events_and_bad_nonce(self):
-        connection = _connection(1)
-        self.addCleanup(connection.socket.close)
-        actual_socket = connection.socket
-        connection.socket = Mock()
-        self.addCleanup(actual_socket.close)
-        nonce = base64.b64encode(
-            (int.from_bytes(connection.nonce, "little") + 1).to_bytes(
-                24, "little"
-            )
-        ).decode()
-        reply = json.dumps(
-            {
-                "action": "change-public-keys",
-                "nonce": nonce,
-                "success": "true",
-            }
-        ).encode()
-        event = b'{"action":"database-locked"}'
-        connection.socket.recv.side_effect = [event + reply[:4], reply[4:]]
-        result = connection.get_unencrypted_response()
-        self.assertEqual(result["nonce"], nonce)
-        connection.socket.recv.side_effect = [
-            json.dumps({**result, "nonce": "wrong"}).encode()
-        ]
-        with self.assertRaises(ConnectorError):
-            connection.get_unencrypted_response()
-        connection.socket.recv.side_effect = [b""]
-        with self.assertRaises(ConnectorError):
-            connection.get_unencrypted_response()
-
-    def test_reader_times_out_and_rejects_oversized_reply(self):
-        connection = _connection(1)
-        self.addCleanup(connection.socket.close)
-        actual_socket = connection.socket
-        connection.socket = Mock()
-        self.addCleanup(actual_socket.close)
-        with patch(
-            "kp_sync.keepassxc.time.monotonic", return_value=float("inf")
-        ):
-            with self.assertRaises(TimeoutError):
-                connection.get_unencrypted_response()
-        connection.socket.recv.return_value = b"x" * 4096
-        with patch("kp_sync.keepassxc.MAX_REPLY", 4096):
-            with self.assertRaises(ConnectorError):
-                connection.get_unencrypted_response()
-
-    def test_real_client_encrypted_exchange_and_no_unlock_requests(self):
-        from nacl.public import Box, PrivateKey, PublicKey
-
-        server_key = PrivateKey.generate()
-        connection = _connection(1)
-        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.root)}):
-            self.assertEqual(
-                connection.get_socket_path(),
-                str(self.root / "org.keepassxc.KeePassXC.BrowserServer"),
-            )
-        actual_socket = connection.socket
-        self.addCleanup(actual_socket.close)
-        wire = Mock()
-        connection.socket = wire
-        packets = []
-
-        def send(data):
-            request = json.loads(data)
-            self.assertNotIn("triggerUnlock", request)
-            nonce = base64.b64decode(request["nonce"])
-            reply_nonce = (int.from_bytes(nonce, "little") + 1).to_bytes(
-                24, "little"
-            )
-            reply = {
-                "action": request["action"],
-                "nonce": base64.b64encode(reply_nonce).decode(),
-                "success": "true",
-            }
-            if request["action"] == "change-public-keys":
-                wire.box = Box(
-                    server_key,
-                    PublicKey(base64.b64decode(request["publicKey"])),
-                )
-                reply["publicKey"] = base64.b64encode(
-                    bytes(server_key.public_key)
-                ).decode()
-            else:
-                body = json.loads(
-                    wire.box.decrypt(
-                        base64.b64decode(request["message"]), nonce
-                    )
-                )
-                self.assertEqual(body["action"], request["action"])
-                payload = {
-                    "nonce": reply["nonce"],
-                    "success": "true",
-                    "hash": "database-identity",
-                    "id": "kp-sync-test",
-                }
-                if request["action"] == "get-logins":
-                    payload.update(
-                        count=1, entries=[{"password": "test-secret"}]
-                    )
-                reply["message"] = base64.b64encode(
-                    wire.box.encrypt(
-                        json.dumps(payload).encode(), reply_nonce
-                    ).ciphertext
-                ).decode()
-            encoded = json.dumps(reply).encode()
-            packets.extend((encoded[:7], encoded[7:]))
-
-        wire.sendall.side_effect = send
-        wire.recv.side_effect = lambda _: packets.pop(0)
-        connection.connect("synthetic")
-        self.assertEqual(connection.get_databasehash(), "database-identity")
-        self.assertTrue(connection.associate())
-        self.assertTrue(connection.test_associate())
-        self.assertEqual(
-            connection.get_logins("https://kp-sync-test.invalid"),
-            [{"password": "test-secret"}],
-        )
-        self.assertEqual(connection.response_hash, "database-identity")
+    def test_no_unlock_request_and_nothing_secret_logged(self):
+        self.server.signal_first = True
+        self.server.chunk = 7
+        self.assertEqual(self.retrieve(), "test-secret")
+        self.assertEqual(self.retrieve(), "test-secret")
+        for outer, inner in self.server.requests:
+            self.assertNotIn("triggerUnlock", outer)
+            self.assertNotIn("triggerUnlock", inner or {})
+        self.assertNotIn("test-secret", self.log.getvalue())
 
     def test_missing_extra_warns_and_disabled_lookup_does_not_import(self):
-        with patch.dict(
-            "sys.modules", {"keepassxc_proxy_client.protocol": None}
-        ):
-            self.assertIsNone(retrieve(self.config, self.warn))
-            self.assertIn(
-                "install the keepassxc extra", self.warn.call_args.args[0]
-            )
-            self.warn.reset_mock()
+        with patch.dict("sys.modules", {"nacl.exceptions": None}):
+            self.assertIsNone(self.retrieve())
+            self.warned("install the keepassxc extra")
             self.config.credentials.pop("keepassxc")
-            self.assertIsNone(retrieve(self.config, self.warn))
+            self.assertIsNone(self.retrieve())
             self.warn.assert_not_called()
+
+    def test_no_keepassxc_is_only_informational(self):
+        self.server.close()
+        self.assertIsNone(self.retrieve())
+        self.warn.assert_not_called()
+        self.assertIn("not available", self.log.getvalue())
+
+
+class ClientTest(Base):
+    def client(self, timeout=5):
+        client = Client(timeout, str(socket_file(self.root)))
+        self.addCleanup(client.close)
+        return client
+
+    def paired(self, client):
+        client.connect()
+        client.database_hash()
+        return client.associate()
+
+    def test_encrypted_exchange_follows_keepassxcs_format(self):
+        client = self.client()
+        identity, key = self.paired(client)
+        self.assertEqual(len(key), 32)
+        self.assertEqual(
+            client.get_logins(URL, identity, key),
+            [{"login": "u", "password": "test-secret"}],
+        )
+        for outer, inner in self.server.requests[1:]:
+            self.assertEqual(inner["action"], outer["action"])
+            self.assertEqual(outer["clientID"], client.client_id)
+        nonces = [outer["nonce"] for outer, _ in self.server.requests]
+        self.assertEqual(len(set(nonces)), len(nonces))
+
+    def test_nonce_increment_is_little_endian_and_wraps(self):
+        self.assertEqual(increment(b"\xff\x00"), b"\x00\x01")
+        self.assertEqual(increment(b"\xff" * 24), b"\x00" * 24)
+
+    def test_fragments_and_signals_are_read_whole(self):
+        self.server.chunk = 3
+        self.server.signal_first = True
+        client = self.client()
+        self.paired(client)
+
+    def test_spoiled_replies_are_refused(self):
+        for action in ("change-public-keys", "get-databasehash"):
+            for spoil in (
+                "nonce",
+                "inner-nonce",
+                "inner-action",
+                "action",
+                "no-hash",
+            ):
+                if action == "change-public-keys" and spoil != "nonce":
+                    continue
+                with self.subTest(action=action, spoil=spoil):
+                    self.server.wrong = {action: spoil}
+                    client = self.client()
+                    with self.assertRaises(BrowserProtocolError):
+                        client.connect()
+                        client.database_hash()
+        self.server.wrong = {"get-databasehash": "garbage"}
+        with self.assertRaisesRegex(BrowserProtocolError, "not a JSON object"):
+            client = self.client()
+            client.connect()
+            client.database_hash()
+
+    def test_a_reply_over_one_mebibyte_is_refused(self):
+        self.server.wrong = {"get-databasehash": "huge"}
+        client = self.client()
+        client.connect()
+        with self.assertRaisesRegex(BrowserProtocolError, "size limit"):
+            client.database_hash()
+
+    def test_one_deadline_for_the_whole_transaction(self):
+        # Each reply comes in time; all of them together do not.
+        self.server.delay = 0.3
+        client = self.client(timeout=0.8)
+        with self.assertRaises(TimeoutError):
+            self.paired(client)
+
+    def test_error_codes_are_raised(self):
+        self.server.locked = True
+        client = self.client()
+        client.connect()
+        with self.assertRaises(KeePassXCError) as raised:
+            client.database_hash()
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_the_socket_and_its_peer_must_be_the_users(self):
+        link = self.root / "link"
+        link.symlink_to(socket_file(self.root))
+        with self.assertRaisesRegex(BrowserProtocolError, "unsafe"):
+            Client(5, str(link)).connect()
+        plain = self.root / "plain"
+        plain.write_text("")
+        with self.assertRaisesRegex(BrowserProtocolError, "unsafe"):
+            Client(5, str(plain)).connect()
+        with patch.object(
+            keepassxc_client, "peer_uid", return_value=os.getuid() + 1
+        ):
+            with self.assertRaisesRegex(BrowserProtocolError, "another user"):
+                self.client().connect()
+        self.assertEqual(
+            keepassxc_client.peer_uid(self.connected()), os.getuid()
+        )
+
+    def connected(self):
+        sock = socket.socket(socket.AF_UNIX)
+        self.addCleanup(sock.close)
+        sock.connect(str(socket_file(self.root)))
+        return sock
+
+    def test_socket_places(self):
+        application = (
+            self.root
+            / "app"
+            / "org.keepassxc.KeePassXC"
+            / "org.keepassxc.KeePassXC.BrowserServer"
+        )
+        self.assertEqual(socket_path(), str(socket_file(self.root)))
+        application.parent.mkdir(parents=True)
+        application.write_text("")
+        self.assertEqual(socket_path(), str(application))
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}):
+            self.assertEqual(
+                socket_path(), "/tmp/org.keepassxc.KeePassXC.BrowserServer"
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
