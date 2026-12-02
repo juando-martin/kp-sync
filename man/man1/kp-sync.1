@@ -422,12 +422,19 @@ ask to pair again.
 Open the profile's main window (needs the
 .B gui
 extra, PySide6): a list of pages on the left (status, copies,
-machines) showing the same cached state as
+machines, activity) showing the same cached state as
 .BR status ,
-read again every ten seconds and on
-.BR Refresh .
-It never starts the daemon or contacts an endpoint by itself. One
-window per profile: starting it again shows the open one. Its size and
+read again every ten seconds, on
+.B Refresh
+and when the running daemon reports a change (a sync, a lease, a
+pending decision), which the activity page lists while the window is
+open. A tray icon shows the state (synchronized, synchronizing,
+unsynchronized changes, decision waiting, cloud unreachable, failed);
+closing the window then leaves the icon, and
+.B Quit
+in its menu ends the GUI. It never starts the daemon or contacts an
+endpoint by itself. One window per profile: starting it again shows
+the open one. Its size and
 last page are kept in
 .IR $XDG_CONFIG_HOME/kp\-sync/gui.ini .
 .SS "Removable drives"

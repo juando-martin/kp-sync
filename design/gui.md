@@ -52,8 +52,18 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   time: the running daemon's `status` answer (never activating one), or
   the cached status `kp-sync status` reads without a daemon. A reading
   that fails is shown as the problem, never a crash. It is read again
-  every ten seconds and on **Refresh**; nothing in it contacts an
-  endpoint.
+  every ten seconds, on **Refresh** and after each daemon event;
+  nothing in it contacts an endpoint.
+- A thread follows the daemon's events (`Client.subscribe`, which never
+  starts a daemon; tried again every five seconds while none runs, and
+  after a stream ends or breaks). The Activity page lists their changes
+  (sync started and finished or failed, leases started and ended,
+  decision count), kept in memory only and bounded. The tray icon shows
+  `gui/model.py`'s `tray_state`: syncing, failed (or an unreadable
+  status), decision waiting, unsynchronized hub, cloud unreachable at
+  the last run, synchronized, in that order. With a tray, closing the
+  window hides it and **Quit** ends the GUI; quitting or closing
+  without a tray stops following the daemon.
 - `kp-sync gui-dialog` (hidden from help) is a short helper the daemon,
   or an in-process command, runs for **one** question, as it runs zenity
   today: one JSON request on stdin, one JSON answer on stdout, exit. It

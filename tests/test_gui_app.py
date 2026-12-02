@@ -163,6 +163,68 @@ class ModelTest(unittest.TestCase):
         )
 
 
+class EventTextTest(unittest.TestCase):
+    def lines(self, previous, event):
+        return model.describe_event(previous, event)
+
+    def test_the_first_event_is_the_state_not_a_change(self):
+        for event in (
+            {"event": "sync", "syncing": True, "last": {"failed": True}},
+            {"event": "leases", "leases": [{"name": "app:x", "kind": "app"}]},
+            {"event": "decisions", "count": 2},
+        ):
+            with self.subTest(event=event):
+                self.assertEqual(self.lines(None, event), [])
+
+    def test_sync_lines(self):
+        idle = {"event": "sync", "syncing": False, "runs": 1, "last": None}
+        running = {**idle, "syncing": True}
+        self.assertEqual(
+            self.lines(idle, running), ["Synchronization started"]
+        )
+        done = {**idle, "runs": 2, "last": {"run": 2, "action": "committed"}}
+        self.assertEqual(
+            self.lines(running, done),
+            ["Synchronization finished: committed"],
+        )
+        failed = {**idle, "last": {"run": 3, "failed": True, "dry_run": True}}
+        self.assertEqual(
+            self.lines(done, failed), ["Synchronization failed (dry run)"]
+        )
+        self.assertEqual(self.lines(done, done), [])
+
+    def test_lease_lines_name_kind_and_name(self):
+        before = {
+            "event": "leases",
+            "leases": [{"name": "app:keepassxc", "kind": "app"}],
+        }
+        after = {
+            "event": "leases",
+            "leases": [{"name": "drive:S:0000-0001", "kind": "drive"}],
+        }
+        self.assertEqual(
+            self.lines(before, after),
+            ["drive S:0000-0001 started", "application keepassxc ended"],
+        )
+
+    def test_decision_lines(self):
+        cases = [
+            (0, 1, "1 decision is waiting"),
+            (1, 3, "3 decisions are waiting"),
+        ]
+        cases += [(3, 0, "No decision is waiting")]
+        cases += [(0, None, "The pending decisions cannot be read")]
+        for before, after, line in cases:
+            with self.subTest(before=before, after=after):
+                self.assertEqual(
+                    self.lines(
+                        {"event": "decisions", "count": before},
+                        {"event": "decisions", "count": after},
+                    ),
+                    [line],
+                )
+
+
 class SnapshotTest(Base):
     """Reading the status never starts a daemon."""
 
@@ -273,7 +335,7 @@ class WindowTest(QtCase):
 
     def test_pages_show_the_snapshot(self):
         window = self.window()
-        status_page, copies, machines = window.pages
+        status_page, copies, machines = window.pages[:3]
         self.assertEqual(status_page.state.text(), "Synchronized")
         self.assertEqual(status_page.fields["version"].text(), "a" * 12)
         self.assertEqual(status_page.fields["daemon"].text(), "running")
@@ -293,7 +355,7 @@ class WindowTest(QtCase):
                 False,
             )
         )
-        status_page, copies, _ = window.pages
+        status_page, copies = window.pages[:2]
         for label in (status_page.state, *status_page.fields.values()):
             self.assertEqual(label.textFormat(), Qt.TextFormat.PlainText)
         self.assertIn("<i>now</i>", status_page.fields["cloud"].text())
@@ -368,10 +430,222 @@ class WindowTest(QtCase):
         directory = Path(target)
         directory.mkdir(parents=True, exist_ok=True)
         window = self.window()
-        for row, name in enumerate(("status", "copies", "machines")):
+        for line in (
+            "Following the daemon",
+            "application keepassxc started",
+            "Synchronization started",
+            "Synchronization finished: committed",
+            "drive SERIAL1:0000-0001 started",
+        ):
+            window.activity.add(line)
+        for row, name in enumerate(
+            ("status", "copies", "machines", "activity")
+        ):
             window.categories.setCurrentRow(row)
             self.settle(window)
             window.grab().save(str(directory / f"main-{name}.png"))
+
+
+class FakeSubscription:
+    """Events from a queue; ``None`` ends the stream as a stop does."""
+
+    def __init__(self):
+        import queue
+
+        self.queue = queue.Queue()
+        self.closed = threading.Event()
+
+    def __iter__(self):
+        while not self.closed.is_set():
+            item = self.queue.get()
+            if item is None:
+                return
+            yield item
+
+    def close(self):
+        self.closed.set()
+        self.queue.put(None)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class EventWindowTest(QtCase):
+    setUp = WindowTest.setUp
+    wait_for = WindowTest.wait_for
+
+    def events_window(self, subscriptions):
+        from PySide6.QtCore import QSettings
+
+        from kp_sync.gui import app
+
+        given = []
+
+        def subscribe():
+            if not subscriptions:
+                raise ConnectionRefusedError("no daemon")
+            given.append(subscriptions.pop(0))
+            return given[-1]
+
+        patcher = patch.object(app, "RESUBSCRIBE", 0.05)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.settings = QSettings(
+            str(self.root / "gui.ini"), QSettings.Format.IniFormat
+        )
+        window = app.MainWindow(
+            lambda: model.Snapshot(status(), True),
+            profile="t",
+            settings=self.settings,
+            subscribe=subscribe,
+        )
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window._shutdown)
+        return window, given
+
+    def activity(self, window):
+        items = window.activity.list
+        return [items.item(row).text()[10:] for row in range(items.count())]
+
+    def test_events_become_activity_and_tray_state(self):
+        stream = FakeSubscription()
+        window, _ = self.events_window([stream])
+        self.wait_for(lambda: "Following the daemon" in self.activity(window))
+        idle = {"event": "sync", "syncing": False, "runs": 0, "last": None}
+        stream.queue.put(idle)
+        stream.queue.put({**idle, "syncing": True})
+        self.wait_for(lambda: window.state == model.SYNCING)
+        self.assertIn("Synchronization started", self.activity(window))
+        self.assertEqual(
+            window.tray.toolTip(), "KeePass sync (t): Synchronizing"
+        )
+        stream.queue.put(
+            {**idle, "runs": 1, "last": {"run": 1, "failed": True}}
+        )
+        self.wait_for(lambda: window.state == model.ERROR)
+        self.assertIn("Synchronization failed", self.activity(window))
+
+    def test_a_stopped_daemon_is_followed_again_when_it_returns(self):
+        first, second = FakeSubscription(), FakeSubscription()
+        window, given = self.events_window([first, second])
+        self.wait_for(lambda: given == [first])
+        first.queue.put({"event": "sync", "syncing": True, "last": None})
+        self.wait_for(lambda: window.state == model.SYNCING)
+        first.queue.put(None)
+        self.wait_for(lambda: "The daemon stopped" in self.activity(window))
+        # A stopped daemon's last sync state is forgotten.
+        self.wait_for(lambda: window.state == model.SYNCED)
+        self.wait_for(lambda: given == [first, second])
+
+    def test_no_daemon_is_retried_quietly(self):
+        window, given = self.events_window([])
+        self.settle(None, 0.3)
+        self.assertEqual(self.activity(window), [])
+        self.assertEqual(window.state, model.SYNCED)
+
+    def test_quit_stops_following(self):
+        stream = FakeSubscription()
+        window, _ = self.events_window([stream])
+        self.wait_for(lambda: "Following the daemon" in self.activity(window))
+        with patch.object(self.app, "quit") as quit_:
+            window.quit_action.trigger()
+        quit_.assert_called_once()
+        self.assertTrue(stream.closed.is_set())
+        self.assertFalse(window.watcher._thread.is_alive())
+
+    def test_closing_without_a_tray_stops_following(self):
+        stream = FakeSubscription()
+        window, _ = self.events_window([stream])
+        window.show()
+        self.wait_for(lambda: "Following the daemon" in self.activity(window))
+        window.close()
+        self.assertTrue(stream.closed.is_set())
+
+    def test_a_broken_stream_ends_like_a_stopped_daemon(self):
+        class Broken(FakeSubscription):
+            def __iter__(self):
+                raise ValueError("unexpected daemon reply")
+                yield
+
+        broken, second = Broken(), FakeSubscription()
+        window, given = self.events_window([broken, second])
+        self.wait_for(lambda: given == [broken, second])
+        self.assertTrue(broken.closed.is_set())
+        self.assertIn("The daemon stopped", self.activity(window))
+
+    def test_activity_is_bounded(self):
+        from kp_sync.gui import app
+
+        window, _ = self.events_window([])
+        with patch.object(app, "ACTIVITY_LINES", 3):
+            for number in range(5):
+                window.activity.add(f"line {number}")
+        self.assertEqual(self.activity(window), ["line 2", "line 3", "line 4"])
+
+    def test_the_tray_menu(self):
+        window, _ = self.events_window([])
+        texts = [action.text() for action in window.tray_menu.actions()]
+        self.assertEqual(texts, ["Open window", "", "&Quit"])
+
+
+class DaemonEventsTest(Base):
+    """The window follows a real daemon and never starts one."""
+
+    @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+    def test_a_real_daemon_drives_the_activity_page(self):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QApplication
+
+        from kp_sync.daemon.server import Server
+        from kp_sync.gui import app
+
+        QApplication.instance() or QApplication(["kp-sync-test"])
+        for target, name, value in (
+            (app, "RESUBSCRIBE", 0.05),
+            (Server, "EVENT_POLL", 0.02),
+        ):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def refuse():
+            raise AssertionError("the GUI started a daemon")
+
+        settings = QSettings(
+            str(self.root / "gui.ini"), QSettings.Format.IniFormat
+        )
+        window = app.MainWindow(
+            lambda: model.read_snapshot(self.config, self.run),
+            profile="t",
+            settings=settings,
+            subscribe=lambda: Client(
+                self.config, directory=self.run, starter=refuse
+            ).subscribe(),
+        )
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window._shutdown)
+
+        def lines():
+            items = window.activity.list
+            return [
+                items.item(row).text()[10:] for row in range(items.count())
+            ]
+
+        def wait_for(condition):
+            deadline = time.monotonic() + 10
+            while not condition():
+                self.assertLess(time.monotonic(), deadline, lines())
+                QApplication.processEvents()
+                time.sleep(0.01)
+
+        time.sleep(0.2)
+        QApplication.processEvents()
+        self.assertEqual(lines(), [])
+        with self.real_daemon() as controller:
+            wait_for(lambda: "Following the daemon" in lines())
+            wait_for(lambda: "leases" in window.last_events)
+            with controller.guard:
+                controller.leases.take("drive:S:0000-0001", "drive")
+            wait_for(lambda: "drive S:0000-0001 started" in lines())
+        wait_for(lambda: "The daemon stopped" in lines())
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

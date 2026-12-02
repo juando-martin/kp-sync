@@ -15,6 +15,7 @@ from __future__ import annotations
 import fcntl
 import os
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -26,7 +27,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -37,8 +38,10 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QMainWindow,
+    QMenu,
     QStackedWidget,
     QStyle,
+    QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
     QToolBar,
@@ -51,6 +54,10 @@ from kp_sync.gui.style import apply_style, icon
 
 #: Milliseconds between two readings of the cached status.
 REFRESH = 10_000
+#: Seconds between attempts to subscribe while no daemon runs.
+RESUBSCRIBE = 5.0
+#: Activity lines kept (in memory only).
+ACTIVITY_LINES = 500
 
 
 def tr(text: str) -> str:
@@ -112,6 +119,66 @@ class Reader(QObject):
                     self._running = False
                     return
                 self._again = False
+
+
+class EventWatcher(QObject):
+    """Follows the daemon's events in a thread.
+
+    ``subscribe`` returns an iterable subscription with ``close`` (a
+    ``kp_sync.daemon.client.Subscription``); it must never start a
+    daemon. While none runs, it is tried again every ``RESUBSCRIBE``
+    seconds. ``event`` brings each event to the window; ``connected``
+    says when the stream starts or ends.
+    """
+
+    event = Signal(object)
+    connected = Signal(bool)
+
+    def __init__(self, subscribe, *, retry: float | None = None):
+        super().__init__()
+        self._subscribe = subscribe
+        self._retry = RESUBSCRIBE if retry is None else retry
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._current = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                subscription = self._subscribe()
+            except Exception:  # no daemon, or one that predates events
+                self._stop.wait(self._retry)
+                continue
+            with self._lock:
+                if self._stop.is_set():
+                    subscription.close()
+                    return
+                self._current = subscription
+            self.connected.emit(True)
+            try:
+                for item in subscription:
+                    self.event.emit(item)
+            except Exception:  # a broken stream ends like a stopped one
+                pass
+            finally:
+                with self._lock:
+                    self._current = None
+                subscription.close()
+            self.connected.emit(False)
+            self._stop.wait(self._retry)
+
+    def stop(self, timeout: float = 5) -> None:
+        self._stop.set()
+        with self._lock:
+            if self._current is not None:
+                self._current.close()
+        if self._thread is not None:
+            self._thread.join(timeout)
 
 
 class Table(QTableWidget):
@@ -322,10 +389,71 @@ class MachinesPage(Page):
         )
 
 
+class ActivityPage(Page):
+    title = "Activity"
+
+    def __init__(self):
+        super().__init__()
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "What the daemon did while this window was open. Kept "
+                    "in memory only; the journal has the full record."
+                )
+            )
+        )
+        self.list = QListWidget()
+        self.list.setAccessibleName(tr("Activity"))
+        self.layout_.addWidget(self.list)
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        pass
+
+    def add(self, line: str) -> None:
+        stamp = time.strftime("%H:%M:%S")
+        # QListWidgetItem text is plain: no markup is interpreted.
+        self.list.addItem(f"{stamp}  {line}")
+        while self.list.count() > ACTIVITY_LINES:
+            self.list.takeItem(0)
+        self.list.scrollToBottom()
+
+
+STATE_ICONS = {
+    model.SYNCED: ("keepassxc", QStyle.StandardPixmap.SP_DialogApplyButton),
+    model.SYNCING: ("view-refresh", QStyle.StandardPixmap.SP_BrowserReload),
+    model.UNSYNCED: (
+        "dialog-information",
+        QStyle.StandardPixmap.SP_MessageBoxInformation,
+    ),
+    model.DECISION: (
+        "dialog-warning",
+        QStyle.StandardPixmap.SP_MessageBoxWarning,
+    ),
+    model.OFFLINE: (
+        "network-offline",
+        QStyle.StandardPixmap.SP_DriveNetIcon,
+    ),
+    model.ERROR: ("dialog-error", QStyle.StandardPixmap.SP_MessageBoxCritical),
+}
+
+
+def state_icon(state: str) -> QIcon:
+    name, fallback = STATE_ICONS[state]
+    return icon(name, fallback)
+
+
 class MainWindow(QMainWindow):
     """Category list on the left, one page per category."""
 
-    def __init__(self, read, *, profile: str | None, settings: QSettings):
+    def __init__(
+        self,
+        read,
+        *,
+        profile: str | None,
+        settings: QSettings,
+        subscribe=None,
+        tray: bool = True,
+    ):
         super().__init__()
         self.settings = settings
         self.profile = profile
@@ -334,7 +462,16 @@ class MainWindow(QMainWindow):
             + (f" ({profile})" if profile else "")  # profile names are plain
         )
         self.snapshot = model.Snapshot({}, False)
-        self.pages: list[Page] = [StatusPage(), CopiesPage(), MachinesPage()]
+        self.sync_event: dict | None = None
+        self.last_events: dict[str, dict] = {}
+        self.state = model.SYNCED
+        self.activity = ActivityPage()
+        self.pages: list[Page] = [
+            StatusPage(),
+            CopiesPage(),
+            MachinesPage(),
+            self.activity,
+        ]
         self.categories = QListWidget()
         self.categories.setAccessibleName(tr("Categories"))
         self.categories.setMaximumWidth(180)
@@ -371,6 +508,19 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self.reader.request)
         self.timer.start(REFRESH)
 
+        self.quit_action = QAction(tr("&Quit"), self)
+        self.quit_action.setShortcut(QKeySequence.StandardKey.Quit)
+        self.quit_action.triggered.connect(self.quit)
+        self.addAction(self.quit_action)
+        self.tray = self._tray() if tray else None
+
+        self.watcher = None
+        if subscribe is not None:
+            self.watcher = EventWatcher(subscribe)
+            self.watcher.event.connect(self.on_event)
+            self.watcher.connected.connect(self.on_connected)
+            self.watcher.start()
+
         self.resize(settings.value(self._key("size"), QSize(820, 520)))
         last = settings.value(self._key("page"), 0)
         try:
@@ -385,25 +535,99 @@ class MainWindow(QMainWindow):
     def _key(self, name: str) -> str:
         return f"{self.profile or 'default'}/{name}"
 
+    def _tray(self) -> QSystemTrayIcon:
+        tray = QSystemTrayIcon(self)
+        menu = QMenu(self)
+        self.open_action = menu.addAction(tr("Open window"))
+        self.open_action.triggered.connect(self.raise_window)
+        menu.addSeparator()
+        menu.addAction(self.quit_action)
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._tray_activated)
+        self.tray_menu = menu
+        return tray
+
+    def _tray_activated(self, reason) -> None:
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            if self.isVisible() and not self.isMinimized():
+                self.hide()
+            else:
+                self.raise_window()
+
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
         self.snapshot = snapshot
         for page in self.pages:
             page.show_snapshot(snapshot)
-        self.statusBar().showMessage(
-            tr(model.STATE_TEXT[model.tray_state(snapshot)])
-        )
+        self.update_state()
+
+    def update_state(self) -> None:
+        self.state = model.tray_state(self.snapshot, self.sync_event)
+        text = tr(model.STATE_TEXT[self.state])
+        self.statusBar().showMessage(text)
+        if self.tray is not None:
+            self.tray.setIcon(state_icon(self.state))
+            self.tray.setToolTip(
+                tr("KeePass sync")
+                + (f" ({self.profile})" if self.profile else "")
+                + f": {text}"
+            )
+
+    def on_event(self, event: dict) -> None:
+        kind = event.get("event")
+        for line in model.describe_event(self.last_events.get(kind), event):
+            self.activity.add(tr(line))
+        self.last_events[kind] = event
+        if kind == "sync":
+            self.sync_event = event
+            self.update_state()
+        # Leases, decisions and results change what the pages show.
+        self.reader.request()
+
+    def on_connected(self, connected: bool) -> None:
+        if connected:
+            self.activity.add(tr("Following the daemon"))
+        else:
+            self.activity.add(tr("The daemon stopped"))
+            self.sync_event = None
+            self.last_events.clear()
+            self.reader.request()
 
     def raise_window(self) -> None:
         self.showNormal()
         self.raise_()
         self.activateWindow()
 
-    def closeEvent(self, event) -> None:
+    def _save(self) -> None:
         self.settings.setValue(self._key("size"), self.size())
         self.settings.setValue(self._key("page"), self.categories.currentRow())
         self.settings.sync()
-        self.timer.stop()
+
+    def closeEvent(self, event) -> None:
+        self._save()
+        if self.tray is not None and self.tray.isVisible():
+            # The tray icon stays: closing hides the window, as
+            # KeePassXC does; Quit ends the GUI.
+            event.ignore()
+            self.hide()
+            return
+        self._shutdown()
         super().closeEvent(event)
+
+    def _shutdown(self) -> None:
+        self.timer.stop()
+        if self.watcher is not None:
+            self.watcher.stop()
+        if self.tray is not None:
+            self.tray.hide()
+
+    def quit(self) -> None:
+        """Save, stop following the daemon and end the GUI."""
+        self._save()
+        self._shutdown()
+        self.hide()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
 
 class Instance:
@@ -503,12 +727,21 @@ def run(config, run_directory) -> int:
         return 1
     try:
         settings = QSettings(str(settings_path()), QSettings.Format.IniFormat)
+        from kp_sync.daemon.client import Client
+
         window = MainWindow(
             lambda: model.read_snapshot(config, run_directory),
             profile=config.profile,
             settings=settings,
+            # Client.subscribe never starts a daemon.
+            subscribe=lambda: Client(
+                config, directory=run_directory
+            ).subscribe(),
         )
         instance.listen(window.raise_window)
+        if window.tray is not None and QSystemTrayIcon.isSystemTrayAvailable():
+            window.tray.show()
+            app.setQuitOnLastWindowClosed(False)
         window.show()
         return app.exec()
     finally:

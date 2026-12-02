@@ -182,3 +182,74 @@ def decisions(status: dict[str, Any]) -> list[tuple[str, str]]:
         (str(key), str((value or {}).get("reason", "")))
         for key, value in (status.get("decisions") or {}).items()
     ]
+
+
+LEASE_TEXT = {
+    "app": "application",
+    "drive": "drive",
+    "session": "session",
+    "client": "client",
+    "access": "kp-access",
+    "pending": "pending decision",
+}
+
+
+def describe_event(
+    previous: dict[str, Any] | None, event: dict[str, Any]
+) -> list[str]:
+    """Activity lines for an event, given the last one of its kind.
+
+    The first event of a kind is the current state, not a change: it
+    gives no line. Lines name leases by kind and name; events carry no
+    database content.
+
+    Args:
+        previous: The last event of the same kind, or None.
+        event: The event (``event`` is ``sync``, ``leases`` or
+            ``decisions``).
+    """
+    kind = event.get("event")
+    if previous is None:
+        return []
+    lines = []
+    if kind == "sync":
+        if event.get("syncing") and not previous.get("syncing"):
+            lines.append("Synchronization started")
+        last = event.get("last") or {}
+        if last and last != previous.get("last"):
+            note = " (dry run)" if last.get("dry_run") else ""
+            if last.get("failed"):
+                lines.append(f"Synchronization failed{note}")
+            else:
+                action = last.get("action") or "finished"
+                lines.append(f"Synchronization finished: {action}{note}")
+    elif kind == "leases":
+
+        def names(item):
+            return {
+                (lease.get("name"), lease.get("kind"))
+                for lease in (item.get("leases") or ())
+                if isinstance(lease, dict)
+            }
+
+        def text(name, lease_kind, what):
+            shown = str(name).removeprefix(f"{lease_kind}:")
+            return f"{LEASE_TEXT.get(lease_kind, lease_kind)} {shown} {what}"
+
+        before, after = names(previous), names(event)
+        for name, lease_kind in sorted(after - before, key=str):
+            lines.append(text(name, lease_kind, "started"))
+        for name, lease_kind in sorted(before - after, key=str):
+            lines.append(text(name, lease_kind, "ended"))
+    elif kind == "decisions":
+        count = event.get("count")
+        if count != previous.get("count"):
+            if count is None:
+                lines.append("The pending decisions cannot be read")
+            elif count == 0:
+                lines.append("No decision is waiting")
+            elif count == 1:
+                lines.append("1 decision is waiting")
+            else:
+                lines.append(f"{count} decisions are waiting")
+    return lines
