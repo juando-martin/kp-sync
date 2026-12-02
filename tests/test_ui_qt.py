@@ -197,6 +197,101 @@ def _gone(pid, seconds):
     return False
 
 
+class RescuePromptTest(unittest.TestCase):
+    """The shutdown rescue question with the Qt dialogs."""
+
+    setUp = QtBackendTest.setUp
+    stub = QtBackendTest.stub
+    recorded = QtBackendTest.recorded
+
+    def coordinator(self, gui="qt"):
+        from types import SimpleNamespace
+
+        from kp_sync.daemon.rescue import RescueCoordinator
+
+        config = SimpleNamespace(
+            hub=self.root / "pass.kdbx",
+            ui={"gui": gui},
+            daemon={"rescue_wait": 60},
+        )
+        return RescueCoordinator(
+            config,
+            self.root,
+            mounts_provider=lambda: [],
+            notifier=lambda message, action: None,
+            environ={"DISPLAY": ":1"},
+        )
+
+    def zenity(self, returncode=0):
+        calls = []
+        real = subprocess.run
+
+        def run(argv, **kwargs):
+            if argv[0] != "zenity":
+                return real(argv, **kwargs)
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, returncode, "", "")
+
+        patcher = patch("kp_sync.daemon.rescue.subprocess.run", run)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_the_question_is_a_qt_window(self):
+        command = self.stub("print(json.dumps(True))")
+        zenity = self.zenity()
+        with patch("kp_sync.ui.qt.helper_command", lambda: command):
+            answer = self.coordinator()._desktop_prompt("Save it?", 30)
+        self.assertIs(answer, True)
+        self.assertEqual(zenity, [])
+        request = json.loads(self.recorded()["request"])
+        self.assertEqual(request["operation"], "confirm")
+        self.assertEqual(request["prompt"], "Save it?")
+        self.assertIs(request["default"], True)
+        self.assertEqual(request["timeout"], 30)
+        self.assertNotIn("Save it?", json.dumps(self.recorded()["argv"]))
+
+    def test_no_and_closing_are_kept(self):
+        for printed, expected in (("False", False), ("None", None)):
+            with self.subTest(printed=printed):
+                command = self.stub(f"print(json.dumps({printed}))")
+                zenity = self.zenity()
+                with patch("kp_sync.ui.qt.helper_command", lambda: command):
+                    answer = self.coordinator()._desktop_prompt("Save?", 30)
+                self.assertIs(answer, expected)
+                self.assertEqual(zenity, [])
+
+    def test_a_failing_helper_falls_back_to_zenity(self):
+        command = self.stub("sys.exit(3)")
+        zenity = self.zenity()
+        with patch("kp_sync.ui.qt.helper_command", lambda: command):
+            answer = self.coordinator()._desktop_prompt("Save it?", 30)
+        self.assertIs(answer, True)
+        self.assertEqual(zenity[0][:3], ["zenity", "--question", "--timeout"])
+        # Within what the helper left of the budget.
+        self.assertLess(int(zenity[0][3]), 30)
+
+    def test_zenity_when_configured(self):
+        zenity = self.zenity(returncode=1)
+        with patch(
+            "kp_sync.ui.qt.helper_command",
+            lambda: self.fail("the helper must not run"),
+        ):
+            answer = self.coordinator("zenity")._desktop_prompt("Save?", 30)
+        self.assertIs(answer, False)
+        self.assertEqual(len(zenity), 1)
+
+    @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+    def test_the_real_window_defers_at_its_timeout(self):
+        zenity = self.zenity()
+        with helper_environ():
+            started = time.monotonic()
+            answer = self.coordinator()._desktop_prompt("Save it?", 1)
+        self.assertIsNone(answer)
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertEqual(zenity, [])
+
+
 class QtProgressTest(unittest.TestCase):
     """The Qt waiting window, started and ended like zenity's."""
 

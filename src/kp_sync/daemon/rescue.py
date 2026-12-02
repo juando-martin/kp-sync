@@ -412,9 +412,33 @@ class RescueCoordinator:
         if output == "save" and action is not None:
             action()
 
+    def _qt_dialogs(self) -> bool:
+        from kp_sync.ui.factory import progress_backend
+
+        ui = getattr(self.config, "ui", None) or {}
+        return progress_backend(ui.get("gui", "zenity")) == "qt"
+
     def _desktop_prompt(self, message: str, timeout: float) -> bool | None:
         if not self._has_display() or timeout <= 0:
             return None
+        if self._qt_dialogs():
+            from kp_sync.log import info
+            from kp_sync.ui.base import UIUnavailable
+            from kp_sync.ui.qt import QtUI
+
+            started = self.clock()
+            try:
+                # Yes is the default, as in zenity's question.
+                return QtUI(timeout=max(1, int(timeout))).confirm(
+                    message, default=True
+                )
+            except UIUnavailable as exc:
+                # The offer must not be lost: ask with zenity instead,
+                # within what is left of the budget.
+                info(f"Qt rescue question unavailable ({exc}); using zenity")
+            timeout -= self.clock() - started
+            if timeout <= 0:
+                return None
         try:
             result = logged(subprocess.run, hide_text=True)(
                 [

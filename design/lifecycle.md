@@ -225,7 +225,8 @@ command is a short client that sends it a request over a Unix socket.
   rescue file `pass.rescue-HOST-TIME.kdbx` (encrypted like any copy; the
   key file is never written next to it). At stop, if the hub is still the
   only copy of its content and a display is available, the same offer is
-  shown as a dialog that waits up to `rescue_wait` (default 60 s, within
+  shown as a dialog (Qt with the Qt dialogs, else zenity; see the GUI
+  chapter) that waits up to `rescue_wait` (default 60 s, within
   `TimeoutStopSec`) for a drive. A rescue file is brought back with
   `kp-sync restore --merge --file`, or by attaching the drive. Nothing is
   written to the machine's own disk.

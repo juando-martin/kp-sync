@@ -101,9 +101,13 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   button, no timeout of its own. The daemon sends its own PID as
   `parent`; the window closes when its parent process is no longer
   that one, so a killed daemon leaves no window, however early it died.
-  Without PySide6 it is zenity's window, as with `zenity`. The shutdown
-  rescue prompt
-  (`daemon/rescue.py`) also stays zenity until G3.
+  Without PySide6 it is zenity's window, as with `zenity`.
+- The shutdown rescue question (`daemon/rescue.py`) is the helper's
+  `confirm` window under the same rule (G3): **Yes** the default, as in
+  zenity's, and the remaining `rescue_wait` as its timeout. If the
+  helper fails (no PySide6, no display for Qt), zenity asks instead
+  within what is left of the budget, so the offer is never lost to a
+  Qt problem; closing or the timeout means no rescue, as before.
 
 ## Dialog helper protocol
 

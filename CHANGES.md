@@ -20,6 +20,9 @@ hold the details; design decisions live in the `design/` chapters.
   whether a password is cached, with **Forget**. **Sync now** and
   **Resolve now** send `sync` and `resolve` to the daemon; otherwise
   it reads only local, cached state and never starts the daemon.
+- With the Qt dialogs, the shutdown question offering to save an
+  unsynchronized copy to a pendrive is a Qt window too (zenity's if the
+  Qt one cannot be shown).
 
 ## 0.11.0 (2026-12-02)
 
