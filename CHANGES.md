@@ -9,6 +9,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 - `--json` for `history`, `doctor`, `drive-setup --dry-run` and the
   `drive-retire` preview (keys in kp-sync(1), JSON OUTPUT).
+- `kp-sync upgrade` keeps the installed `gui` and `keepassxc` extras.
+  The preview and confirmation name the extras; an extra is not added
+  unless its packages are already installed or configured.
 - For the coming graphical client: the daemon streams state changes to
   a `subscribe` request (an older daemon refuses it), and its status
   says whether a sync is running.

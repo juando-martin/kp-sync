@@ -569,15 +569,42 @@ def download(
     return path
 
 
+def _extras(config: Config, *, distribution=None) -> list[str]:
+    """Optional features already in use in this installation."""
+    distribution = distribution or importlib.metadata.distribution
+    installed = set()
+    for name in ("PyNaCl", "PySide6-Essentials", "PySide6", "tomlkit"):
+        try:
+            distribution(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue
+        installed.add(name)
+    extras = []
+    if {
+        "PySide6-Essentials",
+        "PySide6",
+    } & installed and "tomlkit" in installed:
+        extras.append("gui")
+    if config.credentials.get("keepassxc") or "PyNaCl" in installed:
+        extras.append("keepassxc")
+    return extras
+
+
+def _extras_text(config: Config) -> str:
+    """The selected extras, for ``--check`` and the confirmation."""
+    return ", ".join(_extras(config)) or "none"
+
+
 def _install_args(config: Config, wheel: Path) -> list[str]:
-    extra = "[keepassxc]" if config.credentials.get("keepassxc") else ""
+    extras = _extras(config)
+    suffix = f"[{','.join(extras)}]" if extras else ""
     return [
         "install",
         "--no-input",
         "--disable-pip-version-check",
         "--upgrade-strategy",
         "only-if-needed",
-        f"{wheel}{extra}",
+        f"{wheel}{suffix}",
     ]
 
 
@@ -879,6 +906,7 @@ def upgrade(
         )
     if check:
         _require_unused(config, runner)
+        print("extras to keep: " + _extras_text(config))
         print("can be upgraded")
         return 0
     others = _other_profiles(config, default_install_paths(home).unit_dir)
@@ -952,6 +980,7 @@ def _replace(
             release, Path(temporary), sha256=sha256, opener=opener
         )
         print(f"verified {release.filename}: SHA-256 {release.sha256}")
+        print("extras to keep: " + _extras_text(config))
         print(
             "to install: " + ", ".join(_planned(config, wheel, runner=runner))
         )

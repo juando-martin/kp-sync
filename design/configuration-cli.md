@@ -319,7 +319,11 @@ it sends nothing but the requests for its package. Steps:
    and drive events fail with an error instead of mixing two releases.
 6. **Install.** `pip install` of the verified wheel with its
    dependencies, upgrading only what the release does not accept. The
-   `keepassxc` extra is included when `[credentials.keepassxc]` is set.
+   extras already in use are kept: `keepassxc` when
+   `[credentials.keepassxc]` is set or PyNaCl is installed, and `gui`
+   when a PySide6 distribution and tomlkit are installed. An extra is
+   never added merely because a newer release offers it. `--check` and
+   the confirmation name the selected extras without changing anything.
    `pip check` must run and report nothing for kp-sync. pip runs in its
    own session and SIGINT, SIGHUP and SIGTERM are deferred until it ends,
    so closing the terminal cannot leave the package half replaced. One

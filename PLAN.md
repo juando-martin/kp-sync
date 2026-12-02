@@ -354,6 +354,10 @@ join this list as one line and wait their turn.
     2026-12-03): 0.12.0 = G4 rest + G6.1/G6.2 + preview docs; 0.13.0
     = G5 1-5; 0.14.0 = G5 6-8 and the rest of G6. Route and specs in
     GUI-PLAN.md ("Route to 0.12.0").
+    G6.1 keeps optional extras during upgrades: `upgrade --check` and
+    the confirmation name them, with GUI dependencies and PyNaCl
+    detected from installed distributions and the configured KeePassXC
+    source kept as before.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released

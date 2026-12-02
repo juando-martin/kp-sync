@@ -379,15 +379,62 @@ class UpgradeTest(Base):
         call = self.system.ran("pip", "install", "--quiet")[-1]
         self.assertEqual(call[:4], [sys.executable, "-I", "-m", "pip"])
         self.assertIn("only-if-needed", call)
-        wheels = [word for word in call if word.endswith(".whl")]
+        wheels = [word for word in call if ".whl" in word]
         self.assertEqual(len(wheels), 1)
         self.assertTrue(wheels[0].startswith(str(self.run)))
 
-    def test_configured_lookup_keeps_its_extra(self):
+    def test_install_args_keep_only_extras_in_use(self):
+        present = {"PySide6-Essentials", "tomlkit", "PyNaCl"}
+
+        def distribution(name):
+            if name in present:
+                return object()
+            raise up.importlib.metadata.PackageNotFoundError(name)
+
+        self.assertEqual(
+            up._extras(self.config, distribution=distribution),
+            ["gui", "keepassxc"],
+        )
+        present.remove("tomlkit")
+        self.assertEqual(
+            up._extras(self.config, distribution=distribution), ["keepassxc"]
+        )
+        present.add("PySide6")
+        self.assertEqual(
+            up._extras(self.config, distribution=distribution), ["keepassxc"]
+        )
+        present.remove("PyNaCl")
         self.config.credentials["keepassxc"] = {"url": "https://x.invalid"}
-        self.upgrade()
-        call = self.system.ran("pip", "install", "--quiet")[-1]
-        self.assertTrue(any(word.endswith(".whl[keepassxc]") for word in call))
+        self.assertEqual(
+            up._extras(self.config, distribution=distribution), ["keepassxc"]
+        )
+
+    def test_planned_install_keeps_the_detected_extras(self):
+        with patch.object(up, "_extras", return_value=["gui", "keepassxc"]):
+            self.assertEqual(
+                up._planned(
+                    self.config,
+                    self.run / "kp_sync-0.12.0.whl",
+                    runner=self.system,
+                ),
+                ["kp-sync 0.11.0"],
+            )
+        call = self.system.ran("pip", "install", "--dry-run")[-1]
+        self.assertTrue(
+            any(word.endswith(".whl[gui,keepassxc]") for word in call)
+        )
+
+    def test_check_and_confirmation_name_the_extras(self):
+        with patch.object(up, "_extras", return_value=["gui"]):
+            self.assertEqual(self.upgrade(check=True), 0)
+            self.assertIn("extras to keep: gui", self.output.getvalue())
+            self.output.seek(0)
+            self.output.truncate()
+            ask = Mock(return_value="n")
+            self.assertEqual(
+                self.upgrade(yes=False, interactive=True, ask=ask), 1
+            )
+            self.assertIn("extras to keep: gui", self.output.getvalue())
 
     def test_post_install_failure_is_reported(self):
         self.system.post_install = 1
