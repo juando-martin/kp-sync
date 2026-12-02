@@ -16,6 +16,7 @@ Source decision records and manuals
 * :download:`Daemon and runtime lifecycle <../design/lifecycle.md>`
 * :download:`Endpoints and remote access <../design/endpoints-and-access.md>`
 * :download:`Applications, interaction and credentials <../design/interaction.md>`
+* :download:`Qt GUI client <../design/gui.md>`
 * :download:`Configuration and command contracts <../design/configuration-cli.md>`
 * :download:`Development and implementation planning <../design/development.md>`
 * :download:`Implementation plan and acceptance evidence <../PLAN.md>`

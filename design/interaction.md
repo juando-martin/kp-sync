@@ -132,7 +132,10 @@ send a request to the daemon, and in time-limited contexts return at once
     The delayed progress dialog remains zenity-only. Conflict review is a
     dedicated tkinter window (Python standard library) for all GUI backends:
     one list of conflicting entries, fields side by side (base / hub /
-    other), per-field choice, secrets masked with a show toggle;
+    other), per-field choice, secrets masked with a show toggle.
+    The planned `qt` backend shows the questions and the review through
+    the `kp-sync gui-dialog` helper; its protocol, review window and the
+    rest of the Qt client are in the [GUI chapter](gui.md);
   - `none`: never asks.
   Each decision has a safe answer for `none` and for a timed-out dialog:
   defer, overwrite nothing. The exception is "launch without the cloud?",

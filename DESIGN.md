@@ -23,6 +23,7 @@ structure-only reorganization.
 | [Daemon and runtime lifecycle](design/lifecycle.md) | [Daemon and leases](design/lifecycle.md#daemon-and-leases), [runtime state](design/lifecycle.md#runtime-state-all-under-xdg_runtime_dirkp-sync) |
 | [Endpoints and remote access](design/endpoints-and-access.md) | [Machines and pendrives](design/endpoints-and-access.md#machines-and-pendrives), [integration points](design/endpoints-and-access.md#integration-points) |
 | [Applications, interaction and credentials](design/interaction.md) | [Applications](design/interaction.md#applications-keepassxc-and-others), [user interaction](design/interaction.md#user-interaction), [credentials](design/interaction.md#credentials) |
+| [Qt GUI client](design/gui.md) | [Decisions](design/gui.md#decisions), [process model](design/gui.md#process-model), [dialog helper protocol](design/gui.md#dialog-helper-protocol), [conflict review window](design/gui.md#conflict-review-window), [configuration changes](design/gui.md#configuration-changes-and-the-running-daemon), [pages and wizards](design/gui.md#pages-wizards-and-what-they-call), [safety rules](design/gui.md#safety-rules) |
 | [Configuration and command contracts](design/configuration-cli.md) | [Configuration](design/configuration-cli.md#configuration-toml), [commands](design/configuration-cli.md#commands) |
 | [Development and implementation planning](design/development.md) | [Testing](design/development.md#testing), [documentation and integration API](design/development.md#documentation-and-integration-api), [implementation phases](design/development.md#implementation-phases), [open points](design/development.md#open-points) |
 
@@ -41,7 +42,8 @@ This is a navigation aid, not a second specification of the rules.
 | Lease ownership, synchronization serialization and runtime cleanup | [Daemon and leases](design/lifecycle.md#daemon-and-leases), [error handling and safety](design/architecture.md#error-handling-and-safety) |
 | Private runtime storage and explicit persistence exceptions | [Runtime state](design/lifecycle.md#runtime-state-all-under-xdg_runtime_dirkp-sync), [baseline store](design/history-and-sync.md#baseline-store), [configuration](design/configuration-cli.md#configuration-toml), [credentials](design/interaction.md#credentials) |
 | Credential lifetime, browser approval and secrets outside IPC/logs | [Credentials](design/interaction.md#credentials) |
-| Safe deferral, pending decisions and question/progress lifecycle | [User interaction](design/interaction.md#user-interaction) |
+| Safe deferral, pending decisions and question/progress lifecycle | [User interaction](design/interaction.md#user-interaction), [dialog helper protocol](design/gui.md#dialog-helper-protocol) |
+| GUI: secrets outside argv/logs, masked protected values, close/timeout/crash defer, no bypassing refusals | [GUI safety rules](design/gui.md#safety-rules), [credentials](design/interaction.md#credentials) |
 | SSH confinement, revocation, staged-copy retention and access uploads | [Integration points](design/endpoints-and-access.md#integration-points) |
 | Synthetic validation and safety mutations | [Testing](design/development.md#testing) |
 
@@ -57,6 +59,7 @@ This is a navigation aid, not a second specification of the rules.
 | udevmon integration (drive setup/retire, doctor) | Endpoints/access (integration points), configuration/commands, baseline store (decommissioned drives), testing |
 | Cloud reachability and offline launch warnings | Endpoints/access (rclone, cloud reach check), lifecycle (launch), configuration/commands (`doctor`), interaction, testing |
 | UI, applications or credentials | Interaction, lifecycle, configuration/commands, testing |
+| Qt GUI (dialogs, review, main window, wizards) | GUI, interaction, lifecycle, configuration/commands, testing; `GUI-PLAN.md` |
 | Configuration or CLI changes | Configuration/commands and the chapter owning the affected behavior |
 | Packaging, documentation or API work | Development, packaging decisions, affected contracts |
 | Upgrading an installation | Configuration/commands (upgrading), packaging decisions, lifecycle, testing |

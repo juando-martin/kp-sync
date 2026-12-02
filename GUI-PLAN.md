@@ -18,7 +18,8 @@ Update it as phases finish: delete what is done, keep what is left.
   `session`, `service`, `doctor`, `history`, `restore`, `cleanup`,
   `repair-history`, `upgrade`, `forget`, `keepassxc-disconnect`) are
   called the same way, under the same locks. The daemon gains only
-  what a client needs (events, reload), never GUI logic.
+  what a client needs (events), never GUI logic; configuration
+  changes take effect by restarting an idle daemon (decided in G0).
 - **Look:** like KeePassXC: Fusion style with a light/dark palette
   following KeePassXC's own setting, its layout (category list on the
   left, a page per category, toolbar, form dialogs), its icons.
@@ -31,6 +32,19 @@ Update it as phases finish: delete what is done, keep what is left.
   daemon nor the engine); the reviews follow. `tomlkit` is approved as
   a `gui` extra dependency. G1 may be built on G0's branch while G0 is
   unmerged. Icons from the installed KeePassXC at run time.
+
+## Decided in G0 (2026-12-02, unattended; owner gate pending)
+
+Recorded with reasons in [design/gui.md](design/gui.md):
+- **No `reload` request:** after a validated configuration write the
+  GUI restarts an idle daemon (`service restart daemon`) on request,
+  or leaves the change for its next start. G2 item 4 is therefore
+  that rule, not a protocol change.
+- **Feature order:** G3 daily use (tray, status, copies, machines,
+  pending decisions, activity, password cache, drives list, Qt
+  progress and rescue prompt); G4 wizards (profile and database, key
+  drives, SSH sessions, another machine); G5 the rest. The table is in
+  the chapter's "Pages, wizards and what they call".
 
 ## Rules for these phases
 
@@ -95,23 +109,10 @@ Update it as phases finish: delete what is done, keep what is left.
 
 ## Phases
 
-### G0. Design chapter (documents only)
+### G0. Design chapter (done on `gui-g0-design`)
 
-Write `design/gui.md` and add it to `DESIGN.md`'s chapter index, task
-reading guide and safety references; link it from the interaction
-chapter's user-interaction section. Content: the decisions above, the
-process model (below), the review protocol (G1), the event stream and
-reload (G2), page and wizard list with what each calls, the safety
-rules above, testing. Add PLAN 23's status. Owner gate: the owner reads
-the chapter before G1 merges.
-
-Process model to write down:
-- `kp-sync gui` starts the main window and tray icon in the user's
-  session (one instance per profile, a lock in the runtime directory;
-  a second start raises the first).
-- `kp-sync gui-dialog` (hidden) is a short helper the daemon runs for
-  one question, like zenity today: one JSON request on stdin, one JSON
-  answer on stdout, exit. The daemon never imports Qt.
+`design/gui.md` written and indexed. Owner gate: the owner reads the
+chapter before G1 merges.
 
 ### G1. Qt dialogs and conflict review (replaces tkinter)
 
@@ -171,9 +172,10 @@ Each item is small, separately useful, and its own commit:
    `gui` extra; imported lazily), preserving comments; every write
    validated by loading the result with `load_config` before an atomic
    replace; a refusal leaves the file unchanged.
-4. A `reload` request so a running daemon takes a changed
-   configuration (or a documented rule that the GUI restarts it with
-   `service restart` when idle, if reload proves unsafe: decide in G0).
+4. The restart-when-idle rule of the chapter's "Configuration changes
+   and the running daemon": a helper that returns the reasons not to
+   restart now (reusing `upgrade.use_refusals`) and runs
+   `service restart daemon` when there are none. No `reload` request.
 
 ### G3. Main window and tray
 
@@ -192,7 +194,7 @@ A Qt progress window replaces the zenity one when the GUI backend is
 
 - New profile and database: profile values, hub, key file, cloud
   remote; database creation by KeePassXC (open it and wait for the
-  file, or `keepassxc-cli` with the password on stdin: decide in G0);
+  file; decided in G0: no password handling of ours);
   first sync; `history --record-database`. Built on `setup`.
 - New key drive: insert, pick from the plugged-in drives, role, show
   the udevmon drop-in that will be written, run `drive-setup`, first
@@ -223,18 +225,6 @@ installed.
 | Icons | Decided: run time from the installed KeePassXC, falling back to Qt's standard icons; bundling only after a per-file licence check |
 | Review payload with secret values to the helper | On its stdin pipe, as passwords come back on stdout today |
 | `[ui].gui` default | `zenity` until G1b |
-| Database creation in G4 | Open KeePassXC; no password handling of ours |
 | Event stream framing | Same JSON lines, `type: "event"`, on a separate connection |
 | GUI settings file | `$XDG_CONFIG_HOME/kp-sync/gui.ini`, non-secret only |
 | Translations | English only; strings wrapped for Qt Linguist |
-
-## Feature list (for G0 to order)
-
-Tray icon; status; copies; machines; history graph; activity timeline;
-restore browser; large-deletion confirmation listing entries; unknown
-and foreign copies explained; hub rescue prompt; drives (list, check,
-retire, safe-to-unplug); SSH sessions (list, end, revoke, self-test,
-retire); kp-access leases and uploads; password cache; KeePassXC
-pairing and test lookup; cloud reachability; doctor; services; journal
-viewer with per-request debug; maintenance; upgrade; profiles; settings;
-"set up another machine"; translations; keyboard and screen reader use.

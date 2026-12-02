@@ -1,0 +1,218 @@
+# Qt GUI client
+
+The graphical client is another way to use kp-sync, never a second
+implementation of it. This chapter owns its process model, the dialog
+helper protocol, how it changes configuration, its page and wizard list
+and the safety rules it keeps. The route and phase status are in
+`GUI-PLAN.md` and `PLAN.md` item 23; the rules it relies on stay in
+their owning chapters ([user interaction](interaction.md#user-interaction),
+[credentials](interaction.md#credentials),
+[daemon and leases](lifecycle.md#daemon-and-leases),
+[commands](configuration-cli.md#commands)).
+
+## Decisions
+
+- **Toolkit:** Qt through PySide6 (LGPL), as the optional `gui` extra
+  (`PySide6-Essentials`, `tomlkit`). The CLI, the daemon and the engine
+  never import Qt; only `kp_sync/gui/` does, and only in its own
+  processes.
+- **One more client.** Requests the daemon serves (`sync`, `status`,
+  `resolve`, `run`, drive events, leases) go over the control socket as
+  the CLI sends them. Commands that run in the calling process today
+  (`setup`, `drive-setup`, `drive-retire`, `session`, `service`,
+  `doctor`, `history`, `restore`, `cleanup`, `repair-history`,
+  `upgrade`, `forget`, `keepassxc-disconnect`) are called the same way,
+  under the same locks, with the same refusals. The daemon gains only
+  what any client could use (an event stream), never GUI logic.
+- **Look:** like KeePassXC: Fusion style, a light or dark palette
+  following KeePassXC's own theme setting when it can be read (else the
+  desktop's), a category list on the left with one page per category,
+  a toolbar, form dialogs. Icons come from the installed KeePassXC at
+  run time (its `icons/application/scalable/actions/*.svg` under the
+  data directories), with Qt's standard icons as the fallback; no icon
+  file is copied into the repository.
+- **One look for questions:** with `[ui].gui = "qt"`, the daemon's
+  questions and the conflict review are Qt windows shown by the dialog
+  helper. zenity stays the default until the owner's G1b gate; the
+  tkinter review stays as the review of the other backends until G1c.
+- **English only**, with strings wrapped for Qt Linguist (`tr()`), so a
+  translation needs no code change.
+
+## Process model
+
+- `kp-sync gui` (G3) starts the main window and tray icon in the user's
+  session: one instance per profile, held by a lock in the profile's
+  runtime directory; a second start raises the first window and exits.
+  Its settings (window size, last page) go to
+  `$XDG_CONFIG_HOME/kp-sync/gui.ini`, never anything secret.
+- `kp-sync gui-dialog` (hidden from help) is a short helper the daemon,
+  or an in-process command, runs for **one** question, as it runs zenity
+  today: one JSON request on stdin, one JSON answer on stdout, exit. It
+  is started as `[sys.executable, "-m", "kp_sync", "gui-dialog"]`, so it
+  is the same installation as its caller, and it reads no profile,
+  configuration, keyring or socket. The daemon process never imports
+  Qt; a crash of the helper is a failed dialog, never a failed daemon.
+- The progress dialog stays the zenity one (`ui/progress.py`) with the
+  `qt` backend until the tray brings a Qt one (G3). The shutdown rescue
+  prompt (`daemon/rescue.py`) also stays zenity until G3.
+
+## Dialog helper protocol
+
+The helper speaks the custom-command protocol of
+[user interaction](interaction.md#user-interaction), so `QtUI` is the
+custom-command backend with a fixed command plus two operations:
+
+| `operation` | Request fields | Answer |
+|---|---|---|
+| `confirm` | `prompt`, `default` | `true`, `false` or `null` |
+| `choose` | `prompt`, `options` | one of `options` exactly, or `null` |
+| `password` | `prompt` | string or `null` |
+| `file_path` | `prompt` | string or `null` |
+| `warn` | `prompt` | `null` after the user closes it |
+| `review` | `conflicts` | `{id: "hub"\|"other"\|"base"}` or `null` |
+
+Every request may carry `timeout` (seconds); the helper closes its
+window and answers `null` when it expires, and the caller kills it a
+few seconds later if it has not answered. Exit status 0 carries the
+answer; 1 means cancel; 2 is an invalid request; anything else (3 when
+PySide6 cannot be imported or no display opens) is an error the caller
+turns into `UIUnavailable`, which the engine turns into a deferral.
+
+- **Secrets only through pipes.** The request (prompts quote database
+  content; `review` carries protected values) goes on stdin, a password
+  comes back on stdout; neither is logged nor put in argv or the
+  environment. The caller logs only the helper's argv.
+- **`review`** receives the conflicts list the merge builds (`merge.py`:
+  `id`, `label`, `base`, `hub`, `other`, `secret`, plus optional
+  fields it ignores). Its answer names every conflict exactly once with
+  `hub`, `other` or `base`; anything else (a missing or unknown ID,
+  another value, not an object) is rejected by `QtUI` as
+  `UIUnavailable`, so a broken helper defers instead of choosing.
+  `merge.py` keeps its own check as the last line.
+- **Safe answer.** Closing the window, Escape, the timeout, a crash, a
+  kill or unreadable output all end in `null` or `UIUnavailable`: the
+  decision is deferred and nothing is overwritten, as for every
+  backend.
+- **Without PySide6** (`importlib.util.find_spec` in the caller) `QtUI`
+  raises `UIUnavailable("... install the gui extra ...")` at each
+  question, never at construction, so configuration loading and syncs
+  that ask nothing are unaffected.
+
+## Conflict review window
+
+Parity with the tkinter window first, KeePassXC's look:
+
+- One row per conflicting field, grouped under its entry or group label
+  (the part of `label` before `: `), with base, hub and other side by
+  side and one radio-button group per row (`Hub`, `Other`, `Base`).
+  The default choice is `hub`, as in the tkinter window.
+- Buttons to choose one side for every row, **Apply** and **Defer**.
+  Everything is reachable by keyboard (Tab, arrows, Space); Apply is not
+  the default button, so Enter never applies by accident.
+- Values of `secret` rows show as dots until **Show protected values**
+  is checked; the toggle is per window, starts off and is forgotten
+  when the window closes. Values are shown as plain text (no rich text
+  or links interpreted).
+- Closing the window, Escape and the timeout defer (`null`); only Apply
+  answers with the choices.
+
+## Configuration changes and the running daemon
+
+Decided in G0: **restart when idle, no `reload` request.**
+
+The controller builds its working state from the configuration in its
+constructor: lease store and access TTL, triggers (debounce, poll,
+idle exit), the hub watch on `config.hub`, the session manager,
+credential watchers, rclone transports and drive reconciliation. A
+reload would have to rebuild each of them consistently while syncs,
+leases and questions may be live, which is a new and hard-to-test
+lifecycle path. A restart already exists and is exercised: named leases
+survive in `leases.json`, application leases are rediscovered, and
+connection-bound leases end with their clients by design.
+
+So the GUI writes a validated configuration (G2's `config_edit.py`) and
+then:
+
+1. If the profile's daemon is not running, nothing more: it reads the
+   new file at its next start.
+2. If it is running and idle (none of the use refusals `upgrade` and
+   `post-install` check in `upgrade.use_refusals`: no drive, session or
+   access lease, no live session, no running application; and no
+   pending decision, and no sync running according to G2's events),
+   it offers **Restart now**, which runs `kp-sync service restart
+   daemon`. The stop is the daemon's graceful one (a bounded final
+   sync); waiting for a running sync keeps an open question from being
+   cut short by that bound.
+3. Otherwise it says why not now and that the change applies once the
+   daemon restarts or exits on `idle_exit`. It never forces a restart.
+
+## Pages, wizards and what they call
+
+Order across the remaining phases (decided in G0). G3 brings what a
+user needs every day and what replaces terminal checks; G4 the guided
+setup that today needs the commands chapter; G5 the rarer maintenance
+and diagnosis. Everything stays read-only until a button is pressed;
+pages that contact endpoints (`doctor`, `history`, cloud reachability)
+never refresh by themselves.
+
+| Phase | Feature | Calls |
+|---|---|---|
+| G3 | Tray icon with state and menu | daemon `status`, events, `sync`, `run`, `down` |
+| G3 | Status page | daemon `status` |
+| G3 | Copies, unknown and foreign copies explained | `status --json` |
+| G3 | Machines (hubs in the shared history) | `status --json` |
+| G3 | Pending decisions | daemon `resolve`, G1 dialogs |
+| G3 | Activity timeline | G2 events |
+| G3 | Password cache (state, forget) | `forget` |
+| G3 | Drives: list, safe to unplug | `status --json`, daemon `down` |
+| G3 | Qt progress window, Qt rescue prompt | daemon events, helper |
+| G4 | New profile and database | `setup`, KeePassXC, `history --record-database` |
+| G4 | New key drive; check and retire drives | `drive-setup`, `drive-retire` previews |
+| G4 | SSH sessions: list, start, end, revoke, self-test, retire | `session`, `service`, `doctor --self-test` |
+| G4 | "Set up another machine" | `examples/README.md` steps, shown |
+| G5 | History graph and restore browser | `history --json`, `restore` (PLAN 2's diff) |
+| G5 | Large-deletion confirmation listing entries | needs an engine field; owner decision |
+| G5 | Cloud reachability, doctor with safe local fixes | `doctor --json` |
+| G5 | Services, journal viewer with per-request debug | `service`, `journalctl` |
+| G5 | Maintenance previews | `cleanup`, `repair-history` |
+| G5 | Upgrade with live refusal reasons | `upgrade --check` |
+| G5 | KeePassXC pairing and test lookup | `keepassxc` module, `keepassxc-disconnect` |
+| G5 | kp-access leases and uploads | `status --json` |
+| G5 | Settings forms, profiles and switching | G2 `config_edit.py` |
+| all | Keyboard and screen-reader use | Qt accessibility names |
+| later | Translations | Qt Linguist files |
+
+Database creation in G4 opens KeePassXC and waits for the file; kp-sync
+handles no new password of its own there.
+
+## Safety rules
+
+These restate, for the GUI, rules owned elsewhere; the owning sections
+win.
+
+- No password crosses the daemon socket. The GUI asks for it and writes
+  the kernel keyring itself, as the terminal client does. Never in
+  argv, the environment, logs or Qt settings files.
+- Protected values are hidden by default; showing them is an explicit
+  action per window, reset when the window closes.
+- Every decision keeps its safe answer: closing a window, a timeout or
+  a crash of the GUI or helper means defer, overwrite nothing.
+- No action bypasses a safety rule: no deleting pending decisions or
+  recovery files, no resetting history, no forced upgrade, no skipping
+  unknown-copy checks. Where the CLI refuses, the GUI shows the reasons
+  and what to do.
+- Pages never contact real endpoints by themselves.
+- State stays where it is today (runtime directory, configured stores).
+
+## Testing
+
+Follows [testing](development.md#testing). Qt tests set
+`QT_QPA_PLATFORM=offscreen` themselves, never use a real display, drive
+widgets with `QTest` and skip when PySide6 is missing. The helper is
+tested as a real subprocess; `QtUI` against the real helper; the
+daemon's `gui` path with a real daemon server in-process and the helper
+replaced by a test command speaking the protocol. Each safety behavior
+(masked by default, close/Escape/timeout/crash defer, invalid answers
+rejected) has a test that fails without it, shown by a mutation run
+with an unmutated control. Screenshots for review are rendered offscreen
+with made-up entries, never a real database.

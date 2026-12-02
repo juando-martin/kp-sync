@@ -313,6 +313,10 @@ join this list as one line and wait their turn.
     socket and the in-process commands; KeePassXC's look); the Qt
     conflict review replaces the tkinter one. Route, decisions and
     phases G0-G6 in [GUI-PLAN.md](GUI-PLAN.md). Large.
+    G0 done on branch `gui-g0-design` (2026-12-02, unattended): the
+    [GUI chapter](design/gui.md), with restart-when-idle instead of a
+    `reload` request and the G3-G5 feature order; owner gate (reading
+    the chapter) open.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Proposed 2026-12-02. `releases.py test` compares the daemon before
