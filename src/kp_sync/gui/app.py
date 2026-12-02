@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
 
 from kp_sync.gui import model
 from kp_sync.gui.style import apply_style, icon
+from kp_sync.gui.wizards import Task
 
 #: Milliseconds between two readings of the cached status.
 REFRESH = 10_000
@@ -562,6 +563,170 @@ class DrivesPage(Page):
         return [row for row in self.rows if row.get("attached")]
 
 
+class SessionsPage(Page):
+    """Named SSH sessions: start, stop, and the sessions running now.
+
+    ``sessions`` provides ``read_sessions()``, ``start_session(name)``
+    and ``stop_session(name)`` (``None`` leaves the page read-only and
+    empty). Reading runs systemctl and reads session records, in a
+    thread, whenever the window refreshes.
+    """
+
+    title = "SSH sessions"
+
+    def __init__(self, sessions=None):
+        super().__init__()
+        self.sessions = sessions
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "Sessions named in [ssh_sessions.NAME] run as user "
+                    "services. Their ssh login cannot ask in a terminal: it "
+                    "uses your keys, agent or the desktop's askpass helper. "
+                    "This window never asks for a password; to type one, "
+                    "run kp-sync session TARGET in a terminal."
+                )
+            )
+        )
+        self.configured = Table(
+            [tr("Session"), tr("Target"), tr("Mode"), tr("Service")]
+        )
+        self.configured.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.configured.itemSelectionChanged.connect(self.update_buttons)
+        self.layout_.addWidget(self.configured)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.start = QPushButton(tr("Start"))
+        self.stop = QPushButton(tr("Stop"))
+        for button in (self.start, self.stop):
+            button.setEnabled(False)
+            row.addWidget(button)
+        self.start.clicked.connect(lambda: self.act("start"))
+        self.stop.clicked.connect(lambda: self.act("stop"))
+        self.layout_.addLayout(row)
+        self.layout_.addWidget(_plain(tr("Running now")))
+        self.live = Table(
+            [
+                tr("Host"),
+                tr("Account"),
+                tr("Mode"),
+                tr("Key expires"),
+                tr("Owner"),
+            ]
+        )
+        self.layout_.addWidget(self.live)
+        self.message = _plain("")
+        self.message.setWordWrap(True)
+        self.layout_.addWidget(self.message)
+        self.rows: list[dict] = []
+        self.reading = Task(self)
+        self.reading.done.connect(self.filled)
+        self.acting = Task(self)
+        self.acting.done.connect(self.acted)
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        self.load()
+
+    def load(self) -> None:
+        if self.sessions is None or self.reading.running:
+            return
+        sessions = self.sessions
+        self.reading.start(lambda: sessions.read_sessions())
+
+    def filled(self, data, error) -> None:
+        if error:
+            self.message.setText(error)
+            return
+        selected = self.selected()
+        self.rows = list(data.get("configured") or ())
+        self.configured.fill(
+            [
+                (
+                    [row["name"], row["target"], row["mode"], row["state"]],
+                    row["name"],
+                )
+                for row in self.rows
+            ]
+        )
+        for index, row in enumerate(self.rows):
+            if selected is not None and row["name"] == selected["name"]:
+                self.configured.selectRow(index)
+        self.live.fill(
+            [
+                (
+                    [
+                        row["host"],
+                        row.get("user") or "",
+                        row["mode"],
+                        (
+                            tr("expired")
+                            if row.get("expired")
+                            else time.strftime(
+                                "%Y-%m-%d %H:%M",
+                                time.localtime(row["expires"]),
+                            )
+                        ),
+                        (
+                            tr("running")
+                            if row.get("owner_alive")
+                            else tr("gone")
+                        ),
+                    ],
+                    row["id"],
+                )
+                for row in data.get("live") or ()
+            ]
+        )
+        self.update_buttons()
+
+    def selected(self) -> dict | None:
+        rows = {index.row() for index in self.configured.selectedIndexes()}
+        if len(rows) != 1:
+            return None
+        row = rows.pop()
+        return self.rows[row] if 0 <= row < len(self.rows) else None
+
+    def update_buttons(self) -> None:
+        row = self.selected()
+        idle = self.sessions is not None and not self.acting.running
+        active = row is not None and row["state"] in {
+            "active",
+            "activating",
+            "reloading",
+        }
+        self.start.setEnabled(idle and row is not None and not active)
+        self.stop.setEnabled(idle and active)
+
+    def act(self, action: str) -> None:
+        row = self.selected()
+        if row is None or self.sessions is None or self.acting.running:
+            return
+        name = row["name"]
+        function = (
+            self.sessions.start_session
+            if action == "start"
+            else self.sessions.stop_session
+        )
+        self.message.setText(
+            (
+                tr("Starting {name}...")
+                if action == "start"
+                else tr("Stopping {name}...")
+            ).format(name=name)
+        )
+        self.acting.start(lambda: function(name))
+        self.update_buttons()
+
+    def acted(self, outcome, error) -> None:
+        self.message.setText(
+            error if error else (outcome.output or tr("Done."))
+        )
+        self.update_buttons()
+        self.load()
+
+
 class PasswordPage(Page):
     title = "Password"
 
@@ -681,6 +846,7 @@ class MainWindow(QMainWindow):
         self.decisions = DecisionsPage()
         self.drives = DrivesPage()
         self.password = PasswordPage()
+        self.sessions = SessionsPage(wizards)
         self._forget = forget
         self.wizards = wizards
         self.dialogs: list = []
@@ -689,6 +855,7 @@ class MainWindow(QMainWindow):
             CopiesPage(),
             MachinesPage(),
             self.drives,
+            self.sessions,
             self.decisions,
             self.password,
             self.activity,
@@ -1144,7 +1311,7 @@ def run(config, run_directory) -> int:
             ).subscribe(),
             request=daemon_request(config, run_directory),
             forget=CredentialProvider(config).forget_all,
-            wizards=Wizards(config),
+            wizards=Wizards(config, run_directory),
         )
         instance.listen(window.raise_window)
         if window.tray is not None and QSystemTrayIcon.isSystemTrayAvailable():

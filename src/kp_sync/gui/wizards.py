@@ -476,8 +476,24 @@ class RetireDialog(QDialog):
 class Wizards:
     """The window's wizards for one profile, running its commands."""
 
-    def __init__(self, config):
+    def __init__(self, config, run_directory=None):
         self.config = config
+        self.run_directory = run_directory
+
+    def read_sessions(self) -> dict:
+        from kp_sync.gui import commands
+
+        return commands.sessions(self.config, self.run_directory)
+
+    def start_session(self, name: str):
+        from kp_sync.gui import commands
+
+        return commands.start_session(self.config, name)
+
+    def stop_session(self, name: str):
+        from kp_sync.gui import commands
+
+        return commands.stop_session(self.config, name)
 
     def drive_wizard(self, parent=None) -> DriveWizard:
         from kp_sync.gui import commands

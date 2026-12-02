@@ -461,7 +461,11 @@ and a dialog to retire one (the
 .B drive\-retire
 preview, then
 .B \-\-confirm
-with the identity shown).
+with the identity shown). The SSH sessions page starts and stops the
+named sessions as
+.B service start|stop ssh\-session
+does and lists the running ones with their key expiry; it never asks
+for a password.
 .B Forget cached passwords
 on the password page does what
 .B forget

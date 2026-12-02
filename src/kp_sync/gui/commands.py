@@ -175,3 +175,75 @@ def retire(
 
 def _runner(runner) -> dict:
     return {} if runner is None else {"runner": runner}
+
+
+def sessions(config, run_directory, *, runner=subprocess.run, now=None):
+    """Named SSH sessions and the sessions running now; read-only.
+
+    Returns ``{"configured": [...], "live": [...]}``. Each configured
+    entry has ``name``, ``target``, ``mode`` and ``state`` (its systemd
+    unit's state, or ``unknown``); each live one ``id``, ``host``,
+    ``user``, ``mode``, ``expires`` (Unix seconds), ``owner_alive``
+    and ``expired``. Invalid records are left out.
+    """
+    import time
+
+    from kp_sync.services import ServiceError, _state, service_unit
+    from kp_sync.sessions.records import SessionStore
+
+    configured = []
+    for name, settings in sorted(config.ssh_sessions.items()):
+        try:
+            state = _state(
+                service_unit(config, "ssh-session", name), runner=runner
+            )
+        except ServiceError:
+            state = "unknown"
+        configured.append(
+            {
+                "name": name,
+                "target": settings["target"],
+                "mode": settings.get("mode") or "ro",
+                "state": state,
+            }
+        )
+    now = time.time() if now is None else now
+    live = [
+        {
+            "id": record.id,
+            "host": record.host,
+            "user": record.user,
+            "mode": record.mode,
+            "expires": record.expires,
+            "owner_alive": record.owner_alive(),
+            "expired": record.expires <= now,
+        }
+        for record in SessionStore(run_directory).records(
+            on_error=lambda *_: None
+        )
+    ]
+    return {"configured": configured, "live": live}
+
+
+def start_session(config, name: str, *, runner=None) -> Outcome:
+    """``service start ssh-session NAME``: the named session's unit.
+
+    Its ssh login runs without a terminal: keys, an agent or the
+    desktop's askpass helper; the window never asks for a password.
+    """
+    return run(
+        config,
+        "service",
+        "start",
+        "ssh-session",
+        "--",
+        name,
+        **_runner(runner),
+    )
+
+
+def stop_session(config, name: str, *, runner=None) -> Outcome:
+    """``service stop ssh-session NAME``; the owner post-syncs."""
+    return run(
+        config, "service", "stop", "ssh-session", "--", name, **_runner(runner)
+    )

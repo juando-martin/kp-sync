@@ -160,10 +160,13 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
   sync. Retire as preview → confirm.
 - Done on `gui-g4-wizards`: the new key drive wizard and the retire
   dialog (Drives page), through `gui/commands.py` (the CLI's own
-  commands and `--json` previews; see the GUI chapter's "Wizards").
-- SSH sessions: hosts and targets, start/stop, live status and expiry;
-  the ssh login itself through an askpass helper or a terminal, never
-  a password field of ours.
+  commands and `--json` previews; see the GUI chapter's "Wizards"),
+  and the SSH sessions page (named sessions' start/stop and the
+  running sessions with their key expiry).
+- SSH sessions, still to do: revoking a live session's key, the
+  `doctor --self-test` session check and `retire-session`; ad hoc
+  targets stay in the terminal (`kp-sync session`), since their login
+  may need typing.
 
 ### G5. Administration and recovery
 

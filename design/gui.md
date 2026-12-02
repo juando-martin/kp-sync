@@ -245,6 +245,16 @@ command printed is shown.
   is the default) and runs `drive-retire --confirm IDENTITY` with the
   identity the preview showed, so another drive is never retired.
 
+- **SSH sessions** (G4, its own page): the `[ssh_sessions.NAME]`
+  entries with their unit's state (`systemctl --user is-active`, read
+  only) and the running sessions from their records (host, account,
+  mode, key expiry, whether the owner is alive). **Start** and **Stop**
+  run `service start|stop ssh-session -- NAME`, one at a time, then the
+  page is read again. The unit's ssh has no terminal: its login uses
+  keys, an agent or the desktop's askpass helper; the window never asks
+  for a password, and a login that needs typing goes through
+  `kp-sync session TARGET` in a terminal.
+
 ## Pages, wizards and what they call
 
 Order across the remaining phases (decided in G0). G3 brings what a

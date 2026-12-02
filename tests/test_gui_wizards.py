@@ -188,6 +188,226 @@ class CommandsTest(Base):
                 commands.removable_drives()
 
 
+class SessionCommandsTest(Base):
+    def setUp(self):
+        super().setUp()
+        from kp_sync.config import load_config
+
+        profile = self.home / ".config" / "kp-sync" / "t.toml"
+        profile.write_text(
+            "[sessions]\nenabled = true\n"
+            '[ssh_sessions.work]\ntarget = "bob@server:~/kp"\nmode = "rw"\n'
+            '[ssh_sessions.lab]\ntarget = "lab"\n'
+        )
+        self.config = load_config(None, profile="t", environ=dict(os.environ))
+
+    def test_listing_reads_units_and_records_only(self):
+        from kp_sync.sessions.records import SessionStore
+        from tests.test_sessions import record
+
+        store = SessionStore(self.run)
+        store.save(record("aabbccdd", mode="rw"))
+        store.save(record("11223344", alive=False, expires=time.time() - 5))
+        (store.directory / "deadbeef.json").write_text("{broken")
+        calls = []
+
+        def systemctl(argv, **kwargs):
+            calls.append(argv)
+            if argv[-1].endswith("-lab.service"):
+                return completed(argv, 4, "", "Failed to connect to bus")
+            return completed(argv, 0, "active\n")
+
+        data = commands.sessions(self.config, self.run, runner=systemctl)
+        self.assertTrue(
+            all(
+                argv[:3] == ["systemctl", "--user", "is-active"]
+                for argv in calls
+            )
+        )
+        self.assertEqual(
+            data["configured"],
+            [
+                {
+                    "name": "lab",
+                    "target": "lab",
+                    "mode": "ro",
+                    "state": "inactive",
+                },
+                {
+                    "name": "work",
+                    "target": "bob@server:~/kp",
+                    "mode": "rw",
+                    "state": "active",
+                },
+            ],
+        )
+        live = {row["id"]: row for row in data["live"]}
+        self.assertEqual(set(live), {"aabbccdd", "11223344"})
+        self.assertTrue(live["aabbccdd"]["owner_alive"])
+        self.assertFalse(live["aabbccdd"]["expired"])
+        self.assertFalse(live["11223344"]["owner_alive"])
+        self.assertTrue(live["11223344"]["expired"])
+
+        def broken(argv, **kwargs):
+            return completed(argv, 1, "", "systemd is gone")
+
+        data = commands.sessions(self.config, self.run, runner=broken)
+        self.assertEqual(
+            {row["state"] for row in data["configured"]}, {"unknown"}
+        )
+
+    def test_start_and_stop_name_the_session_after_the_separator(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return completed(argv, 0, "", "INFO: started\n")
+
+        self.assertEqual(
+            commands.start_session(self.config, "-x", runner=run).output,
+            "INFO: started",
+        )
+        commands.stop_session(self.config, "work", runner=run)
+        self.assertEqual(
+            calls[0][0][-5:], ["service", "start", "ssh-session", "--", "-x"]
+        )
+        self.assertEqual(
+            calls[1][0][-5:],
+            ["service", "stop", "ssh-session", "--", "work"],
+        )
+        for argv, kwargs in calls:
+            self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+
+
+class FakeSessions:
+    def __init__(self, test, data):
+        self.test = test
+        self.data = data
+        self.actions = []
+        self.reads = 0
+        self.release = threading.Event()
+        self.release.set()
+
+    def read_sessions(self):
+        self.reads += 1
+        return self.data
+
+    def start_session(self, name):
+        self.actions.append(("start", name))
+        self.release.wait(5)
+        return Outcome(0, f"INFO: started {name}")
+
+    def stop_session(self, name):
+        self.actions.append(("stop", name))
+        self.release.wait(5)
+        return Outcome(0, f"INFO: stopped {name}")
+
+
+SESSIONS = {
+    "configured": [
+        {"name": "lab", "target": "lab", "mode": "ro", "state": "inactive"},
+        {
+            "name": "work",
+            "target": "bob@server",
+            "mode": "rw",
+            "state": "active",
+        },
+    ],
+    "live": [
+        {
+            "id": "aabbccdd",
+            "host": "server",
+            "user": "bob",
+            "mode": "rw",
+            "expires": time.time() + 3600,
+            "owner_alive": True,
+            "expired": False,
+        },
+        {
+            "id": "11223344",
+            "host": "old",
+            "user": None,
+            "mode": "ro",
+            "expires": 0,
+            "owner_alive": False,
+            "expired": True,
+        },
+    ],
+}
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class SessionsPageTest(QtCase):
+    def wait_for(self, condition, seconds=5):
+        deadline = time.monotonic() + seconds
+        while not condition():
+            self.assertLess(time.monotonic(), deadline)
+            self.settle(None, 0.01)
+
+    def page(self, data=SESSIONS):
+        from kp_sync.gui.app import SessionsPage
+
+        self.fake = FakeSessions(self, data)
+        page = SessionsPage(self.fake)
+        self.addCleanup(page.deleteLater)
+        page.load()
+        self.wait_for(
+            lambda: page.configured.rowCount() == len(data["configured"])
+        )
+        self.wait_for(lambda: not page.reading.running)
+        self.settle(None, 0.02)
+        return page
+
+    def test_rows_and_buttons_follow_the_service_state(self):
+        page = self.page()
+        self.assertEqual(page.live.rowCount(), 2)
+        self.assertEqual(page.live.item(1, 3).text(), "expired")
+        self.assertEqual(page.live.item(1, 4).text(), "gone")
+        self.assertFalse(page.start.isEnabled() or page.stop.isEnabled())
+        page.configured.selectRow(0)
+        self.assertTrue(page.start.isEnabled())
+        self.assertFalse(page.stop.isEnabled())
+        page.configured.selectRow(1)
+        self.assertFalse(page.start.isEnabled())
+        self.assertTrue(page.stop.isEnabled())
+
+    def test_one_action_at_a_time_then_read_again(self):
+        page = self.page()
+        page.configured.selectRow(0)
+        self.fake.release.clear()
+        page.start.click()
+        self.wait_for(lambda: self.fake.actions)
+        self.assertFalse(page.start.isEnabled())
+        page.act("start")
+        self.assertEqual(self.fake.actions, [("start", "lab")])
+        reads = self.fake.reads
+        self.fake.release.set()
+        self.wait_for(lambda: "started lab" in page.message.text())
+        self.wait_for(lambda: self.fake.reads > reads)
+        page.configured.selectRow(1)
+        page.stop.click()
+        self.wait_for(lambda: "stopped work" in page.message.text())
+        self.assertEqual(
+            self.fake.actions, [("start", "lab"), ("stop", "work")]
+        )
+
+    def test_no_password_field(self):
+        from PySide6.QtWidgets import QLineEdit
+
+        page = self.page()
+        self.assertEqual(page.findChildren(QLineEdit), [])
+
+    def test_without_a_provider_it_stays_empty(self):
+        from kp_sync.gui.app import SessionsPage
+
+        page = SessionsPage(None)
+        self.addCleanup(page.deleteLater)
+        page.load()
+        page.act("start")
+        self.assertEqual(page.configured.rowCount(), 0)
+        self.assertFalse(page.start.isEnabled())
+
+
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
 class DriveWizardTest(QtCase):
     def wait_for(self, condition, seconds=5):
