@@ -313,13 +313,12 @@ join this list as one line and wait their turn.
     socket and the in-process commands; KeePassXC's look); the Qt
     conflict review replaces the tkinter one. Route, decisions and
     phases G0-G6 in [GUI-PLAN.md](GUI-PLAN.md). Large.
-    G0 done on branch `gui-g0-design` (2026-12-02, unattended): the
+    G0 and G1 merged 2026-12-02. G0 (unattended): the
     [GUI chapter](design/gui.md), with restart-when-idle instead of a
     `reload` request and the G3-G5 feature order; owner gate (reading
-    the chapter) open. G1 done on branch `gui-g1-dialogs` (from G0's,
-    2026-12-02, unattended): `kp_sync/gui/` (protocol, style, the hidden
-    `gui-dialog` helper, the Qt review window), the optional
-    `[ui].gui = "qt"` backend (`ui/qt.py`) and the `gui` extra;
+    the chapter) open. G1 (unattended): `kp_sync/gui/` (protocol,
+    style, the hidden `gui-dialog` helper, the Qt review window), the
+    optional `[ui].gui = "qt"` backend (`ui/qt.py`) and the `gui` extra;
     zenity stays the default, the progress dialog stays zenity (now
     also shown with `qt`). Tested offscreen (`tests/test_gui.py`: real
     helper subprocess, a real daemon server in-process), 13 safety

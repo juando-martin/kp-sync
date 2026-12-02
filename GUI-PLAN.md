@@ -109,12 +109,12 @@ Recorded with reasons in [design/gui.md](design/gui.md):
 
 ## Phases
 
-### G0. Design chapter (done on `gui-g0-design`)
+### G0. Design chapter (done, merged)
 
 `design/gui.md` written and indexed. Owner gate: the owner reads the
-chapter before G1 merges.
+chapter.
 
-### G1. Qt dialogs and conflict review (done on `gui-g1-dialogs`)
+### G1. Qt dialogs and conflict review (done, merged)
 
 Built as the chapter's "Dialog helper protocol" and "Conflict review
 window" say; `[ui].gui = "qt"` is optional, zenity the default.
