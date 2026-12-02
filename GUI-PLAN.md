@@ -146,7 +146,8 @@ Each item is small, separately useful, and its own commit:
    start/progress/result, lease changes and pending-decision changes;
    events carry no database content. The client side is a reusable
    generator in `daemon/client.py`.
-3. Configuration writing: `config_edit.py` using `tomlkit` (only in the
+3. Done on branch `gui-g2-groundwork`: configuration writing,
+   `config_edit.py` using `tomlkit` (only in the
    `gui` extra; imported lazily), preserving comments; every write
    validated by loading the result with `load_config` before an atomic
    replace; a refusal leaves the file unchanged.

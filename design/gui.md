@@ -145,8 +145,15 @@ lifecycle path. A restart already exists and is exercised: named leases
 survive in `leases.json`, application leases are rediscovered, and
 connection-bound leases end with their clients by design.
 
-So the GUI writes a validated configuration (G2's `config_edit.py`) and
-then calls `daemon_restart.restart_when_idle` (G2, done), which does:
+So the GUI writes a validated configuration with
+`config_edit.edit_config` (G2, done): the form's change is made on a
+`tomlkit` document, so comments and layout survive; the result is
+loaded by `load_config` from a copy in runtime storage; the file must
+be a regular file (a symbolic link is refused, not replaced) that has
+not changed since it was read (same bytes, same inode); then it is
+replaced with `paths.atomic_write`, keeping its mode. Any refusal,
+including an exception from the form's change, leaves the file as it
+was. Then it calls `daemon_restart.restart_when_idle` (G2, done), which does:
 
 1. If the profile's daemon is not running, nothing more: it reads the
    new file at its next start.

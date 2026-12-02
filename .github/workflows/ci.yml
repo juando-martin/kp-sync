@@ -82,14 +82,15 @@ jobs:
             libfontconfig1 libdbus-1-3
       - name: Install with the gui extra
         run: python -m pip install -e '.[gui,dev]'
-      - name: Qt tests (none may skip)
+      - name: Qt and gui-extra tests (none may skip)
         # The screenshot test runs too: its pictures stay on the runner.
         run: |
           export KP_SYNC_GUI_SHOTS="$RUNNER_TEMP/gui-shots"
           python -m unittest -v tests.test_gui tests.test_ui_qt \
+            tests.test_config_edit \
             2>&1 | tee "$RUNNER_TEMP/qt-tests.log"
           test "${PIPESTATUS[0]}" -eq 0
           if grep -E '\.\.\. skipped' "$RUNNER_TEMP/qt-tests.log"; then
-            echo "Qt tests skipped: PySide6 or a library is missing" >&2
+            echo "tests skipped: the gui extra or a library is missing" >&2
             exit 1
           fi
