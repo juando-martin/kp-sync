@@ -232,6 +232,28 @@ def fake_credentials(config):
     return CredentialProvider(config, keyring=FakeKeyring())
 
 
+def wait_until_listening(test, seconds=5):
+    """Wait until the test's daemon answers, never activating one.
+
+    Its socket file appears just before it is private and listens: a
+    request that may activate must not meet that moment.
+    """
+    from kp_sync.daemon.client import ClientError
+
+    def refuse():
+        raise AssertionError("a daemon was activated")
+
+    client = Client(test.config, directory=test.run, starter=refuse)
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            client.request("status", activate=False)
+            return
+        except ClientError:
+            test.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
+
 class SnapshotTest(Base):
     """Reading the status never starts a daemon."""
 
@@ -269,9 +291,10 @@ class SnapshotTest(Base):
 
     def test_the_running_daemon_answers(self):
         with self.real_daemon():
+            wait_until_listening(self)
             snapshot = self.read()
         self.assertTrue(snapshot.daemon)
-        self.assertIn("syncing", snapshot.status)
+        self.assertIn("syncing", snapshot.status, snapshot.error)
         self.assertIn("leases", snapshot.status)
 
     def test_an_unreadable_status_is_shown_not_raised(self):
@@ -401,7 +424,8 @@ class WindowTest(QtCase):
         self.assertFalse(status_page.fields["error"].isVisible())
         self.assertEqual(copies.table.rowCount(), 4)
         self.assertEqual(
-            [row[0] for row in self.texts(machines.table)], ["alpha", "beta"]
+            [row[:2] for row in self.texts(machines.table)],
+            [["alpha", "alpha"], ["beta", "beta"]],
         )
         self.assertEqual(window.statusBar().currentMessage(), "Synchronized")
 
@@ -951,6 +975,7 @@ class DaemonRequestTest(Base):
 
         request = daemon_request(self.config, self.run)
         with self.real_daemon() as controller:
+            wait_until_listening(self)
             sent = []
             queue_sync = controller.queue_sync
 

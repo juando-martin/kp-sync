@@ -420,13 +420,17 @@ class MachinesPage(Page):
             _plain(
                 tr(
                     "Each machine's own copy (its hub), as the shared "
-                    "history last recorded it."
+                    "history last recorded it. A machine can be listed "
+                    "more than once when it had another hub ID before "
+                    "(an older record, or the host name before a machine "
+                    "ID was used)."
                 )
             )
         )
         self.table = Table(
             [
                 tr("Machine"),
+                tr("Hub ID"),
                 tr("State"),
                 tr("Last synchronized"),
                 tr("Version"),
@@ -440,6 +444,7 @@ class MachinesPage(Page):
                 (
                     [
                         row.get("name"),
+                        str(row["identity"]).removeprefix("hub:"),
                         row.get("state"),
                         row.get("synchronized_age"),
                         _short(row.get("version")),
