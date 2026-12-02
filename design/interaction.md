@@ -227,9 +227,11 @@ send a request to the daemon, and in time-limited contexts return at once
     read sizes, and a pending reply over 1 MiB is refused.
   - *Messages.* After `change-public-keys`, each request is a NaCl box
     with a fresh random nonce, its action both outside and inside; the
-    reply must carry the same action outside and inside, and the
-    request's nonce incremented as libsodium does (little-endian), both
-    outside and inside; the inner reply must report success.
+    reply must carry the same action outside (KeePassXC 2.6.6 and 2.7.10
+    put none inside: the encrypted body holds version, success, nonce
+    and the reply's fields), and the request's nonce incremented as
+    libsodium does (little-endian), both outside and inside; the inner
+    reply must report success.
     Unsolicited `database-locked`/`database-unlocked` signals are set
     aside; any other unexpected reply ends the lookup. An error reply
     is accepted only for the action asked, and its code chooses the

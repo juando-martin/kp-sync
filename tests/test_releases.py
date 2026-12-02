@@ -324,6 +324,20 @@ class InstallTest(unittest.TestCase):
                     done = self.install()
                     self.assertEqual(self.calls[2][-2:], ["install", "daemon"])
                     self.assertIn("desktop entries left as they are", done)
+            # Unreadable or not UTF-8: left as it is, units still done.
+            entry = self.home / name
+            for damage in ("encoding", "mode"):
+                with self.subTest(damage, entry=name):
+                    if damage == "encoding":
+                        entry.write_bytes("Name=Caf\xe9\n".encode("latin-1"))
+                    else:
+                        entry.write_text(own)
+                        entry.chmod(0)
+                    self.calls.clear()
+                    done = self.install()
+                    entry.chmod(0o600)
+                    self.assertEqual(self.calls[2][-2:], ["install", "daemon"])
+                    self.assertIn("desktop entries left as they are", done)
             (self.home / name).write_text(own)
         self.calls.clear()
         self.install()

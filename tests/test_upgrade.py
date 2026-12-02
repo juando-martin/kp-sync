@@ -36,14 +36,16 @@ DIGEST = hashlib.sha256(WHEEL).hexdigest()
 COMMAND = "/venv/bin/kp-sync"
 
 
-def _urls(version, *, url=None, digest=DIGEST):
+def _urls(version, *, url=None, digest=DIGEST, yanked=False):
     name = f"kp_sync-{version}-py3-none-any.whl"
     return [
-        {"filename": f"kp_sync-{version}.tar.gz"},
+        {"filename": f"kp_sync-{version}.tar.gz", "yanked": False},
         {
             "filename": name,
             "url": url or f"https://files.pythonhosted.org/p/{name}",
             "digests": {"sha256": digest},
+            "yanked": yanked,
+            "yanked_reason": "broken" if yanked else None,
         },
     ]
 
@@ -58,7 +60,15 @@ class FakePyPI:
     def __call__(self, url, timeout):
         self.asked.append(url)
         if url == up.PYPI_JSON:
-            data = json.dumps({"releases": self.releases}).encode()
+            # As PyPI: each file named; a test gives only what differs.
+            releases = {
+                version: [
+                    {"filename": f"kp_sync-{version}-py3-none-any.whl", **f}
+                    for f in files
+                ]
+                for version, files in self.releases.items()
+            }
+            data = json.dumps({"releases": releases}).encode()
         elif url.endswith("/json"):
             version = url.split("/")[-2]
             data = json.dumps({"urls": _urls(version, **self.urls)}).encode()
@@ -604,6 +614,17 @@ class UpgradeTest(Base):
             self.upgrade()
         self.assertNotIn("post-install", self.output.getvalue())
 
+    def test_a_broken_installation_names_a_repair(self):
+        # Neither release runs: post-install could not either.
+        self.system.fail.add("install")
+        self.system.version_code = 1
+        with self.assertRaises(up.UpgradeError):
+            self.upgrade()
+        output = self.output.getvalue()
+        self.assertIn("kp-sync does not run; repair it with", output)
+        self.assertIn("kp-sync==0.9.0", output)
+        self.assertNotIn("post-install", output)
+
     def test_ignored_signals_stay_ignored(self):
         before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
         self.addCleanup(signal.signal, signal.SIGHUP, before)
@@ -672,6 +693,27 @@ class UpgradeTest(Base):
         self.assertTrue(
             self.system.kwargs[tuple(call)].get("start_new_session")
         )
+
+    def test_the_hand_over_is_out_of_the_terminals_reach(self):
+        self.upgrade()
+        call = self.system.ran("post-install")[-1]
+        self.assertTrue(
+            self.system.kwargs[tuple(call)].get("start_new_session")
+        )
+
+    def test_a_signal_with_a_failed_hand_over_is_not_finished(self):
+        handler = Mock()
+        before = signal.signal(signal.SIGTERM, handler)
+        self.addCleanup(signal.signal, signal.SIGTERM, before)
+        self.system.post_install = 1
+        self.system.on_post_install = lambda: os.kill(
+            os.getpid(), signal.SIGTERM
+        )
+        self.assertEqual(self.upgrade(), 1)
+        output = self.output.getvalue()
+        self.assertIn("interrupted (SIGTERM)", output)
+        self.assertNotIn("but finished", output)
+        self.assertIn("post-install failed", output)
 
     def test_other_profiles_are_held_and_started_again(self):
         units = self.home / ".config" / "systemd" / "user"
@@ -811,6 +853,22 @@ class ReleaseTest(Base):
         }
         found = up.find_release(None, opener=self.pypi)
         self.assertEqual(found.version, "0.10.0")
+        # Its wheel yanked, its sdist not: not current either.
+        self.pypi.releases["0.12.0"] = [
+            {"yanked": True},
+            {"filename": "kp_sync-0.12.0.tar.gz", "yanked": False},
+        ]
+        found = up.find_release(None, opener=self.pypi)
+        self.assertEqual(found.version, "0.10.0")
+
+    def test_a_yanked_release_asked_for_is_named_so(self):
+        self.pypi.urls["yanked"] = True
+        with contextlib.redirect_stdout(self.output):
+            found = up.find_release("0.11.0", opener=self.pypi)
+        self.assertEqual(found.version, "0.11.0")
+        self.assertIn(
+            "0.11.0 is yanked on PyPI (broken)", self.output.getvalue()
+        )
 
     def test_versions(self):
         self.refused("X.Y.Z", "../1")
@@ -825,10 +883,17 @@ class ReleaseTest(Base):
     def test_installed_pre_releases(self):
         order = ["0.10.0", "0.11.0rc1", "0.11.0", "0.11.1.dev0"]
         self.assertEqual(sorted(order[::-1], key=up.installed_key), order)
-        for same in ("0.11.0.post1", "0.11.0+local"):
-            self.assertEqual(
-                up.installed_key(same), up.installed_key("0.11.0")
-            )
+        self.assertEqual(
+            up.installed_key("0.11.0+local"), up.installed_key("0.11.0")
+        )
+        # A post-release is newer than its final: no silent downgrade.
+        self.assertLess(
+            up.installed_key("0.11.0"), up.installed_key("0.11.0.post1")
+        )
+        with patch("kp_sync.upgrade.kp_sync.__version__", "0.11.0.post1"):
+            self.assertEqual(self.upgrade(), 0)
+        self.assertIn("installed version is newer", self.output.getvalue())
+        self.assertEqual(self.system.installed, "0.9.0")
         with self.assertRaisesRegex(up.UpgradeError, "unknown installed"):
             up.installed_key("unknown")
         with patch("kp_sync.upgrade.kp_sync.__version__", "0.11.0rc1"):

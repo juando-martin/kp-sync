@@ -270,7 +270,10 @@ Two commands, so that everything after the installation runs the new
 release's code. Neither is ever run by the daemon, a timer or a hook.
 
 `kp-sync upgrade [VERSION] [--check] [--yes] [--sha256 HEX]` installs a
-release from PyPI (default: the newest final, not yanked one).
+release from PyPI (default: the newest final release whose wheel is
+not yanked; a yanked `VERSION` asked for by number is installed with a
+note saying so). A post-release (`X.Y.Z.postN`) counts as newer than
+its final, so a default upgrade never replaces it with that final.
 `--check` prints the installed and the available version and what would
 refuse the upgrade, and changes nothing. Only `upgrade` contacts PyPI;
 it sends nothing but the requests for its package. Steps:
@@ -325,7 +328,8 @@ it sends nothing but the requests for its package. Steps:
    still-held `upgrade.lock` (an inherited descriptor, hidden
    `--upgrade-lock`): post-install confirms it is that lock and holds it,
    never unlocking it, so no other upgrade or post-install comes in
-   between. Then start the other profiles' ones.
+   between. It runs in its own session, like pip, so the terminal's
+   signals do not reach it. Then start the other profiles' ones.
    The release installed runs a command line written by the release
    it replaces, so `post-install` keeps accepting every hidden option
    an earlier `upgrade` passes (from 0.10.0: `--start UNIT`,
@@ -334,7 +338,11 @@ it sends nothing but the requests for its package. Steps:
 
 If step 5 refuses, or step 6 or 7 fails, everything that was running is
 started again, the daemon included, and the message gives the version
-now installed and, when that is the new one, the `post-install` command.
+now installed and, when that is the new one, the `post-install`
+command; when neither release runs, the pip command reinstalling the
+one that was running (`post-install` could not run either). A signal
+during a hand-over that failed is reported as an interruption, not as
+"but finished".
 There is no automatic rollback; `kp-sync upgrade OLD` is the rollback.
 
 `kp-sync post-install` needs no network of its own and is also the step

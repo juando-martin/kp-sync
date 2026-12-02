@@ -300,6 +300,17 @@ class ClientTest(Base):
         nonces = [outer["nonce"] for outer, _ in self.server.requests]
         self.assertEqual(len(set(nonces)), len(nonces))
 
+    def test_replies_without_an_inner_action_are_accepted(self):
+        # KeePassXC 2.6.6 and 2.7.10 (BrowserAction.cpp,
+        # BrowserMessageBuilder.cpp) put the action only outside.
+        client = self.client()
+        identity, key = self.paired(client)
+        self.assertEqual(len(client.get_logins(URL, identity, key)), 1)
+        self.assertEqual(len(self.server.replies), 3)
+        for body in self.server.replies:
+            self.assertNotIn("action", body)
+            self.assertIn("hash", body)
+
     def test_nonce_increment_is_little_endian_and_wraps(self):
         self.assertEqual(increment(b"\xff\x00"), b"\x00\x01")
         self.assertEqual(increment(b"\xff" * 24), b"\x00" * 24)
@@ -315,7 +326,6 @@ class ClientTest(Base):
             for spoil in (
                 "nonce",
                 "inner-nonce",
-                "inner-action",
                 "action",
                 "no-hash",
             ):

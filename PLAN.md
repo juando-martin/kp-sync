@@ -290,8 +290,9 @@ join this list as one line and wait their turn.
     transient socket, path, timer and service units: upgrade,
     `post-install` alone, a failing hand-over and SIGHUP. Not live: the
     installed production units, real PyPI, pipx. Code reviewed four
-    times (36 findings, fixed; the fourth round's fixes not reviewed
-    and not run live).
+    times (36 findings, fixed), then once more with 22 before 0.10.0
+    (2026-12-02, 7 findings, 6 in `upgrade.py`/the release tool, fixed
+    on `review-0.10.0`; those fixes not reviewed, not run live).
 
 22. **Own KeePassXC client on PyNaCl.** Approved 2026-12-01;
     implemented, merged 2026-12-02, not released
@@ -299,9 +300,12 @@ join this list as one line and wait their turn.
     interaction chapter). Replaces `keepassxc-proxy-client` 0.1.7; the
     `keepassxc` extra is PyNaCl. Tested against a fake KeePassXC server
     with real NaCl in KeePassXC's message format, with mutation checks.
-    Not reviewed. Not live: no pairing with a real KeePassXC yet; the
-    first one must confirm that 2.6.6 and 2.7.10 name the database
-    (`hash`) in every encrypted reply, which the client now requires.
+    Reviewed once (2026-12-02): it required an `action` inside
+    encrypted replies, which KeePassXC never sends, so every lookup
+    would have failed; fixed, and the fake now follows KeePassXC's
+    source (2.6.6 `BrowserAction.cpp`, 2.7.10 `BrowserMessageBuilder.cpp`:
+    action only outside; `hash` in all four replies used). Not live: no
+    pairing with a real KeePassXC yet.
 
 23. **Qt GUI client.** Proposed 2026-12-02, not approved for
     implementation; not yet placed in the order of work. Architecture

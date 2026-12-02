@@ -49,6 +49,7 @@ class FakeKeePassXC:
         self.silent = set()  # actions never answered
         self.wrong = {}  # action -> what to spoil in its reply
         self.requests = []  # (outer, decrypted inner) of each request
+        self.replies = []  # the encrypted replies' bodies
         self.connections = 0
         self.closed = 0
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -190,15 +191,15 @@ class FakeKeePassXC:
         else:
             return self._error(conn, action, 12)
         out = increment(nonce)
-        body = dict(reply, action=action, success="true", nonce=b64(out))
+        # As KeePassXC: no action inside, only outside.
+        body = dict(reply, version="2.7.10", success="true", nonce=b64(out))
+        self.replies.append(body)
         if spoil == "hash":
             body["hash"] = "another-database"
         elif spoil == "no-hash":
             body.pop("hash")
         elif spoil == "inner-nonce":
             body["nonce"] = b64(increment(out))
-        elif spoil == "inner-action":
-            body["action"] = "associate"
         elif spoil == "huge":
             body["padding"] = "x" * (2 * 1024 * 1024)
         outer_nonce = increment(out) if spoil == "nonce" else out

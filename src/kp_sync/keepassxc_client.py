@@ -292,11 +292,11 @@ class Client:
             raise BrowserProtocolError("reply is not a JSON object")
         if "errorCode" in data:
             raise KeePassXCError(_code(data))
-        if (
-            data.get("action") != action
-            or _unb64(data.get("nonce")) != expected
-            or data.get("success") not in ("true", True)
-        ):
+        # The action is only outside: KeePassXC's encrypted body holds
+        # version, success, nonce and the reply's fields.
+        if _unb64(data.get("nonce")) != expected or data.get(
+            "success"
+        ) not in ("true", True):
             raise BrowserProtocolError("invalid encrypted reply")
         reported = data.get("hash")
         if not isinstance(reported, str) or not reported:

@@ -344,7 +344,11 @@ def _own_entry(entry: Path, profile: str) -> bool:
     """Whether a desktop entry is this profile's and not disabled."""
     if not entry.is_file():
         return False
-    text = entry.read_text(encoding="utf-8")
+    try:
+        text = entry.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        # Unreadable: leave the entries as they are.
+        return False
     settings = {line.replace(" ", "").casefold() for line in text.splitlines()}
     if settings & {"hidden=true", "x-gnome-autostart-enabled=false"}:
         return False

@@ -101,7 +101,8 @@ def version_key(version: str) -> tuple[int, ...]:
 def installed_key(version: str) -> tuple[int, ...]:
     """Like :func:`version_key` for any installed version.
 
-    A fourth item puts a pre-release (``0.11.0rc1``) before its final.
+    A fourth item puts a pre-release (``0.11.0rc1``) before its final
+    and a post-release (``0.11.0.post1``) after it.
 
     Raises:
         UpgradeError: If it does not start with ``X.Y.Z``.
@@ -109,8 +110,14 @@ def installed_key(version: str) -> tuple[int, ...]:
     match = re.match(r"(\d+\.\d+\.\d+)(.*)", version)
     if match is None:
         raise UpgradeError(f"unknown installed version {version!r}")
-    final = match.group(2) == "" or match.group(2).startswith((".post", "+"))
-    return (*version_key(match.group(1)), int(final))
+    suffix = match.group(2)
+    if suffix.startswith(".post"):
+        rank = 2
+    elif suffix == "" or suffix.startswith("+"):
+        rank = 1
+    else:
+        rank = 0
+    return (*version_key(match.group(1)), rank)
 
 
 # Environment ----------------------------------------------------------
@@ -485,7 +492,12 @@ def find_release(version: str | None, *, opener=None) -> Release:
                 name
                 for name, files in listing["releases"].items()
                 if VERSION.match(name)
-                and any(not item.get("yanked") for item in files)
+                # Its wheel, not only some file of it, must be current.
+                and any(
+                    item.get("filename") == f"kp_sync-{name}-py3-none-any.whl"
+                    and not item.get("yanked")
+                    for item in files
+                )
             ]
             if not final:
                 raise UpgradeError("PyPI has no final kp-sync release")
@@ -502,6 +514,10 @@ def find_release(version: str | None, *, opener=None) -> Release:
         for item in listing["urls"]:
             if item["filename"] != filename:
                 continue
+            if item.get("yanked"):
+                # Only when asked for by number: a rollback may need it.
+                reason = item.get("yanked_reason") or "no reason given"
+                print(f"note: {version} is yanked on PyPI ({reason})")
             url, digest = item["url"], item["digests"]["sha256"]
             parts = urlsplit(url)
             if parts.scheme != "https" or parts.hostname != WHEEL_HOST:
@@ -728,6 +744,8 @@ class _Signals:
     def __init__(self):
         self.received = []
         self.previous = {}
+        #: Set when the work failed without an exception.
+        self.failed = False
 
     def defer(self):
         """Start recording, until the context ends."""
@@ -752,7 +770,10 @@ class _Signals:
             signal.signal(number, handler)
         if kind is None and self.received:
             name = signal.Signals(self.received[0]).name
-            info(f"interrupted ({name}), but finished")
+            info(
+                f"interrupted ({name})"
+                + ("" if self.failed else ", but finished")
+            )
 
 
 @contextlib.contextmanager
@@ -881,9 +902,11 @@ def upgrade(
                 print("nothing changed")
                 return 1
             # Still held: post-install is given it.
-            return _hand_over(
+            status = _hand_over(
                 config, release, command, units, stopped, runner, lock
             )
+            signals.failed = status != 0
+            return status
 
 
 def _refuse_ask(_prompt):
@@ -955,11 +978,23 @@ def _replace(
             _start_again(units, stopped, runner)
             installed = _version(command, runner)
             print(f"installed now: {installed}")
-            if installed != kp_sync.__version__:
+            if installed == release.version:
                 error(
                     "not complete; run "
                     f"'{_post_install_command(config, command)}'"
                 )
+            elif installed != kp_sync.__version__:
+                # Neither release runs: post-install cannot either.
+                repair = shlex.join(
+                    [
+                        sys.executable,
+                        "-m",
+                        "pip",
+                        "install",
+                        f"kp-sync=={kp_sync.__version__}",
+                    ]
+                )
+                error(f"kp-sync does not run; repair it with '{repair}'")
             if isinstance(exc, (OSError, subprocess.SubprocessError)):
                 raise UpgradeError(str(exc)) from exc
             raise
@@ -982,7 +1017,11 @@ def _hand_over(config, release, command, units, stopped, runner, lock) -> int:
     argv += ["--upgrade-lock", str(lock)]
     try:
         print(f"installed {release.version}", flush=True)
-        status = logged(runner)(argv, pass_fds=(lock,)).returncode
+        # Its own session, like pip: the terminal's signals do not
+        # reach it; this process defers them until it ends.
+        status = logged(runner)(
+            argv, pass_fds=(lock,), start_new_session=True
+        ).returncode
     except (OSError, subprocess.SubprocessError) as exc:
         error(f"cannot run post-install: {exc}")
         status = 1
