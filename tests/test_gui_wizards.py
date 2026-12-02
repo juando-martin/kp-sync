@@ -275,6 +275,29 @@ class SessionCommandsTest(Base):
             ["retire-session", "--identity=--all", "--confirm=--all"],
         )
 
+    def test_self_test_uses_json_and_returns_failed_checks(self):
+        calls = []
+        report = {
+            "ok": False,
+            "checks": [
+                {
+                    "name": "session:self-test",
+                    "level": "error",
+                    "message": "bwrap missing",
+                }
+            ],
+        }
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return completed(argv, 1, json.dumps(report))
+
+        self.assertEqual(
+            commands.session_self_test(self.config, runner=run), report
+        )
+        self.assertEqual(calls[0][0][-3:], ["doctor", "--self-test", "--json"])
+        self.assertIs(calls[0][1]["stdin"], subprocess.DEVNULL)
+
     def test_start_and_stop_name_the_session_after_the_separator(self):
         calls = []
 
@@ -344,6 +367,17 @@ class FakeSessions:
         class Fake(QDialog):
             def ask(self):
                 test.actions.append(("records", None))
+
+        return Fake(parent)
+
+    def self_test_dialog(self, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        test = self
+
+        class Fake(QDialog):
+            def ask(self):
+                test.actions.append(("self-test", None))
 
         return Fake(parent)
 
@@ -499,6 +533,37 @@ class SessionsPageTest(QtCase):
         page.dialogs[0].reject()
         self.assertEqual(page.dialogs, [])
 
+    def test_self_test_asks_before_it_runs(self):
+        page = self.page()
+        with patch.object(page, "confirm_self_test", return_value=False):
+            page.self_test.click()
+        self.assertEqual(self.fake.actions, [])
+        with patch.object(page, "confirm_self_test", return_value=True) as ask:
+            page.self_test.click()
+        ask.assert_called_once_with()
+        self.assertEqual(self.fake.actions, [("self-test", None)])
+        page.dialogs[0].reject()
+        self.assertEqual(page.dialogs, [])
+
+    def test_self_test_defaults_to_no(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        page = self.page()
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(page.confirm_self_test())
+        self.assertIn("No", seen[0])
+
     def test_no_password_field(self):
         from PySide6.QtWidgets import QLineEdit
 
@@ -514,9 +579,11 @@ class SessionsPageTest(QtCase):
         page.act("start")
         page.end_selected()
         page.open_old_records()
+        page.open_self_test()
         self.assertEqual(page.configured.rowCount(), 0)
         self.assertFalse(page.start.isEnabled())
         self.assertFalse(page.old_records.isEnabled())
+        self.assertFalse(page.self_test.isEnabled())
         self.assertFalse(page.end.isEnabled())
 
 
@@ -767,6 +834,62 @@ class RetireSessionsDialogTest(QtCase):
         QTimer.singleShot(20, answer)
         self.assertFalse(dialog.confirm("session:old:aabbccdd"))
         self.assertIn("No", seen[0])
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class SessionSelfTestDialogTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def test_shows_checks_with_the_self_test_first_and_cannot_close(self):
+        from kp_sync.gui.wizards import SessionSelfTestDialog
+
+        release = threading.Event()
+        report = {
+            "ok": True,
+            "checks": [
+                {"name": "z", "level": "ok", "message": "ordinary"},
+                {
+                    "name": "session:self-test",
+                    "level": "ok",
+                    "message": "put/get passed",
+                },
+            ],
+        }
+
+        def run():
+            release.wait(5)
+            return report
+
+        dialog = SessionSelfTestDialog(run)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.ask()
+        self.assertFalse(dialog.close_button.isEnabled())
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        release.set()
+        self.wait_for(lambda: not dialog.task.running)
+        self.settle(None, 0.05)
+        self.assertTrue(dialog.close_button.isEnabled())
+        self.assertEqual(dialog.list.count(), 2)
+        self.assertIn("session:self-test", dialog.list.item(0).text())
+        self.assertIn("put/get passed", dialog.list.item(0).text())
+        self.assertIn("All checks passed", dialog.message.text())
+
+    def test_a_failed_command_is_reported(self):
+        from kp_sync.gui.wizards import SessionSelfTestDialog
+
+        def run():
+            raise CommandError("ERROR: cannot run bwrap")
+
+        dialog = SessionSelfTestDialog(run)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.ask()
+        self.wait_for(lambda: not dialog.task.running)
+        self.settle(None, 0.05)
+        self.assertIn("cannot run bwrap", dialog.message.text())
+        self.assertTrue(dialog.close_button.isEnabled())
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

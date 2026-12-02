@@ -342,8 +342,10 @@ join this list as one line and wait their turn.
     machine" steps. Live-tested on a throwaway drive with kp-test and
     private udevmon: drive wizard, Safely remove, retire, and session
     record retirement; it found the rescue's flat-lsblk bug (fixed) and
-    a udevmon `apply` bug (reported to udevmon). Left in G4: the
-    session self-test; a live run of the new database wizard. Closing
+    a udevmon `apply` bug (reported to udevmon). G4's session self-test
+    is implemented with an exact `doctor --self-test --json` command, a
+    No-default authorization and a dialog that cannot close in flight.
+    Left in G4: a live run of the new database wizard. Closing
     the window now quits (keeping it in the tray is an option). Daemon
     page (state, start/stop/restart, turn on/off, journal); the GUI no
     longer wakes a stopped daemon through its socket. Owner

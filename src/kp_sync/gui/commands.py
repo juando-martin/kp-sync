@@ -249,6 +249,15 @@ def stop_session(config, name: str, *, runner=None) -> Outcome:
     )
 
 
+def session_self_test(config, *, runner=None) -> dict:
+    """``doctor --self-test --json``: a confined localhost SFTP check.
+
+    A failed diagnostic still has useful JSON results to show.
+    """
+    outcome = run(config, "doctor", "--self-test", "--json", **_runner(runner))
+    return _json(outcome, "doctor --self-test", accept=(0, 1))
+
+
 def end_session(config, session_id: str, *, runner=None) -> Outcome:
     """``end-session ID``: the session ends now and loses its key."""
     return run(config, "end-session", "--", session_id, **_runner(runner))

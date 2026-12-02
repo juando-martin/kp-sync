@@ -649,6 +649,82 @@ class RetireSessionsDialog(QDialog):
         super().reject()
 
 
+class SessionSelfTestDialog(QDialog):
+    """The confined localhost SFTP self-test and its diagnostic checks.
+
+    Args:
+        run: ``()`` -> the ``doctor --self-test --json`` report.
+    """
+
+    def __init__(self, run, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("SSH session self-test"))
+        self._run = run
+        self.applying = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "The test transfers one file through a confined "
+                    "localhost SFTP server. It temporarily authorizes a "
+                    "key for five minutes in ~/.ssh/authorized_keys and "
+                    "removes the key and temporary files afterwards."
+                )
+            )
+        )
+        self.list = QListWidget()
+        self.list.setAccessibleName(tr("Self-test checks"))
+        layout.addWidget(self.list)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        self.buttons = QDialogButtonBox()
+        self.close_button = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.finished_test)
+        self.resize(640, 420)
+
+    def ask(self) -> None:
+        self.applying = True
+        self.list.clear()
+        self.message.setText(tr("Testing localhost SFTP..."))
+        self.close_button.setEnabled(False)
+        run = self._run
+        self.task.start(run)
+
+    def finished_test(self, report, error) -> None:
+        self.applying = False
+        self.close_button.setEnabled(True)
+        if error:
+            self.message.setText(tr("Self-test failed:") + " " + error)
+            return
+        checks = list(report.get("checks") or ())
+        checks.sort(
+            key=lambda check: (
+                str(check.get("name")) != "session:self-test",
+                str(check.get("name")),
+            )
+        )
+        for check in checks:
+            level = str(check.get("level", "error")).upper()
+            name = str(check.get("name", "?"))
+            message = str(check.get("message", ""))
+            self.list.addItem(f"{level}  {name}: {message}")
+        self.message.setText(
+            tr("All checks passed.")
+            if report.get("ok")
+            else tr("At least one check failed.")
+        )
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class NewProfilePage(QWizardPage):
     """Profile name, cloud folder, folders, key file and hub."""
 
@@ -1305,6 +1381,14 @@ class Wizards:
         from kp_sync.gui import commands
 
         return commands.end_session(self.config, session_id)
+
+    def self_test_dialog(self, parent=None) -> SessionSelfTestDialog:
+        from kp_sync.gui import commands
+
+        config = self.config
+        return SessionSelfTestDialog(
+            lambda: commands.session_self_test(config), parent
+        )
 
     def new_database_wizard(self, parent=None) -> NewDatabaseWizard:
         from kp_sync.gui import commands

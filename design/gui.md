@@ -296,6 +296,9 @@ command printed is shown.
   eligible record can be selected, and **Retire** asks once more, then
   runs `retire-session --identity=ID --confirm=ID` and lists again
   (exit status 3: retired here, publication still to come).
+  **Self-test...** asks first, then runs `doctor --self-test --json`.
+  Its applying dialog lists every check with the confined localhost
+  SFTP check first and cannot close while the test runs.
 - **New database** (Machines page), on `setup` and "Starting a new
   database" in the examples guide: profile name (refused when it
   exists), cloud folder, drive and history folders, key file, hub in

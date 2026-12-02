@@ -646,6 +646,9 @@ class SessionsPage(Page):
         self.live.itemSelectionChanged.connect(self.update_buttons)
         self.layout_.addWidget(self.live)
         row = QHBoxLayout()
+        self.self_test = QPushButton(tr("Self-test..."))
+        self.self_test.clicked.connect(self.open_self_test)
+        row.addWidget(self.self_test)
         self.old_records = QPushButton(tr("Old session records..."))
         self.old_records.clicked.connect(self.open_old_records)
         row.addWidget(self.old_records)
@@ -828,8 +831,38 @@ class SessionsPage(Page):
         dialog.show()
         dialog.ask()
 
+    def confirm_self_test(self) -> bool:
+        """Confirm the authorized_keys change; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("SSH session self-test"),
+            tr(
+                "Run the localhost SFTP self-test? It temporarily writes a "
+                "five-minute key to ~/.ssh/authorized_keys and removes the "
+                "key and temporary files afterwards."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def open_self_test(self) -> None:
+        if self.sessions is None or not self.confirm_self_test():
+            return
+        dialog = self.sessions.self_test_dialog(self)
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+
+        dialog.finished.connect(closed)
+        dialog.show()
+        dialog.ask()
+
     def update_buttons(self) -> None:
         self.old_records.setEnabled(self.sessions is not None)
+        self.self_test.setEnabled(self.sessions is not None)
         self.add.setEnabled(self.sessions is not None)
         chosen = self.selected()
         self.remove.setEnabled(

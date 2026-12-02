@@ -166,12 +166,11 @@ Work in this order, one branch each (`rel12-...`), merged into local
 `main` with the owner's approval, never pushed. Run the checks of
 "Rules for these phases" before each commit.
 
-1. **Session self-test** (G4 item 1 below).
-2. **Upgrade keeps the extras** (G6 item 1 below). `upgrade --check`
+1. **Upgrade keeps the extras** (G6 item 1 below). `upgrade --check`
    (and the `upgrade` confirmation) names the extras it will install.
-3. **Release tool and the `gui` extra** (G6 item 2 below). Also: the
+2. **Release tool and the `gui` extra** (G6 item 2 below). Also: the
    CI `qt` job runs every `tests.test_gui*` module (G6 item 6).
-4. **Preview documentation.** CHANGES (Unreleased) opens its GUI
+3. **Preview documentation.** CHANGES (Unreleased) opens its GUI
    items with one line: the window is a preview, the CLI stays the
    reference for what it does not do yet; the man page's `gui`
    section says the same and lists the pages that exist; README gets
@@ -179,12 +178,12 @@ Work in this order, one branch each (`rel12-...`), merged into local
    `pip install 'kp-sync[gui]'` and the menu entry template;
    `examples/README.md`'s "Setting up another machine" mentions the
    extra as optional. `python tools/docs.py build` must stay clean.
-5. **Live session with the owner** (G4 item 2 below). Prepare a
+4. **Live session with the owner** (G4 item 2 below). Prepare a
    checklist file (Git-ignored, in the runtime directory) with each
    step and the command to verify it; run it only with the owner at
    the display; record the results in the local notes. Fix what it
    finds on a branch, then repeat only the failed steps.
-6. **Release candidate (owner gates).** With the owner's go:
+5. **Release candidate (owner gates).** With the owner's go:
    `python tools/releases.py release 0.12.0 "GUI preview, rescue fix"
    --full-tests` on clean `main` (it bumps, writes the CHANGES
    section, commits and tags), then `python tools/releases.py test
@@ -260,15 +259,7 @@ Done and merged: new database, new key drive and retire, the SSH
 sessions page (add/remove, check login, start/stop, end, old records),
 "Set up another machine", the Daemon page, closing that quits.
 
-1. **Session self-test** (SSH sessions page): a **Self-test...**
-   button runs `doctor --self-test --json` (it authorizes a
-   five-minute key in `~/.ssh/authorized_keys` for a confined
-   localhost SFTP round trip and removes it). Ask first (No default,
-   say what it writes), run in a Task, show the checks as a list
-   (name, level, message; the self-test check first). The dialog is
-   `applying` while it runs. Tests: a fake runner returning the JSON;
-   argv exactly `doctor --self-test --json`; no run when refused.
-2. **Live verification with the owner** (none can be done unattended):
+1. **Live verification with the owner** (none can be done unattended):
    the new database wizard with KeePassXC on the display; the Daemon
    page on the test profile with its socket unit enabled (Start, Stop,
    Turn off/on, and that the open window no longer starts a stopped

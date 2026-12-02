@@ -473,7 +473,10 @@ session
 .RB ( end\-session )
 and retires old session records
 .RB ( retire\-session ),
-asking first, and never asks for a password. The daemon page shows
+asking first. It also runs the confined localhost SFTP self-test
+after asking; the test temporarily authorizes a five-minute key and
+removes it and its temporary files. The page never asks for a password.
+The daemon page shows
 whether the daemon runs and its journal messages, and runs
 .B service start|stop|restart daemon
 and

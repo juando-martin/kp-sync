@@ -39,7 +39,8 @@ hold the details; design decisions live in the `design/` chapters.
   key; `kp-sync retire-session --json` prints the preview as JSON.
 - The window's SSH sessions page starts and stops the named sessions,
   ends a running one (**End now**), retires old session records from
-  the history and shows the running ones with their key expiry; the machines page
+  the history, runs the confined localhost SFTP self-test after asking
+  and shows the running ones with their key expiry; the machines page
   shows the steps to set up another machine.
 - The window's drives page names each drive by its `[drives.aliases]`
   entry or, failing that, its udevmon device name, and shows its
