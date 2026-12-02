@@ -7,6 +7,7 @@ small scripts speaking the protocol. Values are made up.
 """
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -35,9 +36,30 @@ from tests.test_gui import (
     helper_environ,
 )
 
+_find_spec = importlib.util.find_spec
+
+
+def pyside_present(test):
+    """Make the backend see PySide6 for the rest of ``test``.
+
+    Stand-in helpers need no Qt, so these tests also run where the gui
+    extra is missing (CI). Only the name ``PySide6`` is answered; the
+    missing-PySide6 test patches it away again.
+    """
+
+    def find_spec(name, *args, **kwargs):
+        if name == "PySide6":
+            return _find_spec(name, *args, **kwargs) or object()
+        return _find_spec(name, *args, **kwargs)
+
+    patcher = patch("kp_sync.ui.qt.importlib.util.find_spec", find_spec)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
 
 class QtBackendTest(unittest.TestCase):
     def setUp(self):
+        pyside_present(self)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
@@ -164,6 +186,7 @@ class DaemonQtPathTest(unittest.TestCase):
     """The daemon's gui path with ``[ui].gui = "qt"``, a real server."""
 
     def setUp(self):
+        pyside_present(self)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
