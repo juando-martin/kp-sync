@@ -293,9 +293,23 @@ class DaemonQtPathTest(unittest.TestCase):
             # No tkinter review: no window, even on a fake display.
             patch("kp_sync.ui.gui._TkReviewMixin.review", return_value=None),
         ):
-            for gui, shown in (("qt", True), ("kdialog", False)):
+            for gui, spec, shown in (
+                ("qt", "unpatched", True),
+                ("kdialog", "unpatched", False),
+                # The default, with and without PySide6.
+                ("auto", object(), True),
+                ("auto", None, True),
+            ):
                 controller.config.ui["gui"] = gui
-                controller.sync({"ui": "gui"})
+                with (
+                    contextlib.nullcontext()
+                    if spec == "unpatched"
+                    else patch(
+                        "kp_sync.ui.factory.importlib.util.find_spec",
+                        return_value=spec,
+                    )
+                ):
+                    controller.sync({"ui": "gui"})
                 self.assertIs(progress.call_args.kwargs["enabled"], shown)
 
     @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

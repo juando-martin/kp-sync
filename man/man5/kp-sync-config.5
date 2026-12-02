@@ -503,9 +503,17 @@ The
 .B \-\-ui
 command-line option overrides it.
 .TP
-.BR gui " (string or array of strings, default \(dqzenity\(dq)"
+.BR gui " (string or array of strings, default \(dqauto\(dq)"
 Desktop dialog backend:
 .RS
+.TP
+.B auto
+.B qt
+when PySide6 (the
+.B gui
+extra) is installed,
+.B zenity
+otherwise.
 .TP
 .B zenity
 GNOME/GTK dialogs.
@@ -520,8 +528,7 @@ that gets each question, including protected values, only on its
 standard input. Needs the optional
 .B gui
 extra (PySide6); without it every question is deferred and the log says
-to install it. New and optional; the default stays
-.BR zenity .
+to install it.
 .TP
 .I other
 Any other string is an executable, and an array is a full argument list,

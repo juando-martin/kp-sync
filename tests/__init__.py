@@ -37,6 +37,11 @@ for _name, _relative in (
 ):
     os.environ[_name] = str(HOME / _relative)
 
+# Never a Qt window on the real display: a Qt dialog a test reaches
+# (the default GUI backend is qt when PySide6 is installed) renders
+# offscreen. Tests of the windows set this too.
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
 # Never the real machine's ID: hubs are named by their host, as on a
 # machine without one. Tests of the identity write their own.
 from kp_sync import host_identity as _host_identity  # noqa: E402

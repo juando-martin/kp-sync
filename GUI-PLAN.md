@@ -125,9 +125,9 @@ phases: KeePassXC 2.7 installs only its application icon on disk, so
 action icons fall back to the theme's or Qt's own. Rows name entries
 by title, short ID and group path (merge labels, owner 2026-12-02).
 
-G1b (after the gate): `qt` becomes the default `[ui].gui` when PySide6
-is importable, zenity otherwise; the Tk review stays only as the
-fallback without PySide6. G1c (owner decision): remove `_TkReviewMixin`
+G1b (done on branch `gui-g1b-default`): the default `[ui].gui` is
+`auto`, `qt` when PySide6 is installed and zenity otherwise; the Tk
+review stays only as the fallback without PySide6. G1c (owner decision): remove `_TkReviewMixin`
 once the Qt review has been used for real; without PySide6 the review
 then defers (the TTY review and `resolve` remain).
 
@@ -200,7 +200,7 @@ installed.
 |---|---|
 | Icons | Decided: run time from the installed KeePassXC, falling back to Qt's standard icons; bundling only after a per-file licence check |
 | Review payload with secret values to the helper | On its stdin pipe, as passwords come back on stdout today |
-| `[ui].gui` default | `zenity` until G1b |
+| `[ui].gui` default | Done in G1b: `auto` (qt with PySide6, else zenity) |
 | Event stream framing | Same JSON lines, `type: "event"`, on a separate connection |
 | GUI settings file | `$XDG_CONFIG_HOME/kp-sync/gui.ini`, non-secret only |
 | Translations | English only; strings wrapped for Qt Linguist |

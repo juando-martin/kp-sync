@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kp_sync.ui.factory import create_ui
+from kp_sync.ui.factory import create_ui, gui_backend
 from kp_sync.ui.gui import CustomCommandUI, KDialogUI, ZenityUI
 from kp_sync.ui.none import NoneUI
 from kp_sync.ui.tty import TTYUI
@@ -187,9 +187,34 @@ class UITest(unittest.TestCase):
         ):
             self.assertIsInstance(create_ui("auto"), NoneUI)
             os.environ["DISPLAY"] = ":test"
-            self.assertIsInstance(create_ui("auto"), ZenityUI)
+            self.assertIsInstance(create_ui("auto", gui="zenity"), ZenityUI)
         with patch("sys.stdin.isatty", return_value=True):
             self.assertIsInstance(create_ui("auto"), TTYUI)
+
+    def test_the_default_gui_is_qt_with_pyside6_and_zenity_without(self):
+        from kp_sync.config import load_config
+        from kp_sync.ui.qt import QtUI
+
+        self.assertEqual(load_config().ui["gui"], "auto")
+        for spec, backend, kind in (
+            (object(), "qt", QtUI),
+            (None, "zenity", ZenityUI),
+        ):
+            with (
+                self.subTest(backend=backend),
+                patch(
+                    "kp_sync.ui.factory.importlib.util.find_spec",
+                    return_value=spec,
+                ) as find_spec,
+            ):
+                self.assertEqual(gui_backend("auto"), backend)
+                self.assertIsInstance(create_ui("gui"), kind)
+                self.assertIsInstance(create_ui("gui", gui="auto"), kind)
+                find_spec.assert_called_with("PySide6")
+                # An explicit choice is kept either way.
+                for name in ("zenity", "kdialog", "qt", ["my-dialog"]):
+                    self.assertEqual(gui_backend(name), name)
+                self.assertIsInstance(create_ui("gui", gui="zenity"), ZenityUI)
 
     def test_gui_backend_factory_accepts_kdialog_and_custom_argv(self):
         self.assertIsInstance(create_ui("gui", gui="kdialog"), KDialogUI)

@@ -33,8 +33,10 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   file is copied into the repository.
 - **One look for questions:** with `[ui].gui = "qt"`, the daemon's
   questions and the conflict review are Qt windows shown by the dialog
-  helper. zenity stays the default until the owner's G1b gate; the
-  tkinter review stays as the review of the other backends until G1c.
+  helper. The default `auto` (G1b) is `qt` when PySide6 is installed
+  (found without importing Qt, at each question) and zenity otherwise;
+  an explicit backend is kept. The tkinter review stays as the review
+  of the other backends until G1c.
 - **English only**, with strings wrapped for Qt Linguist (`tr()`), so a
   translation needs no code change.
 

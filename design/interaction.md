@@ -121,7 +121,8 @@ send a request to the daemon, and in time-limited contexts return at once
     the socket). Protected conflict values are replaced with `[hidden]`
     before serialization, not merely masked by the receiving terminal;
   - `gui`: shown by the daemon. Simple dialogs (password, questions,
-    and file/choice dialogs) use zenity by default or kdialog. A custom
+    and file/choice dialogs) use Qt (`auto`, the default, when PySide6
+    is installed), zenity (`auto` without PySide6) or kdialog. A custom
     command is an argv array; each invocation receives one newline-terminated
     JSON request on stdin with `operation` and operation fields (`prompt`,
     `default`, or `options`) and returns one JSON scalar on stdout (boolean
@@ -134,7 +135,7 @@ send a request to the daemon, and in time-limited contexts return at once
     window (Python standard library) for the other GUI backends:
     one list of conflicting entries, fields side by side (base / hub /
     other), per-field choice, secrets masked with a show toggle.
-    With `[ui].gui = "qt"` (optional, needs the `gui` extra) the
+    With `[ui].gui = "qt"` (or `auto` with the `gui` extra) the
     questions and the review are Qt windows of the hidden
     `kp-sync gui-dialog` helper; the zenity progress dialog is still
     shown (owner's decision, see the GUI chapter). Its

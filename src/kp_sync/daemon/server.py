@@ -62,7 +62,7 @@ from kp_sync.paths import ensure_private_directory, ensure_run_dir
 from kp_sync.pending import PendingError, PendingStore, _read_private_json
 from kp_sync.sessions.session import SessionManager, _outcome_clean
 from kp_sync.ui.base import UI
-from kp_sync.ui.factory import create_ui
+from kp_sync.ui.factory import create_ui, gui_backend
 from kp_sync.ui.none import NoneUI
 from kp_sync.ui.progress import SyncProgress
 
@@ -566,7 +566,8 @@ class Controller:
                 progress = SyncProgress(
                     enabled=bool(
                         self.config.ui["progress"]
-                        and self.config.ui["gui"] in {"zenity", "qt"}
+                        and gui_backend(self.config.ui["gui"])
+                        in {"zenity", "qt"}
                         and mode in {"auto", "gui"}
                         and (
                             os.environ.get("DISPLAY")

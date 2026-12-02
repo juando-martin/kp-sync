@@ -759,7 +759,7 @@ def load_config(
         "credentials": {"cache_timeout": 900},
         "ui": {
             "mode": "auto",
-            "gui": "zenity",
+            "gui": "auto",
             "ask_first": True,
             "dialog_timeout": 600,
             "notify": True,

@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Juan Domingo Martín
 """Select the appropriate UI backend for a request."""
 
+import importlib.util
 import os
 import sys
 from typing import Sequence
@@ -12,19 +13,31 @@ from kp_sync.ui.none import NoneUI
 from kp_sync.ui.tty import TTYUI
 
 
+def gui_backend(gui: str | Sequence[str]) -> str | Sequence[str]:
+    """Resolve ``[ui].gui``'s default, ``auto``.
+
+    ``auto`` is ``qt`` when PySide6 is installed and ``zenity``
+    otherwise; looking PySide6 up does not import Qt. Any other value is
+    returned unchanged.
+    """
+    if gui == "auto":
+        return "qt" if importlib.util.find_spec("PySide6") else "zenity"
+    return gui
+
+
 def create_ui(
     mode: str,
     *,
     timeout: int = 600,
-    gui: str | Sequence[str] = "zenity",
+    gui: str | Sequence[str] = "auto",
 ) -> UI:
     """Create an interaction backend from the requested mode.
 
     Args:
         mode: ``auto``, ``tty``, ``gui``, or ``none``.
         timeout: Maximum wait for an interactive response, in seconds.
-        gui: Built-in GUI name (``zenity``, ``kdialog``, ``qt``) or
-            custom command argument vector.
+        gui: Built-in GUI name (``auto``, ``zenity``, ``kdialog``,
+            ``qt``) or custom command argument vector.
 
     Returns:
         Backend implementing the ``UI`` interaction contract.
@@ -43,6 +56,7 @@ def create_ui(
     if selected == "tty":
         return TTYUI(timeout=timeout)
     if selected == "gui":
+        gui = gui_backend(gui)
         if gui == "zenity":
             return ZenityUI(timeout=timeout)
         if gui == "kdialog":

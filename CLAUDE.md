@@ -291,7 +291,8 @@ architecture chapter).
 - **User interaction**: all decisions go through one UI layer (`tty` on
   the waiting client's terminal; `gui` shown by the daemon; `none`).
   `ui/factory.py` selects zenity, kdialog, qt or a custom command from
-  `[ui].gui`; custom commands use the JSON stdin/stdout protocol in
+  `[ui].gui` (default `auto`: qt with PySide6, else zenity); custom
+  commands use the JSON stdin/stdout protocol in
   `DESIGN.md`. `qt` (optional `gui` extra) runs the hidden
   `kp-sync gui-dialog` helper with that protocol plus `warn`/`review`
   (`design/gui.md`); the daemon never imports Qt. The other backends'

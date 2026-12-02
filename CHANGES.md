@@ -11,10 +11,13 @@ hold the details; design decisions live in the `design/` chapters.
   conflict review become Qt windows in KeePassXC's look (protected
   values hidden until shown; closing, Escape or the timeout defers).
   Needs the new `gui` extra (`pip install 'kp-sync[gui]'`, PySide6);
-  without it questions are deferred. The default stays `zenity`.
+  without it questions are deferred.
 
 ### Changed
 
+- The default `[ui].gui` is now `auto`: Qt windows when PySide6 (the
+  `gui` extra) is installed, zenity otherwise. Set `gui = "zenity"` to
+  keep zenity.
 - Conflict reviews name each entry by its title, short ID and group
   (`Mail (1a2b3c4d) in Root/Work: URL`) instead of its UUID, fields by
   readable names, and moves by group paths. A protected title shows as

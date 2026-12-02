@@ -111,7 +111,7 @@ url = "https://kp-sync.invalid/pass.kdbx"
 
 [ui]
 mode = "auto"                # auto | tty | gui | none
-gui = "zenity"               # zenity | kdialog | custom command
+gui = "auto"                 # auto (qt with PySide6, else zenity) | zenity | kdialog | qt | custom command
 ask_first = true
 dialog_timeout = 600
 notify = true

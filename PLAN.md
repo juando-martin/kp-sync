@@ -327,7 +327,8 @@ join this list as one line and wait their turn.
     helper subprocess, a real daemon server in-process), 13 safety
     mutations killed with an unmutated control. Owner gate passed
     2026-12-02 on a real display (a synthetic conflict on the test
-    profile, with entry titles in the rows); next G1b.
+    profile, with entry titles in the rows). G1b on branch
+    `gui-g1b-default`: default `[ui].gui = "auto"` (qt with PySide6).
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released
