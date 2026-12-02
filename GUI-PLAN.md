@@ -150,10 +150,10 @@ Each item is small, separately useful, and its own commit:
    `gui` extra; imported lazily), preserving comments; every write
    validated by loading the result with `load_config` before an atomic
    replace; a refusal leaves the file unchanged.
-4. The restart-when-idle rule of the chapter's "Configuration changes
-   and the running daemon": a helper that returns the reasons not to
-   restart now (reusing `upgrade.use_refusals`) and runs
-   `service restart daemon` when there are none. No `reload` request.
+4. Done on branch `gui-g2-groundwork` (first, being the smallest):
+   `daemon_restart.py`, the restart-when-idle rule of the chapter's
+   "Configuration changes and the running daemon"; the daemon's
+   `status` gains `syncing`. No `reload` request.
 
 ### G3. Main window and tray
 

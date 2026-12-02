@@ -61,6 +61,9 @@ Module reference
 .. automodule:: kp_sync.services
    :members:
 
+.. automodule:: kp_sync.daemon_restart
+   :members:
+
 .. automodule:: kp_sync.daemon.server
    :members:
 

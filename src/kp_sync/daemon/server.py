@@ -728,7 +728,11 @@ class Controller:
             self.queue_sync({"ui": "none"})
 
     def status(self):
-        """Return cached status, leases, sessions, and rescue flag."""
+        """Return cached status, leases, sessions, rescue flag, syncing.
+
+        ``syncing`` is true while a synchronization holds or waits for
+        the sync slot (a GUI does not restart a daemon then).
+        """
         result = (
             SyncEngine(
                 self.config, (), run_directory=self.directory, ui=NoneUI()
@@ -753,6 +757,7 @@ class Controller:
                 },
             )["lifecycle"] = "live"
         result["rescue_needed"] = self.rescue_needed
+        result["syncing"] = bool(self.sync_gate.locked() or self.inflight)
         return result
 
     def _desktop_ui(self):

@@ -146,20 +146,24 @@ survive in `leases.json`, application leases are rediscovered, and
 connection-bound leases end with their clients by design.
 
 So the GUI writes a validated configuration (G2's `config_edit.py`) and
-then:
+then calls `daemon_restart.restart_when_idle` (G2, done), which does:
 
 1. If the profile's daemon is not running, nothing more: it reads the
    new file at its next start.
 2. If it is running and idle (none of the use refusals `upgrade` and
    `post-install` check in `upgrade.use_refusals`: no drive, session or
    access lease, no live session, no running application; and no
-   pending decision, and no sync running according to G2's events),
-   it offers **Restart now**, which runs `kp-sync service restart
-   daemon`. The stop is the daemon's graceful one (a bounded final
+   pending decision, and no sync running: the daemon's `status` answer
+   carries `syncing`, true while a sync holds or waits for the sync
+   slot), it runs `kp-sync service restart daemon`'s restart (the GUI
+   asks first with **Restart now**). `restart_refusals` gives the
+   reasons alone, for a page that shows them. The stop is the daemon's graceful one (a bounded final
    sync); waiting for a running sync keeps an open question from being
    cut short by that bound.
-3. Otherwise it says why not now and that the change applies once the
-   daemon restarts or exits on `idle_exit`. It never forces a restart.
+3. Otherwise it returns the reasons; the GUI says why not now and that
+   the change applies once the daemon restarts or exits on `idle_exit`.
+   It never forces a restart and never starts a stopped daemon (its
+   lock is checked; no socket connection could activate one).
 
 ## Pages, wizards and what they call
 
