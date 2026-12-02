@@ -2,4 +2,4 @@
 # Copyright (C) 2026 Juan Domingo Martín
 """KeePass database synchronization."""
 
-__version__ = "0.9.0"
+__version__ = "0.10.0"
