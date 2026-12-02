@@ -357,7 +357,9 @@ join this list as one line and wait their turn.
     G6.1 keeps optional extras during upgrades: `upgrade --check` and
     the confirmation name them, with GUI dependencies and PyNaCl
     detected from installed distributions and the configured KeePassXC
-    source kept as before.
+    source kept as before. G6.2 lets release testing and installation
+    select `gui`; release tests discover every `tests.test_gui*`
+    module, run them offscreen and report the tested extras.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released

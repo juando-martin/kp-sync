@@ -145,6 +145,7 @@ PY -m pip download -q --no-deps --no-binary :all: --dest "$d" kp-sync==X.Y.Z
 tar -xzf "$d"/kp_sync-X.Y.Z.tar.gz -C "$d"
 PY "$d"/kp_sync-X.Y.Z/tools/releases.py test --pypi X.Y.Z --profile HOST \
     --report "$d"/test-report.md      # expect PASS; read the report
+# Add --extra gui to either command when installing or testing the GUI:
 PY "$d"/kp_sync-X.Y.Z/tools/releases.py install --pypi X.Y.Z --profile HOST
 kp-sync --version                     # expect kp-sync X.Y.Z
 kp-sync --profile HOST status         # unchanged; 0 pending

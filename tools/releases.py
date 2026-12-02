@@ -11,15 +11,17 @@ example ``~/.venvs/tools/bin/python tools/releases.py ...``:
     ``src/kp_sync/__init__.py``, date the ``## Unreleased`` section of
     ``CHANGES.md``, run the checks, then commit and add an annotated
     ``vVERSION`` tag. Failed checks restore the edited files.
-``install TAG --profile NAME``
+``install TAG --profile NAME [--extra gui]``
     Install ``TAG`` from a private export into this interpreter's
     environment (not editable), check the version, then refresh the
     profile's installed units and restart its daemon. First-time
     activation (``service enable daemon --now``) stays manual.
-``test TAG --report FILE``
+``test TAG --report FILE [--extra gui]``
     Run the focused tests, the full suite and pycodestyle from a
     private export, record the environment and the daemon state before
-    and after, and write a Markdown report. The test fails if the
+    and after, and write a Markdown report. With ``--extra gui``, its
+    dependencies and every ``tests.test_gui*`` module are tested
+    offscreen. The test fails if the
     daemon was restarted or failed meanwhile; an on-demand daemon that
     exited when idle (same start, clean exit) is no change.
 
@@ -251,10 +253,17 @@ def _source(tag: str, repo: Path, pypi: bool, run) -> Path:
     return fetch_pypi(tag) if pypi else export(tag, repo, run=run)
 
 
-def _requirements(directory: Path) -> list[str]:
-    """The runtime dependencies the release declares in pyproject."""
+def _requirements(directory: Path, extras: tuple[str, ...] = ()) -> list[str]:
+    """The runtime and selected extra dependencies in pyproject."""
     text = (directory / "pyproject.toml").read_text(encoding="utf-8")
-    return list(tomllib.loads(text)["project"].get("dependencies", []))
+    project = tomllib.loads(text)["project"]
+    requirements = list(project.get("dependencies", []))
+    optional = project.get("optional-dependencies", {})
+    for extra in extras:
+        if extra not in optional:
+            raise ReleaseError(f"release has no {extra!r} extra")
+        requirements += optional[extra]
+    return requirements
 
 
 def _missing(python: str, requirements: list[str], run) -> list[str]:
@@ -278,7 +287,9 @@ def _missing(python: str, requirements: list[str], run) -> list[str]:
     return [item for item, name in zip(requirements, names) if name in missing]
 
 
-def _ensure_requirements(directory: Path, python: str, run) -> list[str]:
+def _ensure_requirements(
+    directory: Path, python: str, run, extras: tuple[str, ...] = ()
+) -> list[str]:
     """Install the release's missing dependencies; never upgrade others.
 
     Plain ``pip install`` of the declared requirements: satisfied ones
@@ -288,7 +299,7 @@ def _ensure_requirements(directory: Path, python: str, run) -> list[str]:
     Raises:
         ReleaseError: If pip cannot install them; kp-sync is untouched.
     """
-    requirements = _requirements(directory)
+    requirements = _requirements(directory, extras)
     if not requirements:
         return []
     missing = _missing(python, requirements, run)
@@ -369,11 +380,14 @@ def install(
     python: str = sys.executable,
     run=subprocess.run,
     pypi: bool = False,
+    extras: tuple[str, ...] = (),
 ) -> list[str]:
     """Install ``tag`` and refresh ``profile``; return what was done.
 
     With ``pypi``, ``tag`` is a version (``X.Y.Z`` or ``vX.Y.Z``) taken
-    from PyPI's source package instead of the Git repository.
+    from PyPI's source package instead of the Git repository. The
+    selected extras are installed with ``--no-deps`` after their own
+    declared requirements have been installed.
     """
     home = home or Path.home()
     done = []
@@ -390,8 +404,11 @@ def install(
     try:
         # Dependencies first, so a failure leaves kp-sync untouched; the
         # release itself stays --no-deps, which never upgrades others.
-        for item in _ensure_requirements(directory, python, run):
+        for item in _ensure_requirements(directory, python, run, extras):
             done.append(f"installed dependency {item}")
+        target = str(directory)
+        if extras:
+            target += f"[{','.join(extras)}]"
         result = run(
             [
                 python,
@@ -401,7 +418,7 @@ def install(
                 "-q",
                 "--no-deps",
                 *(["--no-build-isolation"] if local_build else []),
-                str(directory),
+                target,
             ]
         )
         if result.returncode != 0:
@@ -517,8 +534,13 @@ def test(
     python: str = sys.executable,
     run=subprocess.run,
     pypi: bool = False,
+    extras: tuple[str, ...] = (),
 ) -> bool:
-    """Test ``tag`` (exported, or from PyPI); write ``report``."""
+    """Test ``tag`` (exported, or from PyPI); write ``report``.
+
+    ``extras`` name the optional dependencies in the test environment;
+    ``gui`` also runs every GUI test module offscreen.
+    """
     lines = [
         f"# kp-sync {tag} test report ({socket.gethostname()}, "
         f"{datetime.date.today().isoformat()})",
@@ -528,7 +550,12 @@ def test(
     before = _daemon_state(profile, run)
     directory = _source(tag, repo, pypi, run)
     try:
-        lines += ["## Environment", "```"]
+        lines += [
+            "## Extras tested: " + (", ".join(extras) if extras else "none"),
+            "",
+            "## Environment",
+            "```",
+        ]
         for argv in (
             ["keepassxc-cli", "--version"],
             ["rclone", "version"],
@@ -538,7 +565,7 @@ def test(
             first = _output(argv, run).splitlines()
             lines.append(first[0] if first else "(none)")
         lines += ["```", "", "## Daemon before", "```", before, "```", ""]
-        missing = _missing(python, _requirements(directory), run)
+        missing = _missing(python, _requirements(directory, extras), run)
         if missing:
             ok = False
             lines += [
@@ -555,7 +582,7 @@ def test(
         else:
             lines += ["## Dependencies: OK", ""]
         environment = _test_environment(directory)
-        for title, argv in (
+        checks = [
             ("Focused tests", [python, "-m", "unittest", *FOCUSED_TESTS]),
             (
                 "Full suite",
@@ -571,11 +598,34 @@ def test(
                     *CHECK_PATHS,
                 ],
             ),
-        ):
+        ]
+        if extras:
+            gui_tests = sorted(
+                f"tests.{path.stem}"
+                for path in (directory / "tests").glob("test_gui*.py")
+            )
+            if "gui" in extras and not gui_tests:
+                raise ReleaseError("release has no GUI tests")
+            checks.insert(
+                1,
+                (
+                    "GUI tests (offscreen)",
+                    [
+                        python,
+                        "-m",
+                        "unittest",
+                        *gui_tests,
+                    ],
+                ),
+            )
+        for title, argv in checks:
+            check_environment = dict(environment)
+            if title.startswith("GUI"):
+                check_environment["QT_QPA_PLATFORM"] = "offscreen"
             result = run(
                 argv,
                 cwd=directory,
-                env=environment,
+                env=check_environment,
                 capture_output=True,
                 text=True,
             )
@@ -622,9 +672,13 @@ def main(argv=None) -> int:
         help="profile to refresh (default: the host name; '' = default)",
     )
     put.add_argument("--no-restart", action="store_true")
+    put.add_argument("--extra", action="append", choices=("gui",), default=[])
     check = commands.add_parser("test", help="test a tag, write a report")
     check.add_argument("tag", help="vX.Y.Z tag (a version with --pypi)")
     check.add_argument("--report", type=Path, required=True)
+    check.add_argument(
+        "--extra", action="append", choices=("gui",), default=[]
+    )
     check.add_argument(
         "--profile",
         default=socket.gethostname().split(".")[0],
@@ -656,6 +710,7 @@ def main(argv=None) -> int:
                 repo=args.repo,
                 restart=not args.no_restart,
                 pypi=args.pypi,
+                extras=tuple(args.extra),
             ):
                 print(line)
         else:
@@ -665,6 +720,7 @@ def main(argv=None) -> int:
                 profile=args.profile,
                 repo=args.repo,
                 pypi=args.pypi,
+                extras=tuple(args.extra),
             )
             print(f"{'PASS' if ok else 'FAIL'}: report in {args.report}")
             return 0 if ok else 1

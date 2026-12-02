@@ -86,9 +86,10 @@ jobs:
         # The screenshot test runs too: its pictures stay on the runner.
         run: |
           export KP_SYNC_GUI_SHOTS="$RUNNER_TEMP/gui-shots"
-          python -m unittest -v tests.test_gui tests.test_ui_qt \
-            tests.test_config_edit tests.test_gui_app \
-            tests.test_gui_wizards tests.test_gui_session_setup \
+          GUI_TESTS=$(printf '%s\n' tests/test_gui*.py \
+            | sed 's#/#.#g; s#\.py$##')
+          python -m unittest -v $GUI_TESTS tests.test_ui_qt \
+            tests.test_config_edit \
             2>&1 | tee "$RUNNER_TEMP/qt-tests.log"
           test "${PIPESTATUS[0]}" -eq 0
           if grep -E '\.\.\. skipped' "$RUNNER_TEMP/qt-tests.log"; then

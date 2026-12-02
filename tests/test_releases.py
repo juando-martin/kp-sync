@@ -196,6 +196,8 @@ class ReleaseRepoTest(unittest.TestCase):
 PYPROJECT = (
     '[project]\nname = "kp-sync"\n'
     'dependencies = ["argcomplete>=3.0", "linux-keyctl"]\n'
+    "[project.optional-dependencies]\n"
+    'gui = ["PySide6-Essentials>=6.5", "tomlkit>=0.12"]\n'
 )
 
 
@@ -383,6 +385,21 @@ class InstallTest(unittest.TestCase):
         self.install(run=self.fake_run(setuptools=False))
         self.assertIn("--no-deps", self.calls[0])
         self.assertNotIn("--no-build-isolation", self.calls[0])
+
+    def test_install_accepts_the_gui_extra_after_its_dependencies(self):
+        self.missing = ["PySide6-Essentials>=6.5", "tomlkit>=0.12"]
+        self.install(extras=("gui",))
+        self.assertEqual(
+            self.dependency_installs[0][-4:],
+            [
+                "argcomplete>=3.0",
+                "linux-keyctl",
+                "PySide6-Essentials>=6.5",
+                "tomlkit>=0.12",
+            ],
+        )
+        self.assertTrue(self.calls[0][-1].endswith("/export[gui]"))
+        self.assertIn("--no-deps", self.calls[0])
 
     def test_install_without_units_only_explains_activation(self):
         done = self.install()
@@ -581,6 +598,39 @@ class PyPITest(unittest.TestCase):
                 0,
             )
         self.assertTrue(install.call_args.kwargs["pypi"])
+        with patch.object(releases, "install", return_value=[]) as install:
+            self.assertEqual(
+                releases.main(
+                    [
+                        "install",
+                        "0.6.0",
+                        "--profile",
+                        "z",
+                        "--extra",
+                        "gui",
+                    ]
+                ),
+                0,
+            )
+        self.assertEqual(install.call_args.kwargs["extras"], ("gui",))
+        report = self.root / "report.md"
+        with patch.object(releases, "test", return_value=True) as test:
+            self.assertEqual(
+                releases.main(
+                    [
+                        "test",
+                        "0.6.0",
+                        "--profile",
+                        "z",
+                        "--report",
+                        str(report),
+                        "--extra",
+                        "gui",
+                    ]
+                ),
+                0,
+            )
+        self.assertEqual(test.call_args.kwargs["extras"], ("gui",))
 
 
 def _daemon(
@@ -670,6 +720,8 @@ class TestReportTest(unittest.TestCase):
                 directory = root / f"export-{len(list(root.iterdir()))}"
                 directory.mkdir()
                 (directory / "pyproject.toml").write_text(PYPROJECT)
+                (directory / "tests").mkdir()
+                (directory / "tests" / "test_gui_window.py").write_text("")
                 return directory
 
             original = releases.export
@@ -687,6 +739,33 @@ class TestReportTest(unittest.TestCase):
             self.assertIn("## Full suite: OK", text)
             self.assertIn("## Daemon after: unchanged", text)
             self.assertIn("**Result: PASS**", text)
+            states = iter(["MainPID=1", "MainPID=1"])
+            commands = []
+
+            def gui_run(argv, **kwargs):
+                commands.append((argv, kwargs))
+                return run(argv, **kwargs)
+
+            with patch.dict(os.environ, {"QT_QPA_PLATFORM": "x11"}):
+                self.assertTrue(
+                    releases.test(
+                        "v1.2.4",
+                        report=report,
+                        profile="alpha",
+                        run=gui_run,
+                        extras=("gui",),
+                    )
+                )
+            gui = [
+                (argv, kwargs)
+                for argv, kwargs in commands
+                if "tests.test_gui_window" in argv
+            ]
+            self.assertEqual(len(gui), 1)
+            self.assertEqual(gui[0][1]["env"]["QT_QPA_PLATFORM"], "offscreen")
+            text = report.read_text()
+            self.assertIn("## Extras tested: gui", text)
+            self.assertIn("## GUI tests (offscreen): OK", text)
             states = iter([_daemon(), _daemon(state="inactive", pid=0)])
             self.assertTrue(
                 releases.test(

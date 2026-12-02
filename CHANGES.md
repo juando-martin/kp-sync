@@ -23,6 +23,8 @@ hold the details; design decisions live in the `design/` chapters.
   whether a password is cached, with **Forget**. **Sync now** and
   **Resolve now** send `sync` and `resolve` to the daemon; otherwise
   it reads only local, cached state and never starts the daemon.
+- `tools/releases.py test` and `install` accept `--extra gui`; tests
+  run every GUI module offscreen and the report names tested extras.
 - In the window, a wizard sets up a new key drive (preview, then
   `drive-setup`) and a dialog retires one (preview, then `drive-retire
   --confirm`).

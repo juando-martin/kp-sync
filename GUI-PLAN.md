@@ -166,9 +166,7 @@ Work in this order, one branch each (`rel12-...`), merged into local
 `main` with the owner's approval, never pushed. Run the checks of
 "Rules for these phases" before each commit.
 
-1. **Release tool and the `gui` extra** (G6 item 2 below). Also: the
-   CI `qt` job runs every `tests.test_gui*` module (G6 item 6).
-2. **Preview documentation.** CHANGES (Unreleased) opens its GUI
+1. **Preview documentation.** CHANGES (Unreleased) opens its GUI
    items with one line: the window is a preview, the CLI stays the
    reference for what it does not do yet; the man page's `gui`
    section says the same and lists the pages that exist; README gets
@@ -176,12 +174,12 @@ Work in this order, one branch each (`rel12-...`), merged into local
    `pip install 'kp-sync[gui]'` and the menu entry template;
    `examples/README.md`'s "Setting up another machine" mentions the
    extra as optional. `python tools/docs.py build` must stay clean.
-3. **Live session with the owner** (G4 item 2 below). Prepare a
+2. **Live session with the owner** (G4 item 2 below). Prepare a
    checklist file (Git-ignored, in the runtime directory) with each
    step and the command to verify it; run it only with the owner at
    the display; record the results in the local notes. Fix what it
    finds on a branch, then repeat only the failed steps.
-4. **Release candidate (owner gates).** With the owner's go:
+3. **Release candidate (owner gates).** With the owner's go:
    `python tools/releases.py release 0.12.0 "GUI preview, rescue fix"
    --full-tests` on clean `main` (it bumps, writes the CHANGES
    section, commits and tags), then `python tools/releases.py test
@@ -352,22 +350,18 @@ the terminal. Work items, in this order; each is one branch.
 
 ### G6. Packaging and release
 
-1. **Release tool.** `tools/releases.py test` and `install` gain
-   `--extra gui` (install `.[gui]`; `test` then runs the GUI test
-   modules offscreen); the report says which extras were tested.
-2. **Desktop entry.** Today `examples/kp-sync-gui.desktop` is copied
+1. **Desktop entry.** Today `examples/kp-sync-gui.desktop` is copied
    by hand. Owner decision: whether `setup` or `service install daemon
    --desktop` installs it (and an autostart for the tray). Default:
    stays manual.
-3. **Documentation.** The man page's GUI section complete for every
+2. **Documentation.** The man page's GUI section complete for every
    page; README (what the window does, `pip install 'kp-sync[gui]'`);
    `examples/README.md` ("Setting up another machine" mentions the
    extra); `docs/` builds clean (`tools/docs.py build`).
-4. **Accessibility pass:** every control has an accessible name;
+3. **Accessibility pass:** every control has an accessible name;
    keyboard-only use of each page and wizard (tab order, default
    buttons); a test walks each page's focus chain.
-5. **CI:** the `qt` job runs every `tests.test_gui*` module.
-6. Then the release (owner): `tools/releases.py release X.Y.Z`, push
+4. Then the release (owner): `tools/releases.py release X.Y.Z`, push
    only when asked.
 
 ## Open decisions (defaults for unattended work)
