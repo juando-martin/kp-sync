@@ -219,6 +219,32 @@ was. Then it calls `daemon_restart.restart_when_idle` (G2, done), which does:
    It never forces a restart and never starts a stopped daemon (its
    lock is checked; no socket connection could activate one).
 
+## Wizards
+
+A wizard runs kp-sync's own commands as a terminal user would
+(`gui/commands.py`): `[sys.executable, "-m", "kp_sync"]`, this profile's
+`--profile` or `--config` (as udevmon's actions name it), the command,
+then `--` before the positional arguments, standard input closed, no
+password involved. The commands keep their locks, checks and refusals,
+and a crash in one cannot take the window down. Each wizard shows the
+command's `--json` preview before anything changes; its refusal is
+shown and the wizard cannot go on. Applying is one step: it runs once,
+the window cannot be closed or stepped back while it runs, and what the
+command printed is shown.
+
+- **New key drive** (G4, Drives page): pick a mounted writable removable
+  drive (the rescue's read-only `lsblk`/`findmnt` discovery), name it
+  for udevmon (and whether it carries rclone credentials), see
+  `drive-setup --dry-run --json` (kp-sync's explanation and udevmon's
+  own dry run), then **Set up** runs `drive-setup`; udevmon then
+  attaches the drive and the daemon synchronizes it.
+- **Retire** (Drives page, a selected drive): `drive-retire --json`
+  (it reads the shared history, the cloud too, only when the dialog is
+  opened), optionally keeping the udevmon device set to ignore; with
+  blockers it cannot be applied. **Decommission** asks once more (No
+  is the default) and runs `drive-retire --confirm IDENTITY` with the
+  identity the preview showed, so another drive is never retired.
+
 ## Pages, wizards and what they call
 
 Order across the remaining phases (decided in G0). G3 brings what a

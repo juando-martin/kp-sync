@@ -452,7 +452,16 @@ sends
 .B eject
 for the selected drive after asking, with
 .B No
-as the default answer.
+as the default answer. The drives page also opens a wizard for a new
+key drive (it shows
+.B drive\-setup \-\-dry\-run
+first, then runs
+.BR drive\-setup )
+and a dialog to retire one (the
+.B drive\-retire
+preview, then
+.B \-\-confirm
+with the identity shown).
 .B Forget cached passwords
 on the password page does what
 .B forget

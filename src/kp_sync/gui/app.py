@@ -514,6 +514,12 @@ class DrivesPage(Page):
         )
         self.layout_.addWidget(self.table)
         row = QHBoxLayout()
+        self.new_drive = QPushButton(tr("Set up a new drive..."))
+        self.new_drive.setEnabled(False)
+        row.addWidget(self.new_drive)
+        self.retire = QPushButton(tr("Retire..."))
+        self.retire.setEnabled(False)
+        row.addWidget(self.retire)
         row.addStretch(1)
         self.remove = QPushButton(tr("Safely remove"))
         self.remove.setEnabled(False)
@@ -657,6 +663,7 @@ class MainWindow(QMainWindow):
         subscribe=None,
         request=None,
         forget=None,
+        wizards=None,
         tray: bool = True,
     ):
         super().__init__()
@@ -675,6 +682,8 @@ class MainWindow(QMainWindow):
         self.drives = DrivesPage()
         self.password = PasswordPage()
         self._forget = forget
+        self.wizards = wizards
+        self.dialogs: list = []
         self.pages: list[Page] = [
             StatusPage(),
             CopiesPage(),
@@ -751,6 +760,10 @@ class MainWindow(QMainWindow):
         self.drives.table.itemSelectionChanged.connect(self.update_actions)
         self.remove_action.triggered.connect(self.remove_from_tray)
         self.password.forget.clicked.connect(self.forget_passwords)
+        self.drives.new_drive.clicked.connect(self.open_drive_wizard)
+        self.drives.retire.clicked.connect(
+            lambda: self.open_retire(self.drives.selected())
+        )
 
         self.reader = Reader(read)
         self.reader.done.connect(self.show_snapshot)
@@ -825,6 +838,10 @@ class MainWindow(QMainWindow):
             idle and selected is not None and bool(selected.get("attached"))
         )
         self.remove_action.setEnabled(idle and bool(self.drives.attached()))
+        self.drives.new_drive.setEnabled(self.wizards is not None)
+        self.drives.retire.setEnabled(
+            self.wizards is not None and selected is not None
+        )
         self.password.forget.setEnabled(
             self._forget is not None and self.snapshot.password is not False
         )
@@ -877,6 +894,33 @@ class MainWindow(QMainWindow):
         else:
             self.categories.setCurrentRow(self.pages.index(self.drives))
             self.raise_window()
+
+    def _keep(self, dialog) -> None:
+        # Wizards are modeless: the window stays usable; each is kept
+        # until it closes, then the pages are read again.
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            self.reader.request()
+
+        dialog.finished.connect(closed)
+        dialog.show()
+
+    def open_drive_wizard(self) -> None:
+        if self.wizards is None:
+            return
+        self._keep(self.wizards.drive_wizard(self))
+
+    def open_retire(self, row: dict | None) -> None:
+        if self.wizards is None or row is None:
+            return
+        dialog = self.wizards.retire_dialog(
+            str(row["identity"]).removeprefix("drive:"), self
+        )
+        self._keep(dialog)
+        dialog.ask()
 
     def forget_passwords(self) -> None:
         if self._forget is None:
@@ -1088,6 +1132,7 @@ def run(config, run_directory) -> int:
         settings = QSettings(str(settings_path()), QSettings.Format.IniFormat)
         from kp_sync.credentials import CredentialProvider
         from kp_sync.daemon.client import Client
+        from kp_sync.gui.wizards import Wizards
 
         window = MainWindow(
             lambda: model.read_snapshot(config, run_directory),
@@ -1099,6 +1144,7 @@ def run(config, run_directory) -> int:
             ).subscribe(),
             request=daemon_request(config, run_directory),
             forget=CredentialProvider(config).forget_all,
+            wizards=Wizards(config),
         )
         instance.listen(window.raise_window)
         if window.tray is not None and QSystemTrayIcon.isSystemTrayAvailable():

@@ -20,6 +20,9 @@ hold the details; design decisions live in the `design/` chapters.
   whether a password is cached, with **Forget**. **Sync now** and
   **Resolve now** send `sync` and `resolve` to the daemon; otherwise
   it reads only local, cached state and never starts the daemon.
+- In the window, a wizard sets up a new key drive (preview, then
+  `drive-setup`) and a dialog retires one (preview, then `drive-retire
+  --confirm`).
 - `examples/kp-sync-gui.desktop`: a menu entry for the window, to copy
   by hand with your profile filled in.
 - With the Qt dialogs, the shutdown question offering to save an

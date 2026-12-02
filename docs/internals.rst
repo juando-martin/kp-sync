@@ -87,3 +87,6 @@ Module reference
 
 .. automodule:: kp_sync.gui.model
    :members:
+
+.. automodule:: kp_sync.gui.commands
+   :members:
