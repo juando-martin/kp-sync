@@ -888,6 +888,48 @@ class DesktopTest(unittest.TestCase):
         )
         self.assertEqual(sum(argv[0] == "findmnt" for argv in calls), 2)
 
+    def test_removable_mount_discovery_asks_lsblk_for_a_tree(self):
+        # lsblk's JSON is a flat list unless NAME is shown or --tree is
+        # given (util-linux 2.41); flat, a USB stick's partition has no
+        # serial, so no drive would ever be found.
+        mount = self.root / "stick"
+        mount.mkdir()
+        disk = {
+            "type": "disk",
+            "rm": True,
+            "ro": False,
+            "serial": "825ED34B",
+            "uuid": None,
+            "mountpoints": [],
+        }
+        part = {
+            "type": "part",
+            "rm": True,
+            "ro": False,
+            "serial": None,
+            "uuid": "2234-6939",
+            "mountpoints": [str(mount)],
+        }
+
+        def runner(argv, **kwargs):
+            import json
+
+            if argv[0] == "lsblk":
+                tree = "--tree" in argv or "-T" in argv
+                devices = (
+                    [dict(disk, children=[part])] if tree else [disk, part]
+                )
+                return subprocess.CompletedProcess(
+                    argv, 0, json.dumps({"blockdevices": devices}), ""
+                )
+            return subprocess.CompletedProcess(argv, 0, "rw,nosuid\n", "")
+
+        drives = removable_mounts(runner=runner)
+        self.assertEqual(
+            [(drive.identity, drive.mountpoint) for drive in drives],
+            [("825ED34B:2234-6939", mount)],
+        )
+
     def test_keepassxc_dbus_owner_is_resolved_to_process_id(self):
         outputs = iter(
             (

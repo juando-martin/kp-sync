@@ -505,11 +505,14 @@ def removable_mounts(
         RescueError: If system queries fail or return malformed data.
     """
     run = runner
+    # --tree: without a NAME column lsblk prints a flat list, and a
+    # partition would lose the serial of the disk it belongs to.
     try:
         result = run(
             [
                 "lsblk",
                 "--json",
+                "--tree",
                 "--bytes",
                 "--output",
                 "TYPE,RM,RO,SERIAL,UUID,MOUNTPOINTS",

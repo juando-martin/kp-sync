@@ -39,6 +39,12 @@ hold the details; design decisions live in the `design/` chapters.
   the `gui` extra (PySide6) a desktop review is deferred: run
   `kp-sync resolve` in a terminal to review there.
 
+### Fixed
+
+- The shutdown rescue found no USB drive to save an unsynced hub to:
+  it read lsblk's list without its tree, so a partition never had its
+  drive's serial. It asks lsblk for the tree now.
+
 ## 0.11.0 (2026-12-02)
 
 ### Added
