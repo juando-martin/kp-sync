@@ -179,6 +179,177 @@ class QtCase(unittest.TestCase):
         return window
 
 
+class ReviewWindowTest(QtCase):
+    def review(self, **kwargs):
+        from kp_sync.gui.review import ReviewDialog
+
+        return self.opened(ReviewDialog(conflict_rows(CONFLICTS), **kwargs))
+
+    def test_protected_values_are_masked_until_shown_and_on_close(self):
+        from kp_sync.gui.review import MASK
+
+        window = self.review()
+        password = "entry:aa:Password"
+        for side in ("base", "hub", "other"):
+            self.assertEqual(window.shown_value(password, side), MASK)
+        self.assertFalse(window.show_protected.isChecked())
+        self.assertIn("example.org", window.shown_value("entry:aa:URL", "hub"))
+        window.show_protected.click()
+        self.assertEqual(window.shown_value(password, "hub"), "hub-password")
+        window.reject()
+        self.assertFalse(window.show_protected.isChecked())
+        self.assertEqual(window.shown_value(password, "hub"), MASK)
+
+    def test_values_are_plain_text_and_grouped_by_label(self):
+        window = self.review()
+        # "&" stays a character, not a keyboard shortcut.
+        self.assertEqual(
+            window.shown_value("entry:bb:Notes", "hub"),
+            "Card ends 1234\nCall the branch",
+        )
+        self.assertEqual(
+            window.shown_value("entry:bb:Notes", "base"), "(empty)"
+        )
+        groups = [
+            window.tree.topLevelItem(index).text(0)
+            for index in range(window.tree.topLevelItemCount())
+        ]
+        self.assertEqual(groups, ["entry Mail account", "entry Bank & cards"])
+
+    def test_choices_default_to_hub_and_follow_clicks(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        window = self.review()
+        self.assertEqual(window.choices(), dict.fromkeys(window.radios, "hub"))
+        QTest.mouseClick(
+            window.radios["entry:aa:URL"]["other"], Qt.MouseButton.LeftButton
+        )
+        window.radios["entry:bb:Notes"]["base"].setChecked(True)
+        QTest.mouseClick(window.apply_button, Qt.MouseButton.LeftButton)
+        self.assertEqual(
+            window.answer,
+            {
+                "entry:aa:Password": "hub",
+                "entry:aa:URL": "other",
+                "entry:bb:Notes": "base",
+            },
+        )
+
+    def test_one_side_for_every_row(self):
+        window = self.review()
+        for side in ("other", "base", "hub"):
+            window.keep_all[side].click()
+            self.assertEqual(
+                window.choices(), dict.fromkeys(window.radios, side)
+            )
+        window.keep_all["other"].click()
+        window.apply_button.click()
+        self.assertEqual(window.answer, dict.fromkeys(window.radios, "other"))
+
+    def test_keyboard_moves_a_choice(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        window = self.review()
+        radio = window.radios["entry:aa:URL"]["hub"]
+        radio.setFocus()
+        QTest.keyClick(radio, Qt.Key.Key_Right)
+        self.assertEqual(window.choices()["entry:aa:URL"], "other")
+
+    def test_close_escape_defer_and_enter_never_apply(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        for how in ("close", "escape", "defer", "enter"):
+            with self.subTest(how=how):
+                window = self.review()
+                window.keep_all["other"].click()
+                if how == "close":
+                    window.close()
+                elif how == "escape":
+                    QTest.keyClick(window, Qt.Key.Key_Escape)
+                elif how == "defer":
+                    window.defer_button.click()
+                else:
+                    window.apply_button.clearFocus()
+                    window.tree.setFocus()
+                    QTest.keyClick(window, Qt.Key.Key_Return)
+                    self.settle(window)
+                    self.assertTrue(window.isVisible())
+                    window.close()
+                self.settle(window)
+                self.assertFalse(window.isVisible())
+                self.assertIsNone(window.answer)
+
+    def test_timeout_defers(self):
+        from kp_sync.gui.review import ReviewDialog
+
+        window = ReviewDialog(conflict_rows(CONFLICTS), timeout=0.05)
+        self.addCleanup(window.deleteLater)
+        window.keep_all["other"].click()
+        window.open()
+        deadline = time.monotonic() + 5
+        while window.isVisible():
+            self.assertLess(time.monotonic(), deadline)
+            self.settle(window, 0.02)
+        self.assertIsNone(window.answer)
+
+    def test_render_for_the_owner(self):
+        """Save screenshots when KP_SYNC_GUI_SHOTS names a directory."""
+        target = os.environ.get("KP_SYNC_GUI_SHOTS")
+        if not target:
+            self.skipTest("KP_SYNC_GUI_SHOTS not set")
+        from kp_sync.gui.dialog import build_window
+        from kp_sync.gui.style import apply_style
+
+        apply_style(self.app, "light")
+        self.addCleanup(self.app.setStyle, "Fusion")
+        directory = Path(target)
+        directory.mkdir(parents=True, exist_ok=True)
+        window = self.review()
+        window.grab().save(str(directory / "review-masked.png"))
+        window.show_protected.click()
+        window.radios["entry:aa:URL"]["other"].setChecked(True)
+        window.grab().save(str(directory / "review-shown.png"))
+        window.reject()
+        for request in (
+            {
+                "operation": "confirm",
+                "prompt": "pass.kdbx changed in the cloud and on this "
+                "laptop: merge now?",
+            },
+            {
+                "operation": "choose",
+                "prompt": "Two files named pass.kdbx are in the cloud. "
+                "Which one is the database?",
+                "options": ["pass.kdbx (id 1a2b)", "pass.kdbx (id 3c4d)"],
+            },
+            {
+                "operation": "password",
+                "prompt": "Password for pass.kdbx (profile example)",
+            },
+            {
+                "operation": "warn",
+                "prompt": "The cloud copy could not be reached; KeePassXC "
+                "opens the copy on this machine.",
+            },
+            {"operation": "file_path", "prompt": "Choose the key file"},
+        ):
+            window = build_window(parse_request(json.dumps(request)))
+            if request["operation"] == "file_path":
+                folder = tempfile.TemporaryDirectory()
+                self.addCleanup(folder.cleanup)
+                for name in ("pass.keyx", "notes.txt"):
+                    (Path(folder.name) / name).write_text("example")
+                window.setDirectory(folder.name)
+            self.opened(window)
+            window.grab().save(
+                str(directory / f"dialog-{request['operation']}.png")
+            )
+            window.reject()
+
+
 class FormsTest(QtCase):
     def window(self, request):
         from kp_sync.gui.dialog import build_window
@@ -274,6 +445,7 @@ class FormsTest(QtCase):
 class HelperProcessTest(unittest.TestCase):
     def test_real_helper_defers_on_timeout(self):
         for request in (
+            {"operation": "review", "conflicts": CONFLICTS},
             {"operation": "confirm", "prompt": "Merge?", "default": True},
         ):
             with self.subTest(operation=request["operation"]):
