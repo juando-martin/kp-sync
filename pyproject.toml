@@ -42,6 +42,7 @@ Changelog = "https://github.com/juando-martin/kp-sync/blob/main/CHANGES.md"
 
 [project.optional-dependencies]
 keepassxc = ["PyNaCl>=1.5"]
+gui = ["PySide6-Essentials>=6.5", "tomlkit>=0.12"]
 docs = ["sphinx>=8,<10"]
 dev = ["black>=26,<27", "pycodestyle>=2.14,<3"]
 

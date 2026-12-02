@@ -388,6 +388,10 @@ class CustomCommandUI(_TkReviewMixin, UI):
             )
         return Path(value) if value else None
 
+    def _wait(self) -> float:
+        """Seconds to wait for the command before killing it."""
+        return self.timeout
+
     def _request(
         self, operation: str, *, expected: tuple[type, ...], **fields: object
     ) -> object:
@@ -396,7 +400,7 @@ class CustomCommandUI(_TkReviewMixin, UI):
             + "\n"
         )
         result = _run_dialog(
-            self.command, timeout=self.timeout, input_text=request
+            self.command, timeout=self._wait(), input_text=request
         )
         if result is None or result.returncode == 1:
             return None

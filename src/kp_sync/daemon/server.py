@@ -566,7 +566,7 @@ class Controller:
                 progress = SyncProgress(
                     enabled=bool(
                         self.config.ui["progress"]
-                        and self.config.ui["gui"] == "zenity"
+                        and self.config.ui["gui"] in {"zenity", "qt"}
                         and mode in {"auto", "gui"}
                         and (
                             os.environ.get("DISPLAY")

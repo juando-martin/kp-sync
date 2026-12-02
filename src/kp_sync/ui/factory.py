@@ -23,7 +23,8 @@ def create_ui(
     Args:
         mode: ``auto``, ``tty``, ``gui``, or ``none``.
         timeout: Maximum wait for an interactive response, in seconds.
-        gui: Built-in GUI name or custom command argument vector.
+        gui: Built-in GUI name (``zenity``, ``kdialog``, ``qt``) or
+            custom command argument vector.
 
     Returns:
         Backend implementing the ``UI`` interaction contract.
@@ -46,6 +47,10 @@ def create_ui(
             return ZenityUI(timeout=timeout)
         if gui == "kdialog":
             return KDialogUI(timeout=timeout)
+        if gui == "qt":
+            from kp_sync.ui.qt import QtUI
+
+            return QtUI(timeout=timeout)
         command = [gui] if isinstance(gui, str) else gui
         return CustomCommandUI(command, timeout=timeout)
     return NoneUI()
