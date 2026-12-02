@@ -12,6 +12,9 @@ hold the details; design decisions live in the `design/` chapters.
   values hidden until shown; closing, Escape or the timeout defers).
   Needs the new `gui` extra (`pip install 'kp-sync[gui]'`, PySide6);
   without it questions are deferred.
+- With the Qt dialogs, the window shown while a desktop sync runs is a
+  Qt one too (zenity's without PySide6). As before, **Hide** closes
+  only the window; it also closes if the daemon stops unexpectedly.
 
 ### Changed
 

@@ -130,15 +130,16 @@ send a request to the daemon, and in time-limited contexts return at once
     cancel). A choice string must match an option exactly. Exit status 1
     also means cancel; other non-zero statuses are errors.
     Passwords are read only from the dialog's stdout pipe, never from argv.
-    The delayed progress dialog remains zenity-only (shown with the
-    `zenity` and `qt` backends). Conflict review is a dedicated tkinter
+    The delayed progress dialog is zenity's with `zenity` (and with `qt`
+    without PySide6), the Qt helper's with `qt`, and not shown with the
+    others (see the GUI chapter). Conflict review is a dedicated tkinter
     window (Python standard library) for the other GUI backends:
     one list of conflicting entries, fields side by side (base / hub /
     other), per-field choice, secrets masked with a show toggle.
     With `[ui].gui = "qt"` (or `auto` with the `gui` extra) the
     questions and the review are Qt windows of the hidden
-    `kp-sync gui-dialog` helper; the zenity progress dialog is still
-    shown (owner's decision, see the GUI chapter). Its
+    `kp-sync gui-dialog` helper, and so is the progress dialog (still
+    shown, owner's decision; see the GUI chapter). Its
     protocol, review window and the rest of the Qt client are in the
     [GUI chapter](gui.md). Without PySide6 each question defers;
   - `none`: never asks.
@@ -190,8 +191,8 @@ send a request to the daemon, and in time-limited contexts return at once
 - **Idempotent triggers.** udevmon fires `startup` again on every restart.
   `attach` of an attached drive and `up` or `run` with the application
   already running only cause a sync.
-- **Notifications and progress**: `notify-send` and the zenity progress
-  dialog (`progress`) are shown by the daemon, so they also appear for
+- **Notifications and progress**: `notify-send` and the progress
+  dialog (`progress`; zenity's or the Qt helper's) are shown by the daemon, so they also appear for
   requests from udev and kp-access. The engine's own notices (a
   decommissioned or damaged key drive, a stale-cache save, a rejected
   password) reach the desktop the same way in daemon syncs without a

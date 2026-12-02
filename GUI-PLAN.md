@@ -127,7 +127,9 @@ by title, short ID and group path (merge labels, owner 2026-12-02).
 
 G1b (done on branch `gui-g1b-default`): the default `[ui].gui` is
 `auto`, `qt` when PySide6 is installed and zenity otherwise; the Tk
-review stays only as the fallback without PySide6. G1c (owner decision): remove `_TkReviewMixin`
+review stays only as the fallback without PySide6. G1d (done on branch `gui-g1d-progress`,
+offered 2026-12-02, after 0.11.0): the waiting window is the helper's
+Qt `progress` window with `qt`. G1c (owner decision): remove `_TkReviewMixin`
 once the Qt review has been used for real; without PySide6 the review
 then defers (the TTY review and `resolve` remain).
 
@@ -161,8 +163,7 @@ through `kp-sync run`, Safely remove drive, Open window, Quit GUI).
 Pages: Status; Copies (every physical copy, its version, last seen,
 classification); Machines (hubs from the shared history); Pending
 decisions (resolve, using G1's dialogs); Activity (events from G2).
-A Qt progress window replaces the zenity one when the GUI backend is
-`qt`. Desktop entry `kp-sync-gui.desktop`, installed only on request
+(The Qt progress window came early, in G1d.) Desktop entry `kp-sync-gui.desktop`, installed only on request
 (never by tests for the test profile; see the local notes on
 `--desktop`).
 

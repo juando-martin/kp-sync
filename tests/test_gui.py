@@ -355,6 +355,12 @@ class ReviewWindowTest(QtCase):
                 "opens the copy on this machine.",
             },
             {"operation": "file_path", "prompt": "Choose the key file"},
+            {
+                "operation": "progress",
+                "prompt": "Synchronizing KeePass copies\nHiding this "
+                "window will not stop Synchronization\nProfile: example | "
+                "Database: /run/user/1000/example/pass.kdbx",
+            },
         ):
             window = build_window(parse_request(json.dumps(request)))
             if request["operation"] == "file_path":
@@ -381,6 +387,45 @@ class FormsTest(QtCase):
 
         box = window.findChild(QDialogButtonBox)
         return {button.text(): button for button in box.buttons()}
+
+    def test_progress_hide_or_close_only_closes_the_window(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from PySide6.QtWidgets import QProgressBar
+
+        request = {"operation": "progress", "prompt": "Synchronizing"}
+        window = self.window(request)
+        bar = window.findChild(QProgressBar)
+        # Busy, not a percentage: the daemon knows no progress.
+        self.assertEqual((bar.minimum(), bar.maximum()), (0, 0))
+        hide = self.buttons(window)["Hide"]
+        self.assertFalse(hide.isDefault())
+        self.assertFalse(window.timer.isActive())
+        hide.click()
+        self.assertFalse(window.isVisible())
+        self.assertIsNone(window.answer)
+        window = self.window(request)
+        QTest.keyClick(window, Qt.Key.Key_Escape)
+        self.assertFalse(window.isVisible())
+        self.assertIsNone(window.answer)
+
+    def test_progress_closes_when_its_starter_is_gone(self):
+        request = {
+            "operation": "progress",
+            "prompt": "Synchronizing",
+            "parent": os.getppid(),
+        }
+        window = self.window(request)
+        self.assertEqual(window.parent_pid, os.getppid())
+        window.check_parent()
+        self.assertTrue(window.isVisible())
+        with patch(
+            "kp_sync.gui.dialog.os.getppid",
+            return_value=window.parent_pid + 1,
+        ):
+            window.check_parent()
+        self.assertFalse(window.isVisible())
+        self.assertFalse(window.watch.isActive())
 
     def test_confirm_answers_yes_no_and_defers_otherwise(self):
         from PySide6.QtCore import Qt

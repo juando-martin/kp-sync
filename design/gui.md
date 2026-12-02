@@ -54,17 +54,24 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   is the same installation as its caller, and it reads no profile,
   configuration, keyring or socket. The daemon process never imports
   Qt; a crash of the helper is a failed dialog, never a failed daemon.
-- With the `qt` backend the zenity progress dialog (`ui/progress.py`)
-  is still shown (owner, 2026-12-02: switching to `qt` must not remove
-  the waiting feedback), until a Qt one replaces it (G3, or earlier as
-  a `progress` operation of the helper). The shutdown rescue prompt
+- The waiting window (`ui/progress.py`) keeps its rules (after two
+  seconds, closed during questions and at the end, **Hide** closes only
+  the window, never waited on) and is shown with the `qt` backend
+  (owner, 2026-12-02: switching to `qt` must not remove the waiting
+  feedback). With `qt` and PySide6 it is the helper's `progress`
+  window (G1d): a busy bar, the same text, **Hide** not the default
+  button, no timeout of its own. The daemon sends its own PID as
+  `parent`; the window closes when its parent process is no longer
+  that one, so a killed daemon leaves no window, however early it died.
+  Without PySide6 it is zenity's window, as with `zenity`. The shutdown
+  rescue prompt
   (`daemon/rescue.py`) also stays zenity until G3.
 
 ## Dialog helper protocol
 
 The helper speaks the custom-command protocol of
 [user interaction](interaction.md#user-interaction), so `QtUI` is the
-custom-command backend with a fixed command plus two operations:
+custom-command backend with a fixed command plus three operations:
 
 | `operation` | Request fields | Answer |
 |---|---|---|
@@ -74,6 +81,7 @@ custom-command backend with a fixed command plus two operations:
 | `file_path` | `prompt` | string or `null` |
 | `warn` | `prompt` | `null` after the user closes it |
 | `review` | `conflicts` | `{id: "hub"\|"other"\|"base"}` or `null` |
+| `progress` | `prompt`, `parent` | `null` when hidden; normally ended by its starter |
 
 Every request may carry `timeout` (seconds); the helper closes its
 window and answers `null` when it expires, and the caller kills it a

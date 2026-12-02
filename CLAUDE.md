@@ -303,7 +303,9 @@ architecture chapter).
   its daemon file operation; BEGIN/END include pre/post-sync, while a
   completed database upload queues synchronization without waiting for it.
   Never block the sync slot while waiting for the user.
-  `ui/progress.py` owns the delayed Zenity waiting dialog: desktop syncs
+  `ui/progress.py` owns the delayed waiting dialog (zenity's, or the Qt
+  helper's `progress` window with `qt`, which closes when its starting
+  daemon is gone): desktop syncs
   show it after two seconds, suspend it during questions, and reap it on
   completion/failure. Respect `[ui].progress` and explicit tty/none modes;
   its **Hide** button dismisses only the window, never synchronization.

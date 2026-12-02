@@ -25,6 +25,19 @@ def gui_backend(gui: str | Sequence[str]) -> str | Sequence[str]:
     return gui
 
 
+def progress_backend(gui: str | Sequence[str]) -> str | None:
+    """The waiting window's program for ``[ui].gui``, or ``None``.
+
+    ``qt`` (also ``auto`` with PySide6) gets the Qt helper's window;
+    ``qt`` without PySide6 and ``zenity`` get zenity's; kdialog and
+    custom commands get none.
+    """
+    backend = gui_backend(gui)
+    if backend == "qt":
+        return "qt" if importlib.util.find_spec("PySide6") else "zenity"
+    return "zenity" if backend == "zenity" else None
+
+
 def create_ui(
     mode: str,
     *,

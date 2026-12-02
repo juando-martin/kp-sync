@@ -62,7 +62,7 @@ from kp_sync.paths import ensure_private_directory, ensure_run_dir
 from kp_sync.pending import PendingError, PendingStore, _read_private_json
 from kp_sync.sessions.session import SessionManager, _outcome_clean
 from kp_sync.ui.base import UI
-from kp_sync.ui.factory import create_ui, gui_backend
+from kp_sync.ui.factory import create_ui, progress_backend
 from kp_sync.ui.none import NoneUI
 from kp_sync.ui.progress import SyncProgress
 
@@ -563,11 +563,12 @@ class Controller:
                 self.triggers.due = None
             try:
                 mode = request.get("ui", self.config.ui["mode"])
+                window = progress_backend(self.config.ui["gui"])
                 progress = SyncProgress(
+                    backend=window or "zenity",
                     enabled=bool(
                         self.config.ui["progress"]
-                        and gui_backend(self.config.ui["gui"])
-                        in {"zenity", "qt"}
+                        and window is not None
                         and mode in {"auto", "gui"}
                         and (
                             os.environ.get("DISPLAY")

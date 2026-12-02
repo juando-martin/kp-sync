@@ -17,7 +17,15 @@ MAX_REQUEST = 1024 * 1024
 SIDES = ("hub", "other", "base")
 
 OPERATIONS = frozenset(
-    {"confirm", "choose", "password", "file_path", "warn", "review"}
+    {
+        "confirm",
+        "choose",
+        "password",
+        "file_path",
+        "warn",
+        "review",
+        "progress",
+    }
 )
 
 #: Exit statuses of the helper besides 0 (answer on stdout).
@@ -109,6 +117,11 @@ def parse_request(text: str) -> dict[str, object]:
         request["conflicts"] = conflict_rows(request.get("conflicts"))
         return request
     _text(request.get("prompt"), "prompt")
+    parent = request.get("parent")
+    if parent is not None and (
+        isinstance(parent, bool) or not isinstance(parent, int) or parent < 1
+    ):
+        raise RequestError("parent must be a process ID")
     if operation == "confirm" and not isinstance(
         request.get("default", False), bool
     ):

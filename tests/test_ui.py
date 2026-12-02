@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kp_sync.ui.factory import create_ui, gui_backend
+from kp_sync.ui.factory import create_ui, gui_backend, progress_backend
 from kp_sync.ui.gui import CustomCommandUI, KDialogUI, ZenityUI
 from kp_sync.ui.none import NoneUI
 from kp_sync.ui.tty import TTYUI
@@ -215,6 +215,26 @@ class UITest(unittest.TestCase):
                 for name in ("zenity", "kdialog", "qt", ["my-dialog"]):
                     self.assertEqual(gui_backend(name), name)
                 self.assertIsInstance(create_ui("gui", gui="zenity"), ZenityUI)
+
+    def test_the_waiting_window_follows_the_backend(self):
+        for gui, spec, window in (
+            ("auto", object(), "qt"),
+            ("auto", None, "zenity"),
+            ("qt", object(), "qt"),
+            # qt without PySide6: zenity's window, as before G1d.
+            ("qt", None, "zenity"),
+            ("zenity", object(), "zenity"),
+            ("kdialog", object(), None),
+            (["my-dialog"], object(), None),
+        ):
+            with (
+                self.subTest(gui=gui, pyside=spec is not None),
+                patch(
+                    "kp_sync.ui.factory.importlib.util.find_spec",
+                    return_value=spec,
+                ),
+            ):
+                self.assertEqual(progress_backend(gui), window)
 
     def test_gui_backend_factory_accepts_kdialog_and_custom_argv(self):
         self.assertIsInstance(create_ui("gui", gui="kdialog"), KDialogUI)

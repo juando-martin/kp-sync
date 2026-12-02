@@ -11,6 +11,7 @@ unavailable. Nothing it receives is logged.
 """
 
 import json
+import os
 import sys
 from typing import TextIO
 
@@ -33,6 +34,7 @@ def _forms():
         QLabel,
         QLineEdit,
         QListWidget,
+        QProgressBar,
         QStyle,
         QVBoxLayout,
     )
@@ -186,7 +188,47 @@ def _forms():
             self.timer.stop()
             super().done(result)
 
+    class Progress(Question):
+        """Synchronization is running; **Hide** closes only this window.
+
+        It asks nothing and answers ``None``. The daemon ends it when
+        the sync ends; it also closes when the process that started it
+        (the request's ``parent``) is no longer its parent, so a killed
+        daemon leaves no window behind, however early it died.
+        """
+
+        #: Milliseconds between checks of the starting process.
+        WATCH = 1000
+
+        def __init__(self, request):
+            super().__init__(request, tr("KeePass synchronization"))
+            bar = QProgressBar()
+            bar.setRange(0, 0)
+            bar.setTextVisible(False)
+            bar.setAccessibleName(tr("Synchronizing"))
+            self.layout_.addWidget(bar)
+            box = QDialogButtonBox()
+            hide = box.addButton(
+                tr("Hide"), QDialogButtonBox.ButtonRole.RejectRole
+            )
+            hide.setAutoDefault(False)
+            hide.clicked.connect(self.reject)
+            self.layout_.addWidget(box)
+            self.parent_pid = request.get("parent") or os.getppid()
+            self.watch = QTimer(self)
+            self.watch.timeout.connect(self.check_parent)
+            self.watch.start(self.WATCH)
+
+        def check_parent(self):
+            if os.getppid() != self.parent_pid:
+                self.reject()
+
+        def done(self, result):
+            self.watch.stop()
+            super().done(result)
+
     return {
+        "progress": Progress,
         "confirm": Confirm,
         "warn": Warn,
         "choose": Choose,

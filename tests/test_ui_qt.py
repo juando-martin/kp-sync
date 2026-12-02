@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -27,6 +28,7 @@ from kp_sync.daemon.server import Controller, Server
 from kp_sync.engine import SyncResult
 from kp_sync.ui.base import UIUnavailable
 from kp_sync.ui.factory import create_ui
+from kp_sync.ui.progress import TEXT, SyncProgress
 from kp_sync.ui.qt import QtUI, helper_command
 from tests.test_gui import (
     CONFLICTS,
@@ -34,6 +36,7 @@ from tests.test_gui import (
     HELPER,
     SECRET,
     helper_environ,
+    helper_environment,
 )
 
 _find_spec = importlib.util.find_spec
@@ -182,6 +185,146 @@ class QtBackendTest(unittest.TestCase):
             self.assertIsNone(ui.warn("Careful"))
 
 
+def _gone(pid, seconds):
+    """Whether process ``pid`` ends within ``seconds``."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class QtProgressTest(unittest.TestCase):
+    """The Qt waiting window, started and ended like zenity's."""
+
+    INFO = "Profile: example | Database: /run/user/1000/example/pass.kdbx"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def stub(self, body="time.sleep(60)"):
+        """A stand-in window that records each start."""
+        script = self.root / "window.py"
+        script.write_text(textwrap.dedent("""
+                import json, os, sys, time
+                request = sys.stdin.read()
+                path = os.path.join(sys.argv[1], f"start-{os.getpid()}")
+                with open(path + ".tmp", "w") as stream:
+                    json.dump({"argv": sys.argv, "request": request}, stream)
+                os.rename(path + ".tmp", path)
+                """) + textwrap.dedent(body))
+        command = [sys.executable, str(script), str(self.root)]
+        patcher = patch("kp_sync.ui.qt.helper_command", lambda: command)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return command
+
+    def starts(self, count, seconds=10):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            found = sorted(self.root.glob("start-*[0-9]"))
+            if len(found) >= count:
+                return [json.loads(path.read_text()) for path in found]
+            time.sleep(0.02)
+        self.fail(f"the window did not start {count} time(s)")
+
+    def progress(self):
+        return SyncProgress(
+            enabled=True, delay=0, backend="qt", database_info=self.INFO
+        )
+
+    def test_the_request_goes_on_stdin_and_the_window_is_ended(self):
+        command = self.stub()
+        with self.progress() as progress:
+            (start,) = self.starts(1)
+            process = progress.process
+            self.assertIsNone(process.poll())
+        self.assertIsNotNone(process.poll())
+        # Only the helper's own argv; the text travels on stdin.
+        self.assertEqual(start["argv"], command[1:])
+        request = json.loads(start["request"])
+        self.assertEqual(request["operation"], "progress")
+        self.assertEqual(request["parent"], os.getpid())
+        self.assertEqual(
+            request["prompt"].splitlines(), [*TEXT.splitlines(), self.INFO]
+        )
+        self.assertNotIn("timeout", request)
+
+    def test_a_question_ends_the_window_and_rearms_it(self):
+        self.stub()
+        with self.progress() as progress:
+            self.starts(1)
+            first = progress.process
+            with progress.paused():
+                self.assertIsNotNone(first.poll())
+                self.assertIsNone(progress.process)
+            self.starts(2)
+            self.assertIsNot(progress.process, first)
+
+    def test_hiding_the_window_does_not_touch_the_sync(self):
+        self.stub("sys.exit(0)")
+        done = []
+        with (
+            patch("kp_sync.ui.progress.error") as log,
+            self.progress() as progress,
+        ):
+            self.starts(1)
+            progress.process.wait(timeout=10)
+            done.append("synchronized after Hide")
+        self.assertEqual(done, ["synchronized after Hide"])
+        log.assert_not_called()
+        self.assertEqual(len(self.starts(1)), 1)
+
+    @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+    def test_the_real_window_stays_until_the_sync_ends(self):
+        with helper_environ(), self.progress() as progress:
+            deadline = time.monotonic() + 10
+            while progress.process is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            process = progress.process
+            time.sleep(1.5)
+            # Still open: a valid request, waiting for the daemon.
+            self.assertIsNone(process.poll())
+        self.assertTrue(_gone(process.pid, 5))
+
+    @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+    def test_the_real_window_closes_when_its_starter_dies(self):
+        starter = textwrap.dedent("""
+            import json, os, subprocess, sys
+            child = subprocess.Popen(
+                sys.argv[1:], stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            child.stdin.write(json.dumps(
+                {"operation": "progress", "prompt": "Synchronizing",
+                 "parent": os.getpid()}
+            ).encode())
+            child.stdin.close()
+            print(child.pid, flush=True)
+            """)
+        result = subprocess.run(
+            [sys.executable, "-c", starter, *HELPER],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=helper_environment(),
+            check=True,
+        )
+        pid = int(result.stdout)
+
+        def kill():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, 9)
+
+        self.addCleanup(kill)
+        self.assertTrue(_gone(pid, 15), "orphaned window still open")
+
+
 class DaemonQtPathTest(unittest.TestCase):
     """The daemon's gui path with ``[ui].gui = "qt"``, a real server."""
 
@@ -293,24 +436,24 @@ class DaemonQtPathTest(unittest.TestCase):
             # No tkinter review: no window, even on a fake display.
             patch("kp_sync.ui.gui._TkReviewMixin.review", return_value=None),
         ):
-            for gui, spec, shown in (
-                ("qt", "unpatched", True),
-                ("kdialog", "unpatched", False),
-                # The default, with and without PySide6.
-                ("auto", object(), True),
-                ("auto", None, True),
+            # PySide6 is reported present except in the last row; the
+            # patch reaches the backend's own check too.
+            for gui, spec, shown, window in (
+                ("qt", object(), True, "qt"),
+                ("kdialog", object(), False, None),
+                ("auto", object(), True, "qt"),
+                ("auto", None, True, "zenity"),
             ):
                 controller.config.ui["gui"] = gui
-                with (
-                    contextlib.nullcontext()
-                    if spec == "unpatched"
-                    else patch(
-                        "kp_sync.ui.factory.importlib.util.find_spec",
-                        return_value=spec,
-                    )
+                with patch(
+                    "kp_sync.ui.factory.importlib.util.find_spec",
+                    return_value=spec,
                 ):
                     controller.sync({"ui": "gui"})
-                self.assertIs(progress.call_args.kwargs["enabled"], shown)
+                kwargs = progress.call_args.kwargs
+                self.assertIs(kwargs["enabled"], shown)
+                if window:
+                    self.assertEqual(kwargs["backend"], window)
 
     @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
     def test_the_real_helper_times_out_and_the_daemon_defers(self):

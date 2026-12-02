@@ -561,11 +561,16 @@ Show a progress window when a desktop synchronization takes longer than
 two seconds. It names the profile and hub; its
 .B Hide
 button closes only the window, never the synchronization. Not shown for
-background polls. The window is a zenity one with the
-.B zenity
-and
+background polls. The window is a Qt one with the
 .B qt
-backends (zenity must be installed), and not shown with the others.
+backend when PySide6 is installed (also with
+.BR auto ),
+a zenity one with
+.B zenity
+or
+.B qt
+without PySide6 (zenity must be installed), and not shown with the
+others.
 .SH [credentials]
 .TP
 .BR cache_timeout " (integer, default 900)"

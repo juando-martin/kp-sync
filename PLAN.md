@@ -329,6 +329,7 @@ join this list as one line and wait their turn.
     2026-12-02 on a real display (a synthetic conflict on the test
     profile, with entry titles in the rows). G1b on branch
     `gui-g1b-default`: default `[ui].gui = "auto"` (qt with PySide6).
+    G1d on `gui-g1d-progress` (from G1b's): the Qt waiting window.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released
