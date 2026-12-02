@@ -7,10 +7,11 @@ Keep only current status, unfinished work and lessons with continuing value.
 
 ## Current status
 
-Release `v0.6.0` (2026-11-11, the first on PyPI) is current: `beta`
-runs it, `alpha` (the main laptop) still runs 0.5.0 until its update.
-`main` also holds the unreleased PLAN 13 (udevmon 0.9 interface) and 14
-(drive serials encoded), which need udevmon 0.9.0. Phases 0-6, 8 and 9 of
+Release `v0.10.0` (2026-12-02) is current, on PyPI and on both laptops
+(`alpha`, the main one, and `beta`); from it, machines update with
+`kp-sync upgrade`. `main` also holds, unreleased: the optional Qt
+backend (PLAN 23, phases G0 and G1), readable conflict-review labels,
+and the release tool's idle-exit fix (PLAN 24). Phases 0-6, 8 and 9 of
 "Implementation phases" in `design/development.md` are implemented,
 with the later post-release work: maintenance commands (`cleanup`,
 `repair-history`, `service`), cold offline pendrive startup, session
@@ -30,8 +31,10 @@ needs the owner's approval.
 | kp-access and restore | Test-profile Windows save/END, SSH cleanup and restore preservation passed |
 | Production kp-access | BEGIN/open and save propagation accepted; final owner END cleanup and production restore not observed |
 | Named SSH/owner services | Implementation and fake-backed tests complete; no live named-service acceptance claimed |
-| Optional KeePassXC provider | Deployed; owner approved live pairing/lookup without remembering access; full provider-driven merge acceptance not verified |
+| Optional KeePassXC provider | Deployed; owner approved live pairing/lookup without remembering access; full provider-driven merge acceptance not verified. Own client (0.10.0, PLAN 22) tested against a fake KeePassXC only; no real pairing with it yet |
 | Engine desktop notices (0.5.1) | Unit-tested; not yet seen live |
+| Upgrades (`upgrade`, `post-install`, 0.10.0) | Synthetic tests and live checks with transient units; not yet run on a production laptop |
+| Qt GUI (PLAN 23 G1, unreleased) | Offscreen tests with mutation checks; owner gate passed on a real display with test data |
 | Documentation/API | Strict HTML, offline safety, loopback preview, responsive navigation and source packaging validated |
 
 ## Proposed improvements
@@ -53,7 +56,7 @@ join this list as one line and wait their turn.
    last two), passwords and protected fields masked, to see what a
    merge or a phone sync changed and to choose a `restore`. Reuses the
    conflict review's masking and comparison code. Medium.
-3. **`kp-sync setup HOST`.** Implemented, not yet released
+3. **`kp-sync setup HOST`.** Released in 0.7.0
    (`setup_host.py`; contract in the commands table): writes the
    host-named profile, then runs the existing commands in order (units,
    first sync, key drives, completion, `doctor`), with one confirmation,
@@ -75,8 +78,8 @@ join this list as one line and wait their turn.
    checked once per attachment; Baseline store).
 7. **Pendrive setup (`kp-sync drive-setup`).** Released in 0.4.0; it
    fills an empty drive since 0.5.0.
-8. **Debugging a running daemon for one request.** Implemented, not
-    yet released; live-tested 2026-11-12 with `kp-test` (relayed lines,
+8. **Debugging a running daemon for one request.** Released in
+    0.7.0; live-tested 2026-11-12 with `kp-test` (relayed lines,
     `[rN]` tags, no lines for plain requests, fallback against a 0.6.0
     daemon). Rules in Logging, architecture chapter: a client's
     `--debug` sends `"debug": true`; the daemon writes that request's
@@ -101,8 +104,8 @@ join this list as one line and wait their turn.
     built-in host hides that cloud on every run until `doctor` flags it,
     so entries should stay few and long-standing. Small; only if a
     provider moves or a new remote type is needed.
-13. **kp-sync on udevmon 0.9's interface.** Implemented, not yet
-    released (`udevmon.py`, `drive_setup.py`, `drive_retire.py`,
+13. **kp-sync on udevmon 0.9's interface.** Released in 0.7.0
+    (`udevmon.py`, `drive_setup.py`, `drive_retire.py`,
     `udevmon_checks` in `integration.py`; rules in "How kp-sync uses
     udevmon" under Integration points and the commands table). Tests:
     a fake udevmon with real 0.9.0 output shapes (`tests/udevmon_fake.py`),
@@ -123,7 +126,7 @@ join this list as one line and wait their turn.
     production drive).
 
 14. **Drives whose serial contains `:` and other characters.**
-    Implemented, not yet released (`drive_identity`,
+    Released in 0.7.0 (`drive_identity`,
     `raw_drive_identity` and `has_no_serial` in `drives.py`; rules in
     "Serials kp-sync cannot write as they are", architecture chapter).
     Tests: the encoding table (also against the state and configuration
@@ -140,8 +143,8 @@ join this list as one line and wait their turn.
     device enabled, attached) and `doctor`, all as designed. It also
     showed REVIEW F12.
 
-15. **First version from a lone copy (was REVIEW F13).** Implemented,
-    not yet released; live 2026-11-12 (a temporary profile: the question
+15. **First version from a lone copy (was REVIEW F13).** Released in
+    0.7.0; live 2026-11-12 (a temporary profile: the question
     named the empty history folder, the copy became the first version,
     then `kp-sync setup` ran green once the cloud file was copied by
     hand, fixed by item 16); approved 2026-11-12 (rules in "Unknown
@@ -151,8 +154,8 @@ join this list as one line and wait their turn.
     without a cloud store, an attached drive's), after opening them
     with the password and the user's confirmation. Small to medium.
 
-16. **Filling an empty cloud folder (was REVIEW F14).** Implemented on
-    branch `cloud-fill`, not yet released; approved
+16. **Filling an empty cloud folder (was REVIEW F14).** Released in
+    0.7.0; approved
     2026-11-20 with options (a) automatic fill, (b) no root folder
     created, (c) refill with a notice (rules marked "PLAN 16" in step 2
     of the sync algorithm and "Save" in the baseline store, history
@@ -280,7 +283,7 @@ join this list as one line and wait their turn.
     KeePassXC lookup).
 
 21. **`kp-sync upgrade` and `post-install`.** Approved 2026-12-01;
-    implemented, merged 2026-12-02, not released (`upgrade.py`; rules in
+    released in 0.10.0 (`upgrade.py`; rules in
     "Upgrading an installation", configuration/commands chapter).
     Synthetic tests with mutation checks. Live (2026-12-01, a throwaway
     uv environment with real pip and locks, a stand-in for PyPI and no
@@ -295,7 +298,7 @@ join this list as one line and wait their turn.
     on `review-0.10.0`; those fixes not reviewed, not run live).
 
 22. **Own KeePassXC client on PyNaCl.** Approved 2026-12-01;
-    implemented, merged 2026-12-02, not released
+    released in 0.10.0
     (`keepassxc_client.py`; rules in "Own protocol client",
     interaction chapter). Replaces `keepassxc-proxy-client` 0.1.7; the
     `keepassxc` extra is PyNaCl. Tested against a fake KeePassXC server
