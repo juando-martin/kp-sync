@@ -703,10 +703,60 @@ class EventWindowTest(QtCase):
                 "Open KeePassXC",
                 "Safely remove drive",
                 "Open window",
+                "Keep running in the tray when the window is closed",
                 "",
                 "&Quit",
             ],
         )
+
+    def test_closing_quits_unless_kept_in_the_tray(self):
+        window, _ = self.events_window([])
+        window.show()
+        with patch.object(window.tray, "isVisible", return_value=True):
+            with patch.object(self.app, "quit") as quit_:
+                window.close()
+            quit_.assert_called_once()
+            self.assertFalse(window.isVisible())
+            self.assertFalse(window.watcher._thread.is_alive())
+
+            again, _ = self.events_window([])
+            again.show()
+            self.assertFalse(again.status_page.keep_in_tray.isChecked())
+            again.status_page.keep_in_tray.setChecked(True)
+            self.assertTrue(again.keep_in_tray.isChecked())
+            self.assertEqual(self.settings.value("t/tray"), "true")
+            with patch.object(again.tray, "isVisible", return_value=True):
+                with patch.object(self.app, "quit") as quit_:
+                    again.close()
+                quit_.assert_not_called()
+                self.assertTrue(again.watcher._thread.is_alive())
+            again.keep_in_tray.setChecked(False)
+            self.assertFalse(again.status_page.keep_in_tray.isChecked())
+            third, _ = self.events_window([])
+            self.assertFalse(third.keep_in_tray.isChecked())
+            again._shutdown()
+
+    def test_a_change_being_applied_keeps_the_gui(self):
+        from PySide6.QtWidgets import QDialog
+
+        window, _ = self.events_window([])
+        window.show()
+        busy = QDialog(window)
+        busy.applying = True
+        idle = QDialog(window)
+        window.dialogs[:] = [idle, busy]
+        with patch.object(self.app, "quit") as quit_:
+            window.close()
+            window.quit_action.trigger()
+        quit_.assert_not_called()
+        self.assertTrue(window.isVisible())
+        self.assertTrue(busy.isVisible())
+        busy.applying = False
+        idle.show()
+        with patch.object(self.app, "quit") as quit_:
+            window.close()
+        quit_.assert_called_once()
+        self.assertFalse(idle.isVisible())
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

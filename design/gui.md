@@ -48,7 +48,8 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   session: one instance per profile, held by `gui.lock` in the
   profile's runtime directory; a second start connects to the first's
   private local socket `gui.sock` beside it, which shows the window,
-  and exits. Its settings (window size, last page, per profile) go to
+  and exits. Its settings (window size, last page, whether to keep
+  running in the tray; per profile) go to
   `$XDG_CONFIG_HOME/kp-sync/gui.ini`, never anything secret. Its menu
   entry is a template, `examples/kp-sync-gui.desktop`, that the user
   copies with the profile filled in; kp-sync installs no entry for it
@@ -66,9 +67,12 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   decision count), kept in memory only and bounded. The tray icon shows
   `gui/model.py`'s `tray_state`: syncing, failed (or an unreadable
   status), decision waiting, unsynchronized hub, cloud unreachable at
-  the last run, synchronized, in that order. With a tray, closing the
-  window hides it and **Quit** ends the GUI; quitting or closing
-  without a tray stops following the daemon.
+  the last run, synchronized, in that order. Closing the window ends
+  the GUI (its dialogs close with it), unless **Keep running in the
+  tray when the window is closed** is on (Status page and tray menu,
+  off by default) and the tray shows the icon: then it only hides, and
+  **Quit** ends the GUI. While a dialog applies a change, closing and
+  **Quit** bring that dialog forward instead, so its result is seen.
 - **Sync now** (toolbar, tray menu) and **Resolve now** (Pending
   decisions page, enabled only with decisions) send `sync` and
   `resolve` as the commands do (which may start the daemon), waited
@@ -253,7 +257,18 @@ command printed is shown.
   page is read again. The unit's ssh has no terminal: its login uses
   keys, an agent or the desktop's askpass helper; the window never asks
   for a password, and a login that needs typing goes through
-  `kp-sync session TARGET` in a terminal. **End now** (a running
+  `kp-sync session TARGET` in a terminal. **Add...** writes a new
+  `[ssh_sessions.NAME]` (name, `[USER@]HOST`, read only or read and
+  write, an optional remote folder; `[sessions] enabled = true` too when
+  sessions are off) with `config_edit.edit_config`; **Check login**
+  runs `ssh -o BatchMode=yes -- DESTINATION true` so a login that
+  would need typing shows before the first start. After saving, a
+  running idle daemon is restarted only after **Restart now** (Later is
+  the default); a busy or stopped one picks the change up later (see
+  "Configuration changes and the running daemon"). **Remove** deletes a
+  stopped session's table after asking (No the default). The page
+  reads the profile file each time, so the list follows these changes.
+  **End now** (a running
   session, asked first with No the default) runs `end-session -- ID`.
   **Old session records** shows `retire-session --json`; only an
   eligible record can be selected, and **Retire** asks once more, then

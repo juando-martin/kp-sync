@@ -90,3 +90,6 @@ Module reference
 
 .. automodule:: kp_sync.gui.commands
    :members:
+
+.. automodule:: kp_sync.gui.session_setup
+   :members:

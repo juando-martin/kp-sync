@@ -161,6 +161,9 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
   steps (Machines page).
 - Also done (merged): ending a running session (`end-session`) and retiring
   old session records (`retire-session --json`), on the sessions page.
+- Done (branch `gui-close-and-sessions`): adding and removing named
+  sessions (`[ssh_sessions.NAME]`, with a login check), and closing the
+  window quits unless "keep running in the tray" is on.
 - SSH sessions, still to do: the `doctor --self-test` session check;
   ad hoc targets stay in the terminal (`kp-sync session`), since their
   login may need typing.

@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from kp_sync.gui.commands import CommandError
+from kp_sync.gui.session_setup import SessionSetupError
 
 
 def tr(text: str) -> str:
@@ -56,7 +57,7 @@ class Task(QObject):
             result = error = None
             try:
                 result = function()
-            except CommandError as exc:
+            except (CommandError, SessionSetupError) as exc:
                 error = str(exc)
             except Exception as exc:  # shown, never fatal to the window
                 error = f"{type(exc).__name__}: {exc}"
@@ -1003,6 +1004,204 @@ class NewDatabaseWizard(QWizard):
         super().reject()
 
 
+class AddSessionDialog(QDialog):
+    """A named SSH session for this profile: answers, login, save.
+
+    Args:
+        defaults: ``mode`` and ``mount_dir`` from ``[sessions]``, and
+            ``enabled`` (whether sessions are on).
+        check_login: ``(target)`` -> ``(ok, text)``.
+        save: ``(NamedSession)`` -> None (``SessionSetupError``).
+        daemon_after: ``()`` -> ``None`` when the daemon is idle (then
+            **Restart now** is asked), else the sentence to show.
+        restart: ``()`` -> the sentence after restarting.
+    """
+
+    def __init__(
+        self, defaults, check_login, save, daemon_after, restart, parent=None
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Add an SSH session"))
+        from PySide6.QtWidgets import QComboBox, QFormLayout
+
+        self._check_login = check_login
+        self._save = save
+        self._daemon_after = daemon_after
+        self._restart = restart
+        self.applying = False
+        self.saved = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "A named session shares this profile's database with "
+                    "another machine over ssh: that machine mounts a "
+                    "confined folder holding only a staged copy, through "
+                    "a key made for the session. Start and stop it on the "
+                    "sessions page. Its ssh runs without a terminal, so "
+                    "the login must work without typing: check it here."
+                )
+            )
+        )
+        form = QFormLayout()
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("work")
+        self.target = QLineEdit()
+        self.target.setPlaceholderText("user@host")
+        self.mode = QComboBox()
+        self.mode.addItem(tr("Read only"), "ro")
+        self.mode.addItem(tr("Read and write"), "rw")
+        if defaults.get("mode") == "rw":
+            self.mode.setCurrentIndex(1)
+        self.mount_dir = QLineEdit()
+        self.mount_dir.setPlaceholderText(str(defaults.get("mount_dir") or ""))
+        for label, field in (
+            (tr("Name"), self.name),
+            (tr("Remote ([USER@]HOST)"), self.target),
+            (tr("Access"), self.mode),
+            (tr("Folder on the remote (optional)"), self.mount_dir),
+        ):
+            field.setAccessibleName(label)
+            form.addRow(label, field)
+        layout.addLayout(form)
+        if not defaults.get("enabled"):
+            layout.addWidget(
+                _label(
+                    tr(
+                        "Sessions are off for this profile; saving turns "
+                        "them on ([sessions] enabled = true)."
+                    )
+                )
+            )
+        row = QHBoxLayout()
+        self.check = QPushButton(tr("Check login"))
+        self.check.clicked.connect(self.check_now)
+        row.addWidget(self.check)
+        row.addStretch(1)
+        layout.addLayout(row)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        layout.addStretch(1)
+        self.buttons = QDialogButtonBox()
+        self.save = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Save
+        )
+        self.save.clicked.connect(self.save_now)
+        self.close_button = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(self.buttons)
+        for field in (self.name, self.target):
+            field.textChanged.connect(self.update_buttons)
+        self.checking = Task(self)
+        self.checking.done.connect(self.checked)
+        self.saving = Task(self)
+        self.saving.done.connect(self.saved_now)
+        self.after = Task(self)
+        self.after.done.connect(self.daemon_told)
+        self.restarting = Task(self)
+        self.restarting.done.connect(self.restarted)
+        self.update_buttons()
+        self.resize(600, 420)
+
+    def session(self):
+        from kp_sync.gui.session_setup import NamedSession
+
+        return NamedSession(
+            name=self.name.text().strip(),
+            target=self.target.text().strip(),
+            mode=self.mode.currentData(),
+            mount_dir=self.mount_dir.text().strip() or None,
+        )
+
+    def update_buttons(self) -> None:
+        busy = self.applying or self.checking.running
+        filled = bool(self.name.text().strip() and self.target.text().strip())
+        self.save.setEnabled(filled and not busy and not self.saved)
+        self.check.setEnabled(bool(self.target.text().strip()) and not busy)
+        self.close_button.setEnabled(not self.applying)
+        for field in (self.name, self.target, self.mode, self.mount_dir):
+            field.setEnabled(not self.applying and not self.saved)
+
+    def check_now(self) -> None:
+        target = self.target.text().strip()
+        self.message.setText(tr("Trying ssh..."))
+        check = self._check_login
+        self.checking.start(lambda: check(target))
+        self.update_buttons()
+
+    def checked(self, result, error) -> None:
+        self.message.setText(error if error else result[1])
+        self.update_buttons()
+
+    def save_now(self) -> None:
+        if self.applying or self.saved:
+            return
+        session = self.session()
+        self.applying = True
+        self.message.setText(tr("Saving..."))
+        save = self._save
+        self.saving.start(lambda: save(session))
+        self.update_buttons()
+
+    def saved_now(self, _result, error) -> None:
+        if error:
+            self.applying = False
+            self.message.setText(tr("Not saved:") + " " + error)
+            self.update_buttons()
+            return
+        self.saved = True
+        self.message.setText(tr("Saved."))
+        self.after.start(self._daemon_after)
+
+    def daemon_told(self, sentence, error) -> None:
+        if error:
+            self._finish(tr("Saved.") + " " + error)
+            return
+        if sentence is not None:
+            self._finish(tr("Saved.") + " " + sentence)
+            return
+        if not self.confirm_restart():
+            from kp_sync.gui.session_setup import LATER
+
+            self._finish(tr("Saved.") + " " + LATER)
+            return
+        self.message.setText(tr("Saved. Restarting the daemon..."))
+        self.restarting.start(self._restart)
+
+    def restarted(self, sentence, error) -> None:
+        self._finish(tr("Saved.") + " " + (error or sentence))
+
+    def _finish(self, text: str) -> None:
+        self.applying = False
+        self.message.setText(text)
+        self.update_buttons()
+
+    def confirm_restart(self) -> bool:
+        """**Restart now** or later; later is the default."""
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("Add an SSH session"))
+        box.setText(
+            tr(
+                "The daemon is idle. Restart it now so that it uses the "
+                "new session?"
+            )
+        )
+        now = box.addButton(
+            tr("Restart now"), QMessageBox.ButtonRole.AcceptRole
+        )
+        later = box.addButton(tr("Later"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(later)
+        box.exec()
+        return box.clickedButton() is now
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class Wizards:
     """The window's wizards for one profile, running its commands."""
 
@@ -1010,10 +1209,24 @@ class Wizards:
         self.config = config
         self.run_directory = run_directory
 
+    def current_config(self):
+        """The profile as its file is now (sessions may have changed);
+        the one the window started with when it cannot be read."""
+        from kp_sync.config import ConfigError, load_config
+
+        try:
+            if self.config.profile:
+                return load_config(None, profile=self.config.profile)
+            if self.config.source is not None:
+                return load_config(self.config.source)
+        except (ConfigError, OSError):
+            pass
+        return self.config
+
     def read_sessions(self) -> dict:
         from kp_sync.gui import commands
 
-        return commands.sessions(self.config, self.run_directory)
+        return commands.sessions(self.current_config(), self.run_directory)
 
     def start_session(self, name: str):
         from kp_sync.gui import commands
@@ -1024,6 +1237,42 @@ class Wizards:
         from kp_sync.gui import commands
 
         return commands.stop_session(self.config, name)
+
+    def session_defaults(self) -> dict:
+        settings = self.current_config().sessions
+        return {
+            "mode": settings.get("default_mode", "ro"),
+            "mount_dir": settings.get("mount_dir"),
+            "enabled": bool(settings.get("enabled")),
+        }
+
+    def add_session_dialog(self, parent=None) -> AddSessionDialog:
+        from kp_sync.gui import session_setup as setup
+
+        def save(session):
+            setup.add_session(self.current_config(), session)
+
+        return AddSessionDialog(
+            self.session_defaults(),
+            setup.check_login,
+            save,
+            lambda: setup.daemon_after_change(self.config, self.run_directory),
+            lambda: setup.restart_daemon(self.config, self.run_directory),
+            parent,
+        )
+
+    def remove_session(self, name: str) -> str:
+        from kp_sync.gui import session_setup as setup
+
+        setup.remove_session(self.current_config(), name)
+        after = setup.daemon_after_change(self.config, self.run_directory)
+        # Removing needs no restart now: the daemon never starts a
+        # named session by itself.
+        return f"Removed {name}. " + (
+            after
+            if after is not None
+            else "The daemon forgets it when it next restarts."
+        )
 
     def end_session(self, session_id: str):
         from kp_sync.gui import commands

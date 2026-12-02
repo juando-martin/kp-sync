@@ -336,13 +336,15 @@ join this list as one line and wait their turn.
     `kp-sync gui` (pages, tray, actions, Qt rescue question). G1c
     merged (owner, 2026-12-02): the tkinter review removed. G4 merged
     2026-12-02 (unreleased): new key drive wizard and retire dialog,
-    SSH sessions page (start/stop, `end-session`, `retire-session
-    --json`), new database wizard (on `setup`), "set up another
+    SSH sessions page (add/remove named sessions with a login check,
+    start/stop, `end-session`, `retire-session --json`), new database
+    wizard (on `setup`), "set up another
     machine" steps. Live-tested on a throwaway drive with kp-test and
     private udevmon: drive wizard, Safely remove, retire, and session
     record retirement; it found the rescue's flat-lsblk bug (fixed) and
     a udevmon `apply` bug (reported to udevmon). Left in G4: the
-    session self-test; a live run of the new database wizard.
+    session self-test; a live run of the new database wizard. Closing
+    the window now quits (keeping it in the tray is an option).
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released

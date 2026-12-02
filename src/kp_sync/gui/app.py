@@ -32,6 +32,7 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
@@ -326,6 +327,11 @@ class StatusPage(Page):
         )
         note.setEnabled(False)
         self.layout_.addWidget(note)
+        self.keep_in_tray = QCheckBox(
+            tr("Keep running in the tray when the window is closed")
+        )
+        self.keep_in_tray.setEnabled(False)
+        self.layout_.addWidget(self.keep_in_tray)
 
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
         status = snapshot.status
@@ -608,6 +614,12 @@ class SessionsPage(Page):
         self.configured.itemSelectionChanged.connect(self.update_buttons)
         self.layout_.addWidget(self.configured)
         row = QHBoxLayout()
+        self.add = QPushButton(tr("Add..."))
+        self.add.clicked.connect(self.open_add)
+        row.addWidget(self.add)
+        self.remove = QPushButton(tr("Remove"))
+        self.remove.clicked.connect(self.remove_selected)
+        row.addWidget(self.remove)
         row.addStretch(1)
         self.start = QPushButton(tr("Start"))
         self.stop = QPushButton(tr("Stop"))
@@ -756,6 +768,51 @@ class SessionsPage(Page):
         self.acting.start(lambda: sessions.end_session(session_id))
         self.update_buttons()
 
+    def open_add(self) -> None:
+        if self.sessions is None:
+            return
+        dialog = self.sessions.add_session_dialog(self)
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            self.load()
+
+        dialog.finished.connect(closed)
+        dialog.show()
+
+    def confirm_remove(self, name: str) -> bool:
+        """Last question; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("Remove an SSH session"),
+            tr(
+                "Remove the session {name} from this profile? Its settings "
+                "are deleted from the configuration file."
+            ).format(name=name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def remove_selected(self) -> None:
+        row = self.selected()
+        if row is None or self.sessions is None or self.acting.running:
+            return
+        if row["state"] not in {"inactive", "failed"}:
+            self.message.setText(
+                tr("Stop {name} before removing it.").format(name=row["name"])
+            )
+            return
+        if not self.confirm_remove(row["name"]):
+            return
+        name = row["name"]
+        sessions = self.sessions
+        self.message.setText(tr("Removing {name}...").format(name=name))
+        self.acting.start(lambda: sessions.remove_session(name))
+        self.update_buttons()
+
     def open_old_records(self) -> None:
         if self.sessions is None:
             return
@@ -772,6 +829,14 @@ class SessionsPage(Page):
 
     def update_buttons(self) -> None:
         self.old_records.setEnabled(self.sessions is not None)
+        self.add.setEnabled(self.sessions is not None)
+        chosen = self.selected()
+        self.remove.setEnabled(
+            self.sessions is not None
+            and not self.acting.running
+            and chosen is not None
+            and chosen["state"] in {"inactive", "failed"}
+        )
         self.end.setEnabled(
             self.sessions is not None
             and not self.acting.running
@@ -808,9 +873,13 @@ class SessionsPage(Page):
         self.update_buttons()
 
     def acted(self, outcome, error) -> None:
-        self.message.setText(
-            error if error else (outcome.output or tr("Done."))
-        )
+        if error:
+            text = error
+        elif isinstance(outcome, str):
+            text = outcome
+        else:
+            text = outcome.output or tr("Done.")
+        self.message.setText(text)
         self.update_buttons()
         self.load()
 
@@ -939,8 +1008,9 @@ class MainWindow(QMainWindow):
         self.wizards = wizards
         self.dialogs: list = []
         self.machines = MachinesPage()
+        self.status_page = StatusPage()
         self.pages: list[Page] = [
-            StatusPage(),
+            self.status_page,
             CopiesPage(),
             self.machines,
             self.drives,
@@ -1034,6 +1104,19 @@ class MainWindow(QMainWindow):
         self.quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         self.quit_action.triggered.connect(self.quit)
         self.addAction(self.quit_action)
+        self.keep_in_tray = QAction(
+            tr("Keep running in the tray when the window is closed"), self
+        )
+        self.keep_in_tray.setCheckable(True)
+        self.keep_in_tray.setChecked(
+            str(settings.value(self._key("tray"), "false")).lower() == "true"
+        )
+        self.keep_in_tray.toggled.connect(self._keep_in_tray_changed)
+        box = self.status_page.keep_in_tray
+        box.setChecked(self.keep_in_tray.isChecked())
+        box.setEnabled(tray)
+        box.toggled.connect(self.keep_in_tray.setChecked)
+        self.keep_in_tray.toggled.connect(box.setChecked)
         self.tray = self._tray() if tray else None
 
         self.watcher = None
@@ -1065,6 +1148,7 @@ class MainWindow(QMainWindow):
         menu.addAction(self.remove_action)
         self.open_action = menu.addAction(tr("Open window"))
         self.open_action.triggered.connect(self.raise_window)
+        menu.addAction(self.keep_in_tray)
         menu.addSeparator()
         menu.addAction(self.quit_action)
         tray.setContextMenu(menu)
@@ -1257,16 +1341,56 @@ class MainWindow(QMainWindow):
         self.settings.setValue(self._key("page"), self.categories.currentRow())
         self.settings.sync()
 
+    def _keep_in_tray_changed(self, keep: bool) -> None:
+        self.settings.setValue(self._key("tray"), "true" if keep else "false")
+        self.settings.sync()
+
+    def all_dialogs(self) -> list:
+        return list(self.dialogs) + list(self.sessions.dialogs)
+
+    def busy_dialog(self):
+        """A dialog still applying a change; its result must be seen."""
+        for dialog in self.all_dialogs():
+            if getattr(dialog, "_busy", False) or getattr(
+                dialog, "applying", False
+            ):
+                return dialog
+        return None
+
     def closeEvent(self, event) -> None:
         self._save()
-        if self.tray is not None and self.tray.isVisible():
-            # The tray icon stays: closing hides the window, as
-            # KeePassXC does; Quit ends the GUI.
+        if (
+            self.keep_in_tray.isChecked()
+            and self.tray is not None
+            and self.tray.isVisible()
+        ):
+            # Asked for: the tray icon stays, closing only hides.
             event.ignore()
             self.hide()
             return
-        self._shutdown()
+        if not self._may_end():
+            event.ignore()
+            return
+        self._end()
         super().closeEvent(event)
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def _may_end(self) -> bool:
+        busy = self.busy_dialog()
+        if busy is None:
+            return True
+        # A change is being applied: its window stays, with its result.
+        busy.show()
+        busy.raise_()
+        busy.activateWindow()
+        return False
+
+    def _end(self) -> None:
+        for dialog in self.all_dialogs():
+            dialog.close()
+        self._shutdown()
 
     def _shutdown(self) -> None:
         self.timer.stop()
@@ -1276,9 +1400,14 @@ class MainWindow(QMainWindow):
             self.tray.hide()
 
     def quit(self) -> None:
-        """Save, stop following the daemon and end the GUI."""
+        """Save, stop following the daemon and end the GUI.
+
+        Not while a dialog applies a change: that dialog comes forward.
+        """
         self._save()
-        self._shutdown()
+        if not self._may_end():
+            return
+        self._end()
         self.hide()
         app = QApplication.instance()
         if app is not None:

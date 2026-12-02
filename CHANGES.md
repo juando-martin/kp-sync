@@ -26,6 +26,12 @@ hold the details; design decisions live in the `design/` chapters.
 - The window's machines page has a wizard for a new database: it
   checks the new cloud folder, opens KeePassXC to create the database,
   waits for it, then runs `kp-sync setup` and records the database.
+- The window's SSH sessions page sets up named sessions: **Add...**
+  writes `[ssh_sessions.NAME]` (turning sessions on), **Check login**
+  tests that ssh logs in without typing, **Remove** deletes a stopped
+  one; an idle daemon is restarted only when asked.
+- Closing the window ends the GUI; **Keep running in the tray when the
+  window is closed** (status page, tray menu) keeps the old behavior.
 - `kp-sync end-session ID` ends a running session now and withdraws its
   key; `kp-sync retire-session --json` prints the preview as JSON.
 - The window's SSH sessions page starts and stops the named sessions,

@@ -326,6 +326,16 @@ class FakeSessions:
         self.release.wait(5)
         return Outcome(0, f"INFO: ended {session_id}")
 
+    def remove_session(self, name):
+        self.actions.append(("remove", name))
+        return f"Removed {name}."
+
+    def add_session_dialog(self, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        self.actions.append(("add", None))
+        return QDialog(parent)
+
     def retire_sessions_dialog(self, parent=None):
         from PySide6.QtWidgets import QDialog
 
@@ -459,6 +469,29 @@ class SessionsPageTest(QtCase):
         self.assertFalse(page.confirm_end(SESSIONS["live"][0]))
         self.assertIn("No", seen[0])
 
+    def test_add_and_remove(self):
+        page = self.page()
+        self.assertTrue(page.add.isEnabled())
+        page.add.click()
+        self.assertEqual(self.fake.actions, [("add", None)])
+        page.dialogs[0].reject()
+        self.assertEqual(page.dialogs, [])
+        page.configured.selectRow(1)  # active: stop it first
+        self.assertFalse(page.remove.isEnabled())
+        with patch.object(page, "confirm_remove", return_value=True) as ask:
+            page.remove_selected()
+        ask.assert_not_called()
+        self.assertIn("Stop work", page.message.text())
+        page.configured.selectRow(0)
+        self.assertTrue(page.remove.isEnabled())
+        with patch.object(page, "confirm_remove", return_value=False):
+            page.remove.click()
+        self.assertEqual(len(self.fake.actions), 1)
+        with patch.object(page, "confirm_remove", return_value=True):
+            page.remove.click()
+        self.wait_for(lambda: "Removed lab." in page.message.text())
+        self.assertEqual(self.fake.actions[-1], ("remove", "lab"))
+
     def test_old_records_open_their_dialog(self):
         page = self.page()
         page.old_records.click()
@@ -502,6 +535,127 @@ RECORDS = {
     ],
     "shared_stores": {"cloud": "read", "pendrive": "unavailable"},
 }
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class AddSessionDialogTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def dialog(self, *, enabled=True, save_error=None, after=None):
+        from kp_sync.gui.session_setup import SessionSetupError
+        from kp_sync.gui.wizards import AddSessionDialog
+
+        self.saved = []
+        self.restarts = []
+        self.release = threading.Event()
+        self.release.set()
+
+        def save(session):
+            self.saved.append(session)
+            self.release.wait(5)
+            if save_error:
+                raise SessionSetupError(save_error)
+
+        def restart():
+            self.restarts.append(True)
+            return "The daemon restarted with the change."
+
+        dialog = AddSessionDialog(
+            {"mode": "ro", "mount_dir": "~/kp", "enabled": enabled},
+            lambda target: (False, f"cannot log in to {target}"),
+            save,
+            lambda: after,
+            restart,
+        )
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        return dialog
+
+    def fill(self, dialog):
+        dialog.name.setText("work")
+        dialog.target.setText("bob@server")
+        dialog.mode.setCurrentIndex(1)
+
+    def test_saved_once_then_restart_asked(self):
+        dialog = self.dialog()
+        self.assertFalse(dialog.save.isEnabled())
+        self.fill(dialog)
+        self.release.clear()
+        with patch.object(dialog, "confirm_restart", return_value=True):
+            dialog.save.click()
+            self.wait_for(lambda: self.saved)
+            self.assertFalse(dialog.close_button.isEnabled())
+            dialog.reject()
+            self.assertTrue(dialog.isVisible())
+            self.release.set()
+            self.wait_for(lambda: not dialog.applying)
+        session = self.saved[0]
+        self.assertEqual(
+            (session.name, session.target, session.mode, session.mount_dir),
+            ("work", "bob@server", "rw", None),
+        )
+        self.assertEqual(self.restarts, [True])
+        self.assertIn("restarted", dialog.message.text())
+        self.assertFalse(dialog.save.isEnabled())
+        self.assertFalse(dialog.name.isEnabled())
+        dialog.save_now()
+        self.assertEqual(len(self.saved), 1)
+
+    def test_later_or_busy_means_no_restart(self):
+        dialog = self.dialog()
+        self.fill(dialog)
+        with patch.object(dialog, "confirm_restart", return_value=False):
+            dialog.save.click()
+            self.wait_for(lambda: dialog.saved and not dialog.applying)
+        self.assertEqual(self.restarts, [])
+        self.assertIn("keeps the old settings", dialog.message.text())
+        busy = self.dialog(after="The daemon is busy (a drive).")
+        self.fill(busy)
+        with patch.object(busy, "confirm_restart") as asked:
+            busy.save.click()
+            self.wait_for(lambda: busy.saved and not busy.applying)
+        asked.assert_not_called()
+        self.assertIn("busy", busy.message.text())
+
+    def test_a_refusal_is_shown_and_can_be_corrected(self):
+        dialog = self.dialog(save_error="a session named work exists")
+        self.fill(dialog)
+        dialog.save.click()
+        self.wait_for(lambda: not dialog.applying and self.saved)
+        self.settle(None, 0.02)
+        self.assertIn("exists", dialog.message.text())
+        self.assertEqual(dialog.message.text().count("SessionSetupError"), 0)
+        self.assertTrue(dialog.save.isEnabled())
+        self.assertTrue(dialog.name.isEnabled())
+
+    def test_login_check_and_no_password_field(self):
+        from PySide6.QtWidgets import QLineEdit
+
+        dialog = self.dialog(enabled=False)
+        dialog.target.setText("bob@server")
+        dialog.check.click()
+        self.wait_for(lambda: "cannot log in" in dialog.message.text())
+        for field in dialog.findChildren(QLineEdit):
+            self.assertEqual(field.echoMode(), QLineEdit.EchoMode.Normal)
+
+    def test_restart_defaults_to_later(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        dialog = self.dialog()
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(dialog.confirm_restart())
+        self.assertEqual(seen, ["Later"])
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

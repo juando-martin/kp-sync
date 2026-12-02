@@ -430,8 +430,10 @@ read again every ten seconds, on
 and when the running daemon reports a change (a sync, a lease, a
 pending decision), which the activity page lists while the window is
 open. A tray icon shows the state (synchronized, synchronizing,
-unsynchronized changes, decision waiting, cloud unreachable, failed);
-closing the window then leaves the icon, and
+unsynchronized changes, decision waiting, cloud unreachable, failed).
+Closing the window ends the GUI, unless
+.B Keep running in the tray when the window is closed
+is on (status page or tray menu): then the icon stays and
 .B Quit
 in its menu ends the GUI.
 .B Sync now
@@ -461,7 +463,9 @@ and a dialog to retire one (the
 .B drive\-retire
 preview, then
 .B \-\-confirm
-with the identity shown). The SSH sessions page starts and stops the
+with the identity shown). The SSH sessions page adds named sessions
+to the profile (and checks that ssh logs in without typing), removes
+stopped ones, starts and stops the
 named sessions as
 .B service start|stop ssh\-session
 does and lists the running ones with their key expiry; it ends a running
