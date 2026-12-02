@@ -13,7 +13,12 @@ from unittest.mock import patch
 
 from kp_sync.config import load_config
 from kp_sync.credentials import CredentialProvider
-from kp_sync.drive_retire import DriveRetireError, resolve, retire
+from kp_sync.drive_retire import (
+    DriveRetireError,
+    resolve,
+    retire,
+    retire_preview,
+)
 from kp_sync.drive_setup import setup
 from kp_sync.drives import DriveEndpoint
 from kp_sync.endpoints import FileEndpoint
@@ -455,6 +460,47 @@ class DriveRetireCommandTest(unittest.TestCase):
         self.assertEqual(
             self.udevmon.edits(), [["devices", "ignore", "key-extra"]]
         )
+
+    def test_the_json_preview_is_the_preview_as_data(self):
+        self.udevmon.devices = [
+            udevmon_device(
+                "key-extra", "SERIAL1", "UUID-1", tags=("keepass", "rclone")
+            )
+        ]
+        engine = self.FakeEngine(["it is attached"])
+        data = retire_preview(
+            self.config, engine, "key-extra", runner=self.udevmon
+        )
+        self.assertEqual(json.loads(json.dumps(data)), data)
+        self.assertEqual(data["identity"], "SERIAL1:UUID-1")
+        self.assertEqual(data["blockers"], ["it is attached"])
+        self.assertTrue(data["first_drive_marker"])
+        self.assertEqual(
+            data["shared_stores"], {"cloud": "awaiting publication"}
+        )
+        self.assertEqual(
+            data["device"],
+            {
+                "name": "key-extra",
+                "udevmon_installed": True,
+                "in_drop_in": True,
+                "change": ["devices", "remove", "key-extra"],
+            },
+        )
+        self.assertIn("rclone tag stops too", " ".join(data["device_lines"]))
+        kept = retire_preview(
+            self.config,
+            engine,
+            "key-extra",
+            keep_device=True,
+            runner=self.udevmon,
+        )
+        self.assertEqual(
+            kept["device"]["change"], ["devices", "ignore", "key-extra"]
+        )
+        # Nothing changed: no udevmon edit, no history marker.
+        self.assertEqual(self.udevmon.edits(), [])
+        self.assertEqual(engine.applied, [])
 
     def test_failed_device_change_says_the_marker_is_committed(self):
         self.udevmon.devices = [

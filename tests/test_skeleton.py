@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Juan Domingo Martín
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -362,6 +363,41 @@ class SkeletonTest(unittest.TestCase):
             doctor.assert_called_with(
                 config.return_value, self_test=False, history=True
             )
+        output = io.StringIO()
+        checks = [
+            Check("unit:socket", True, "unit file is installed"),
+            Check("baseline:1", True, "WARNING: only one store"),
+            Check("hub", False, "hub is missing"),
+        ]
+        with (
+            patch("kp_sync.cli.load_config") as config,
+            patch("kp_sync.integration.doctor", return_value=checks),
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(main(["doctor", "--json"]), 1)
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {
+                "ok": False,
+                "checks": [
+                    {
+                        "name": "unit:socket",
+                        "level": "ok",
+                        "message": "unit file is installed",
+                    },
+                    {
+                        "name": "baseline:1",
+                        "level": "warning",
+                        "message": "only one store",
+                    },
+                    {
+                        "name": "hub",
+                        "level": "error",
+                        "message": "hub is missing",
+                    },
+                ],
+            },
+        )
         with patch(
             "kp_sync.sessions.sftp_serve.serve", return_value=1
         ) as serve:
@@ -413,6 +449,62 @@ class SkeletonTest(unittest.TestCase):
         ):
             self.assertEqual(main(["history"]), 0)
         self.assertEqual(output.getvalue(), "history\n")
+
+        output = io.StringIO()
+        data = {"versions": [], "backups": [], "foreign": [], "database": None}
+        with (
+            patch("kp_sync.cli.load_config", return_value=config),
+            patch(
+                "kp_sync.history_command.history_data", return_value=data
+            ) as history_data,
+            contextlib.redirect_stdout(output),
+        ):
+            self.assertEqual(main(["history", "--json"]), 0)
+            self.assertEqual(
+                main(["history", "--json", "--record-database"]), 1
+            )
+        self.assertEqual(json.loads(output.getvalue()), data)
+        history_data.assert_called_once_with(config)
+
+    def test_drive_previews_as_json(self):
+        from unittest.mock import patch
+
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.assertEqual(
+                main(["drive-setup", "/media/KEY", "key", "--json"]), 2
+            )
+            self.assertEqual(
+                main(["drive-retire", "key", "--json", "--confirm", "S:U"]), 2
+            )
+        self.assertIn("--json requires --dry-run", errors.getvalue())
+        for command, target, data, status in (
+            (
+                ["drive-setup", "/media/KEY", "key", "--dry-run", "--json"],
+                "kp_sync.drive_setup.preview",
+                {"steps": []},
+                0,
+            ),
+            (
+                ["drive-retire", "key", "--json"],
+                "kp_sync.drive_retire.retire_preview",
+                {"blockers": ["attached"]},
+                1,
+            ),
+        ):
+            output = io.StringIO()
+            with (
+                self.subTest(command[0]),
+                patch("kp_sync.cli.load_config"),
+                patch("kp_sync.cli.ensure_run_dir"),
+                patch("kp_sync.cli.SyncEngine"),
+                patch("kp_sync.cli.endpoints_from_config"),
+                patch(target, return_value=data) as previewed,
+                contextlib.redirect_stdout(output),
+            ):
+                self.assertEqual(main(command), status)
+                previewed.assert_called_once()
+            self.assertEqual(json.loads(output.getvalue()), data)
 
     def test_service_cli_routes_named_lifecycle(self):
         from types import SimpleNamespace

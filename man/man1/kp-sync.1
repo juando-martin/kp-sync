@@ -364,7 +364,7 @@ later merge.
 Show what would change without writing anything.
 .RE
 .TP
-.BR history " [" \-\-record\-database ]
+\fBhistory\fR [\fB\-\-record\-database\fR | \fB\-\-json\fR]
 List the versions retained in the history (date, host, parents, and the
 entry count when the password is cached) and the runtime backups of the
 current boot. It may contact the configured baseline stores to load
@@ -378,6 +378,10 @@ password comes from KeePassXC when
 is configured, else from the cache or a question. The database is not
 modified. Exit status 3: recorded, but some history store does not have the
 record yet.
+.B \-\-json
+prints the history and backups as one JSON object instead (see
+.B JSON OUTPUT
+below).
 .TP
 \fBstatus\fR [\fB\-\-long\fR] [\fB\-\-json\fR]
 Show the cached state: one block per persistent copy (cloud, drive, hub,
@@ -436,7 +440,7 @@ removed at any moment. Used on machines whose drive is a secondary copy.
 Release a drive's lease, usually after it has already been removed, and
 warn if it missed a synchronization that was due.
 .TP
-\fBdrive\-retire\fR [\fB\-\-confirm\fR \fISERIAL:FS_UUID\fR] [\fB\-\-keep\-device\fR] [\fB\-\-last\-history\-drive\fR] \fIDRIVE\fR
+\fBdrive\-retire\fR [\fB\-\-confirm\fR \fISERIAL:FS_UUID\fR | \fB\-\-json\fR] [\fB\-\-keep\-device\fR] [\fB\-\-last\-history\-drive\fR] \fIDRIVE\fR
 Decommission a key drive; the drive need not be present and its contents
 are not touched.
 .I DRIVE
@@ -491,7 +495,7 @@ and no other drive attached, also does what
 .B down
 does.
 .TP
-\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-dry\-run\fR] \fIMOUNTPOINT\fR \fINAME\fR
+\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
 Prepare a plugged key drive for this profile (needs udevmon 0.9.0 or
 later): check that udevmon and
 .B lsblk
@@ -791,7 +795,7 @@ a file completing that alias of
 Unchanged files are left alone. Needs no profile and contacts nothing;
 run it again after upgrading argcomplete.
 .TP
-\fBdoctor\fR [\fB\-\-history\fR] [\fB\-\-self\-test\fR]
+\fBdoctor\fR [\fB\-\-history\fR] [\fB\-\-self\-test\fR] [\fB\-\-json\fR]
 Check the installation and print one
 .BR OK ,
 .B WARNING
@@ -895,6 +899,55 @@ The value must match it exactly. Runtime evidence is rechecked under lock
 before anything changes. Exits 3 if a shared store could not be updated;
 the local record then publishes it later.
 .RE
+.SH JSON OUTPUT
+These print one JSON object on standard output, for scripts and the
+graphical client. They hold no password, protected value or database
+content (hashes, times, hosts, names, counts and messages only). Keys
+may be added; existing keys keep their meaning.
+.TP
+.B status \-\-json
+The cached state (see
+.BR status ).
+.TP
+.B history \-\-json
+.BR database " (" root_uuid ", " recorded_at ", " host ;
+null when not recorded),
+.BR foreign " (" store ", " root_uuid ),
+.B versions
+newest first
+.RB ( sha ", " time ", " host ", " generation ", " parents ", " entries ,
+null without a cached password) and
+.BR backups " (" name ", " sha256 ", " entries ).
+.TP
+.B doctor \-\-json
+.B ok
+and
+.BR checks " (" name ", " level ": " ok ", " warning " or " error ", " message ).
+The exit status is that of
+.BR doctor .
+.TP
+.B drive\-setup \-\-dry\-run \-\-json
+.BR device ", " identity ", " lines
+(the explanation),
+.B steps
+(the
+.B udevmon apply
+steps),
+.B udevmon
+(its dry\-run diff, or null) and
+.BR rclone .
+.TP
+.B drive\-retire \-\-json
+The preview:
+.BR identity ", " record ", " marker ", " shared_stores ,
+.BR first_drive_marker ", " blockers
+(exit status 1 when not empty),
+.BR device " (" name ", " udevmon_installed ", " in_drop_in ", " change )
+and
+.BR device_lines .
+.TP
+.BR cleanup ", " repair\-history
+Always print their JSON report (see each command).
 .SH NAMED SERVICES
 Define SSH sessions with
 .B [ssh_sessions.NAME]

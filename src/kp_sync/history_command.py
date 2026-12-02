@@ -31,6 +31,70 @@ def history_text(
     Baseline stores may be contacted to load history. Counts appear only
     if a cached password opens the base; no prompt is shown.
     """
+    data = history_data(
+        config, run_directory=run_directory, credentials=credentials
+    )
+    database = data["database"]
+    lines = [
+        (
+            f"Database: root group {database['root_uuid']} (recorded "
+            f"{database['recorded_at']} by {database['host']})"
+            if database is not None
+            else (
+                "Database: not recorded yet (learned at the next commit "
+                "made with the password, or with `kp-sync history "
+                "--record-database`)"
+            )
+        )
+    ]
+    for foreign in data["foreign"]:
+        lines.append(
+            f"  {foreign['store']}: history of another database (root "
+            f"group {foreign['root_uuid']}); not shown"
+        )
+    lines.append("Retained versions:")
+    if not data["versions"]:
+        lines.append("  (none)")
+    for version in data["versions"]:
+        parents = ", ".join(version["parents"]) or "(root)"
+        lines.append(
+            f"  {version['sha']}  {version['time']}  {version['host']}  "
+            f"parents: {parents}  entries: {_count(version['entries'])}"
+        )
+    lines.append("Backups from this boot:")
+    if not data["backups"]:
+        lines.append("  (none)")
+    for backup in data["backups"]:
+        lines.append(
+            f"  {backup['name']}  entries: {_count(backup['entries'])}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _count(entries: int | None) -> str:
+    return "unavailable" if entries is None else str(entries)
+
+
+def history_data(
+    config: Config,
+    *,
+    run_directory: str | os.PathLike[str] | None = None,
+    credentials: CredentialProvider | None = None,
+) -> dict:
+    """Return the retained history and this boot's backups as data.
+
+    Baseline stores may be contacted to load history. ``entries`` is
+    the entry count when a cached password opens the base, else
+    ``None``; no prompt is shown. Nothing secret is returned: hashes,
+    times, hosts, file names and counts.
+
+    Returns:
+        ``database`` (``root_uuid``, ``recorded_at``, ``host``; ``None``
+        when not recorded), ``foreign`` (``store``, ``root_uuid``),
+        ``versions`` (newest first: ``sha``, ``time``, ``host``,
+        ``generation``, ``parents``, ``entries``) and ``backups``
+        (newest first: ``name``, ``sha256``, ``entries``).
+    """
     runtime = (
         Path(run_directory)
         if run_directory is not None
@@ -62,47 +126,40 @@ def history_text(
         info(f"cached password is unavailable for history counts: {exc}")
         password = None
     key_file = config.key_file if config.key_file.is_file() else None
-    lines = [
-        (
-            f"Database: root group {state.database.root_uuid} (recorded "
-            f"{state.database.recorded_at} by {state.database.host})"
-            if state.database is not None
-            else (
-                "Database: not recorded yet (learned at the next commit "
-                "made with the password, or with `kp-sync history "
-                "--record-database`)"
-            )
-        )
+    database = (
+        {
+            "root_uuid": str(state.database.root_uuid),
+            "recorded_at": state.database.recorded_at,
+            "host": state.database.host,
+        }
+        if state.database is not None
+        else None
+    )
+    foreign = [
+        {"store": name, "root_uuid": str(root)}
+        for name, root in sorted(baseline.foreign.items())
     ]
-    for name, root in sorted(baseline.foreign.items()):
-        lines.append(
-            f"  {name}: history of another database (root group {root}); "
-            "not shown"
+    versions = []
+    for version in sorted(
+        state.versions.values(),
+        key=lambda item: (item.generation, item.time, item.host, item.sha),
+        reverse=True,
+    ):
+        base = runtime / "bases" / f"{version.sha}.kdbx"
+        versions.append(
+            {
+                "sha": version.sha,
+                "time": version.time,
+                "host": version.host,
+                "generation": version.generation,
+                "parents": list(version.parents),
+                "entries": _entry_count(base, version.sha, password, key_file),
+            }
         )
-    lines.append("Retained versions:")
-    if not state.versions:
-        lines.append("  (none)")
-    else:
-        for version in sorted(
-            state.versions.values(),
-            key=lambda item: (item.generation, item.time, item.host, item.sha),
-            reverse=True,
-        ):
-            base = runtime / "bases" / f"{version.sha}.kdbx"
-            count = _entry_count(base, version.sha, password, key_file)
-            parents = (
-                ", ".join(version.parents) if version.parents else "(root)"
-            )
-            lines.append(
-                f"  {version.sha}  {version.time}  {version.host}  "
-                f"parents: {parents}  entries: {count}"
-            )
 
-    lines.append("Backups from this boot:")
+    backups = []
     backup_dir = runtime / "backups"
-    if not os.path.lexists(backup_dir):
-        lines.append("  (none)")
-    else:
+    if os.path.lexists(backup_dir):
         metadata = backup_dir.lstat()
         if (
             backup_dir.is_symlink()
@@ -111,12 +168,9 @@ def history_text(
             or stat.S_IMODE(metadata.st_mode) & 0o077
         ):
             raise RuntimeError("backup path is not a real directory")
-        backups = sorted(
+        for backup in sorted(
             backup_dir.glob("*.kdbx"), key=lambda item: item.name, reverse=True
-        )
-        if not backups:
-            lines.append("  (none)")
-        for backup in backups:
+        ):
             metadata = backup.lstat()
             if (
                 not stat.S_ISREG(metadata.st_mode)
@@ -133,9 +187,21 @@ def history_text(
                 raise RuntimeError(
                     f"invalid backup {backup.name}: {exc}"
                 ) from exc
-            count = _entry_count(backup, digest, password, key_file)
-            lines.append(f"  {backup.name}  entries: {count}")
-    return "\n".join(lines) + "\n"
+            backups.append(
+                {
+                    "name": backup.name,
+                    "sha256": digest,
+                    "entries": _entry_count(
+                        backup, digest, password, key_file
+                    ),
+                }
+            )
+    return {
+        "database": database,
+        "foreign": foreign,
+        "versions": versions,
+        "backups": backups,
+    }
 
 
 def history_store_checks(
@@ -320,9 +386,9 @@ def _entry_count(
     expected_sha: str,
     password: str | None,
     key_file: Path | None,
-) -> str:
+) -> int | None:
     if not os.path.lexists(path):
-        return "unavailable"
+        return None
     metadata = path.lstat()
     if (
         not stat.S_ISREG(metadata.st_mode)
@@ -333,7 +399,7 @@ def _entry_count(
             f"history file is not private and regular: {path.name}"
         )
     if password is None:
-        return "unavailable"
+        return None
     try:
         info = inspect_kdbx(path)
         if info.sha256 != expected_sha:
@@ -344,9 +410,9 @@ def _entry_count(
             keyfile=str(key_file) if key_file is not None else None,
         )
     except CredentialsError:
-        return "unavailable"
+        return None
     except (OSError, KdbxError) as exc:
         raise RuntimeError(
             f"cannot inspect history file {path.name}: {exc}"
         ) from exc
-    return str(len(database.entries))
+    return len(database.entries)

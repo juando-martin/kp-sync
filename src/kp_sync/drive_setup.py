@@ -357,6 +357,56 @@ def plan(
     return result
 
 
+def preview(
+    config,
+    mountpoint,
+    name: str,
+    *,
+    rclone: bool = False,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    identify: Callable[[Path], str] | None = None,
+    executable: str | None = None,
+) -> dict:
+    """What ``drive-setup --dry-run`` shows, as data; changes nothing.
+
+    Returns:
+        ``device`` (the udevmon name), ``identity``
+        (``SERIAL:FS_UUID``), ``lines`` (the explanation shown as
+        text), ``steps`` (the
+        ``udevmon apply`` steps, argument lists; empty when udevmon's
+        configuration is already complete), ``udevmon`` (udevmon's own
+        dry-run text, or ``None`` without steps) and ``rclone``.
+
+    Raises:
+        DriveSetupError: As for :func:`setup`.
+    """
+    planned = plan(
+        config,
+        mountpoint,
+        name,
+        rclone=rclone,
+        runner=runner,
+        identify=identify,
+        executable=executable,
+    )
+    dry_run = None
+    if planned.steps:
+        try:
+            dry_run = udevmon.Udevmon(runner).apply(
+                planned.steps, dry_run=True
+            )
+        except udevmon.UdevmonError as exc:
+            raise DriveSetupError(str(exc)) from exc
+    return {
+        "device": planned.device,
+        "identity": planned.identity,
+        "lines": list(planned.lines),
+        "steps": [list(step) for step in planned.steps],
+        "udevmon": dry_run,
+        "rclone": rclone,
+    }
+
+
 def setup(
     config,
     mountpoint,

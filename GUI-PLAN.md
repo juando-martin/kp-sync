@@ -136,7 +136,9 @@ then defers (the TTY review and `resolve` remain).
 ### G2. Groundwork for the main window (no Qt)
 
 Each item is small, separately useful, and its own commit:
-1. `--json` output for the in-process commands the GUI will show
+1. Done on branch `gui-g2-groundwork` ("JSON output" in the commands
+   chapter; cleanup and repair-history already printed JSON):
+   `--json` output for the in-process commands the GUI will show
    (`status --json` exists; add `history`, `doctor`,
    `cleanup`/`repair-history` previews, `drive-setup`/`drive-retire`
    previews; sessions are listed by `status`). Stable keys, documented

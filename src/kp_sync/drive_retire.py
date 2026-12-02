@@ -193,6 +193,44 @@ def _record_lines(report: dict) -> list[str]:
     return lines
 
 
+def retire_preview(
+    config,
+    engine,
+    drive: str,
+    *,
+    keep_device: bool = False,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> dict:
+    """What ``drive-retire`` without ``--confirm`` shows, as data.
+
+    Changes nothing. Returns ``identity`` (``SERIAL:FS_UUID``),
+    ``record`` and ``marker`` (the history's, or ``None``),
+    ``shared_stores`` (name to outcome), ``first_drive_marker``,
+    ``blockers`` (reasons it cannot be applied), ``device`` (``name``
+    or ``None``, ``udevmon_installed``, ``in_drop_in``, ``change``: the
+    udevmon arguments it would run, or ``None``) and ``device_lines``
+    (the explanation shown as text).
+    """
+    resolved = resolve(config, drive, runner=runner)
+    report = engine.drive_decommission_preview(resolved.identity)
+    info = resolved.device_info or {}
+    return {
+        "identity": resolved.identity,
+        "record": report["record"],
+        "marker": report["marker"],
+        "shared_stores": dict(report["shared_stores"]),
+        "first_drive_marker": bool(report["first_drive_marker"]),
+        "blockers": list(report["blockers"]),
+        "device": {
+            "name": resolved.device,
+            "udevmon_installed": not resolved.no_udevmon,
+            "in_drop_in": info.get("dropin") == udevmon.DROP_IN,
+            "change": _device_command(resolved, keep_device),
+        },
+        "device_lines": _device_lines(resolved, keep_device),
+    }
+
+
 def erase_reminder(config) -> str:
     """How to erase the drive, with this profile's paths on it."""
     database = Path(config.drives["directory"]) / config.db_name

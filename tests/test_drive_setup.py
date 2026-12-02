@@ -7,7 +7,9 @@ import unittest
 from pathlib import Path
 
 from kp_sync.config import load_config
-from kp_sync.drive_setup import DriveSetupError, setup
+import json
+
+from kp_sync.drive_setup import DriveSetupError, preview, setup
 from tests.udevmon_fake import FakeUdevmon, action, device
 
 PROGRAM = "/opt/kp/bin/kp-sync"
@@ -120,6 +122,31 @@ class DriveSetupTest(unittest.TestCase):
         self.assertEqual([dry for _, dry in self.udevmon.applied], [True])
         self.assertTrue(any("+++ b" in line for line in lines))
         self.assertIn("Dry run: nothing was changed.", lines)
+
+    def test_the_json_preview_is_the_dry_run_as_data(self):
+        config = self.config()
+        _, lines = self.run_setup(config, dry_run=True)
+        data = preview(
+            config,
+            self.mount,
+            "key-daily",
+            runner=self.udevmon,
+            identify=lambda mount: self.lsblk,
+            executable=PROGRAM,
+        )
+        self.assertEqual(json.loads(json.dumps(data)), data)
+        self.assertEqual(data["device"], "key-daily")
+        self.assertEqual(data["identity"], "SERIAL1:UUID-1")
+        self.assertFalse(data["rclone"])
+        self.assertEqual(data["lines"], lines[: len(data["lines"])])
+        self.assertEqual(data["steps"][0][:3], ["devices", "add", "key-daily"])
+        self.assertEqual(len(data["steps"]), 3)
+        self.assertIn("+++ b", data["udevmon"])
+        # Both previews applied only as dry runs; nothing was edited.
+        self.assertEqual(
+            [dry for _, dry in self.udevmon.applied], [True, True]
+        )
+        self.assertEqual(self.udevmon.edits(), [])
 
     def test_known_drive_with_actions_is_only_triggered(self):
         (self.mount / "kp").mkdir()

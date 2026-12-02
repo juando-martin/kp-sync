@@ -175,6 +175,11 @@ def _build_parser() -> argparse.ArgumentParser:
                     "the history belongs to (it is not modified)"
                 ),
             )
+            command_parser.add_argument(
+                "--json",
+                action="store_true",
+                help="emit the history as JSON (not with --record-database)",
+            )
         elif name == "cleanup":
             scope = command_parser.add_mutually_exclusive_group()
             scope.add_argument(
@@ -265,6 +270,9 @@ def _build_parser() -> argparse.ArgumentParser:
                     "localhost SFTP round trip"
                 ),
             )
+            command_parser.add_argument(
+                "--json", action="store_true", help="emit the checks as JSON"
+            )
         elif name == "daemon":
             command_parser.add_argument("--foreground", action="store_true")
             command_parser.add_argument(
@@ -311,6 +319,11 @@ def _build_parser() -> argparse.ArgumentParser:
                 "--dry-run",
                 action="store_true",
                 help="show what would be done, change nothing",
+            )
+            command_parser.add_argument(
+                "--json",
+                action="store_true",
+                help="with --dry-run: emit the plan as JSON",
             )
         elif name == "setup":
             command_parser.add_argument(
@@ -445,6 +458,11 @@ def _build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="allow decommissioning the last key drive in history",
             )
+            command_parser.add_argument(
+                "--json",
+                action="store_true",
+                help="without --confirm: emit the preview as JSON",
+            )
         elif name == "sftp-serve":
             command_parser.add_argument(
                 "--diagnostic", action="store_true", help=argparse.SUPPRESS
@@ -552,6 +570,17 @@ def _configure_logging(args) -> None:
             args.command not in _LOGGING_COMMANDS and _stderr_is_terminal()
         ),
     )
+
+
+def _doctor_record(check) -> dict:
+    """A check as JSON: ``name``, ``level`` (ok, warning or error)."""
+    if check.message.startswith("WARNING:"):
+        level = "warning"
+        message = check.message.removeprefix("WARNING:").lstrip()
+    else:
+        level = "ok" if check.ok else "error"
+        message = check.message
+    return {"name": check.name, "level": level, "message": message}
 
 
 def _doctor_line(check) -> str:
@@ -693,11 +722,27 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             error(str(exc))
             return 1
     if args.command == "drive-setup":
-        from kp_sync.drive_setup import DriveSetupError, setup
+        from kp_sync.drive_setup import DriveSetupError, preview, setup
         from kp_sync.drives import DriveError
 
+        if args.json and not args.dry_run:
+            error("--json requires --dry-run")
+            return 2
         try:
             config = load_config(args.config, profile=args.profile)
+            if args.json:
+                print(
+                    json.dumps(
+                        preview(
+                            config,
+                            args.mountpoint,
+                            args.name,
+                            rclone=args.rclone,
+                        ),
+                        sort_keys=True,
+                    )
+                )
+                return 0
 
             def enrol(identity: str) -> dict:
                 run_directory = ensure_run_dir(config.profile)
@@ -726,8 +771,15 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             error(str(exc))
             return 1
     if args.command == "drive-retire":
-        from kp_sync.drive_retire import DriveRetireError, retire
+        from kp_sync.drive_retire import (
+            DriveRetireError,
+            retire,
+            retire_preview,
+        )
 
+        if args.json and args.confirm is not None:
+            error("--json is for the preview, not with --confirm")
+            return 2
         try:
             config = load_config(args.config, profile=args.profile)
             run_directory = ensure_run_dir(config.profile)
@@ -736,6 +788,12 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 endpoints_from_config(config, run_directory),
                 run_directory=run_directory,
             )
+            if args.json:
+                report = retire_preview(
+                    config, engine, args.drive, keep_device=args.keep_device
+                )
+                print(json.dumps(report, sort_keys=True))
+                return 1 if report["blockers"] else 0
             return retire(
                 config,
                 engine,
@@ -774,9 +832,23 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 checks = doctor(
                     config, self_test=args.self_test, history=args.history
                 )
-                for check in checks:
-                    print(_doctor_line(check))
-                return 0 if all(check.ok for check in checks) else 1
+                ok = all(check.ok for check in checks)
+                if args.json:
+                    print(
+                        json.dumps(
+                            {
+                                "ok": ok,
+                                "checks": [
+                                    _doctor_record(check) for check in checks
+                                ],
+                            },
+                            sort_keys=True,
+                        )
+                    )
+                else:
+                    for check in checks:
+                        print(_doctor_line(check))
+                return 0 if ok else 1
             from kp_sync.daemon.client import Client
 
             idle = args.command == "sync" and getattr(args, "idle", False)
@@ -884,6 +956,8 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             return 1
     if args.command == "history":
         try:
+            if args.record_database and args.json:
+                raise ValueError("--json does not apply to --record-database")
             config = load_config(args.config, profile=args.profile)
             if args.record_database:
                 from kp_sync.record_database import (
@@ -909,6 +983,11 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 )
                 print(record_text(report), end="")
                 return 3 if incomplete(report) else 0
+            if args.json:
+                from kp_sync.history_command import history_data
+
+                print(json.dumps(history_data(config), sort_keys=True))
+                return 0
             from kp_sync.history_command import history_text
 
             print(history_text(config), end="")
