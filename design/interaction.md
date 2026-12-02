@@ -205,16 +205,49 @@ send a request to the daemon, and in time-limited contexts return at once
 - **Optional KeePassXC source (2026-10-28).** When
   `[credentials.keepassxc].url` is configured, an operation needing
   credentials first queries KeePassXC, then falls back to the manually
-  populated keyring cache and existing password prompt. The optional
-  `keepassxc` package extra supplies `keepassxc-proxy-client` 0.1.7;
-  kp-sync has its own small adapter, inspired by ssspwd's proxy flow,
-  without an ssspwd dependency. The adapter bounds the transaction to
-  `min(ui.dialog_timeout, 60)` seconds (connect at most five seconds),
-  frames fragmented JSON with a 1 MiB reply bound, and validates reply
-  actions/nonces. It never requests unlocking or launches KeePassXC.
-  Silent/headless (`none`) runs skip retrieval because the protocol
-  cannot guarantee that entry approval will not display a dialog.
-  Optional content hashing never initiates retrieval.
+  populated keyring cache and existing password prompt. Silent/headless
+  (`none`) runs skip retrieval because the protocol cannot guarantee
+  that entry approval will not display a dialog. Optional content
+  hashing never initiates retrieval.
+- **Own protocol client (PLAN 22).** kp-sync speaks KeePassXC's
+  browser-integration protocol itself (`keepassxc_client.py`, adapted
+  from the same author's sesscred client, with no dependency on it).
+  The optional `keepassxc` extra supplies only PyNaCl, imported when a
+  lookup starts; without it the lookup warns "install the keepassxc
+  extra" and falls back.
+  - *Socket.* `$XDG_RUNTIME_DIR/app/org.keepassxc.KeePassXC/` (2.7 and
+    Flatpak) when it exists, else `$XDG_RUNTIME_DIR/`, else `/tmp/`,
+    socket `org.keepassxc.KeePassXC.BrowserServer`. The path itself
+    (not followed) must be a socket owned by the user, and after
+    connecting the peer's user ID (`SO_PEERCRED`) must be the user's.
+  - *Bounds.* One deadline for the whole transaction,
+    `min(ui.dialog_timeout, 60)` seconds, connecting within five of
+    them; every read waits only for what remains. Replies are JSON
+    objects written back to back, split with `raw_decode` whatever the
+    read sizes, and a pending reply over 1 MiB is refused.
+  - *Messages.* After `change-public-keys`, each request is a NaCl box
+    with a fresh random nonce, its action both outside and inside; the
+    reply must carry the same action outside and inside, and the
+    request's nonce incremented as libsodium does (little-endian), both
+    outside and inside; the inner reply must report success.
+    Unsolicited `database-locked`/`database-unlocked` signals are set
+    aside; any other unexpected reply ends the lookup. An error reply
+    is accepted only for the action asked, and its code chooses the
+    message (locked, denied, no match: informational; association
+    rejected: the disconnect hint; others: "protocol request
+    rejected").
+  - *Database identity on every reply.* The hash `get-databasehash`
+    returns is the lookup's database; the `associate`,
+    `test-associate` and `get-logins` replies must name the same hash
+    (a missing one is a protocol error), or the lookup stops.
+  - Only `get-databasehash`, `associate`, `test-associate` and
+    `get-logins` are sent. No request asks KeePassXC to unlock
+    (`triggerUnlock` is never sent), nothing launches KeePassXC, and
+    nothing it returns or any key is logged; failures are reported
+    without payloads.
+  - The pairing file below is unchanged (the association identifier and
+    the base64 public identification key), so a pairing made with the
+    earlier `keepassxc-proxy-client` adapter keeps working.
 - **Association and selection.** First interactive use requests pairing
   through KeePassXC's normal approval dialog. Existing rejected pairing
   is never silently replaced. Association material (identifier, public
