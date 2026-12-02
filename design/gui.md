@@ -64,6 +64,15 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   the last run, synchronized, in that order. With a tray, closing the
   window hides it and **Quit** ends the GUI; quitting or closing
   without a tray stops following the daemon.
+- **Sync now** (toolbar, tray menu) and **Resolve now** (Pending
+  decisions page, enabled only with decisions) send `sync` and
+  `resolve` as the commands do (which may start the daemon), waited
+  for in a thread, one at a time: a second press while one runs does
+  nothing. They ask for `ui = "gui"`, so the daemon asks its questions
+  in its own dialogs (the helper or zenity) and caches a typed password
+  itself; nothing secret passes through the GUI process, and it never
+  answers questions over the socket (it has no terminal). The result
+  or error goes to the Activity page and the status bar.
 - `kp-sync gui-dialog` (hidden from help) is a short helper the daemon,
   or an in-process command, runs for **one** question, as it runs zenity
   today: one JSON request on stdin, one JSON answer on stdout, exit. It

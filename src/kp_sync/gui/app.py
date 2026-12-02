@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMainWindow,
     QMenu,
+    QPushButton,
     QStackedWidget,
     QStyle,
     QSystemTrayIcon,
@@ -179,6 +180,62 @@ class EventWatcher(QObject):
                 self._current.close()
         if self._thread is not None:
             self._thread.join(timeout)
+
+
+class Runner(QObject):
+    """Runs one daemon request at a time in a thread.
+
+    ``request(command)`` sends it and waits (the daemon shows its own
+    dialogs; closing one defers, as from the command line). ``done``
+    brings (command, result, error) back to the window; a request while
+    one runs is refused, never queued.
+    """
+
+    done = Signal(str, object, object)
+
+    def __init__(self, request):
+        super().__init__()
+        self._request = request
+        self._lock = threading.Lock()
+        self.busy = False
+
+    def start(self, command: str) -> bool:
+        with self._lock:
+            if self.busy:
+                return False
+            self.busy = True
+        threading.Thread(
+            target=self._run, args=(command,), daemon=True
+        ).start()
+        return True
+
+    def _run(self, command: str) -> None:
+        result = error = None
+        try:
+            result = self._request(command)
+        except Exception as exc:  # reported, never fatal to the window
+            error = str(exc) or type(exc).__name__
+        with self._lock:
+            self.busy = False
+        self.done.emit(command, result, error)
+
+
+def result_text(command: str, result, error) -> str:
+    """One activity line for a finished request."""
+    name = {"sync": "Sync now", "resolve": "Resolve"}.get(command, command)
+    if error is not None:
+        return tr("{name} failed: {error}").format(name=name, error=error)
+    result = result if isinstance(result, dict) else {}
+    text = tr("{name}: {action}").format(
+        name=name, action=result.get("action", "done")
+    )
+    if result.get("pending"):
+        text += tr(" (a decision is waiting)")
+    if result.get("missing"):
+        text += tr(" (not reached: {copies})").format(
+            copies=", ".join(map(str, result["missing"]))
+        )
+    return text
 
 
 class Table(QTableWidget):
@@ -389,6 +446,36 @@ class MachinesPage(Page):
         )
 
 
+class DecisionsPage(Page):
+    title = "Pending decisions"
+
+    def __init__(self):
+        super().__init__()
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "Questions that could not be answered when they came "
+                    "up. Nothing was overwritten meanwhile. Resolve now "
+                    "asks them again; closing a question defers it again."
+                )
+            )
+        )
+        self.table = Table([tr("Decision"), tr("Reason")])
+        self.layout_.addWidget(self.table)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.resolve = QPushButton(tr("Resolve now"))
+        self.resolve.setEnabled(False)
+        row.addWidget(self.resolve)
+        self.layout_.addLayout(row)
+        self.count = 0
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        rows = model.decisions(snapshot.status)
+        self.count = len(rows)
+        self.table.fill([([key, reason], key) for key, reason in rows])
+
+
 class ActivityPage(Page):
     title = "Activity"
 
@@ -452,6 +539,7 @@ class MainWindow(QMainWindow):
         profile: str | None,
         settings: QSettings,
         subscribe=None,
+        request=None,
         tray: bool = True,
     ):
         super().__init__()
@@ -466,10 +554,12 @@ class MainWindow(QMainWindow):
         self.last_events: dict[str, dict] = {}
         self.state = model.SYNCED
         self.activity = ActivityPage()
+        self.decisions = DecisionsPage()
         self.pages: list[Page] = [
             StatusPage(),
             CopiesPage(),
             MachinesPage(),
+            self.decisions,
             self.activity,
         ]
         self.categories = QListWidget()
@@ -491,7 +581,9 @@ class MainWindow(QMainWindow):
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
         self.refresh_action = QAction(
-            icon("view-refresh", QStyle.StandardPixmap.SP_BrowserReload),
+            icon(
+                "view-refresh", QStyle.StandardPixmap.SP_FileDialogDetailedView
+            ),
             tr("Refresh"),
             self,
         )
@@ -500,6 +592,23 @@ class MainWindow(QMainWindow):
             tr("Read the cached state again (contacts nothing)")
         )
         self.toolbar.addAction(self.refresh_action)
+        self.sync_action = QAction(
+            icon(
+                "emblem-synchronizing", QStyle.StandardPixmap.SP_BrowserReload
+            ),
+            tr("Sync now"),
+            self,
+        )
+        self.sync_action.setToolTip(tr("Synchronize every reachable copy now"))
+        self.toolbar.addAction(self.sync_action)
+        self.toolbar.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.runner = Runner(request) if request is not None else None
+        if self.runner is not None:
+            self.runner.done.connect(self.on_done)
+        self.sync_action.triggered.connect(lambda: self.send("sync"))
+        self.decisions.resolve.clicked.connect(lambda: self.send("resolve"))
 
         self.reader = Reader(read)
         self.reader.done.connect(self.show_snapshot)
@@ -538,6 +647,7 @@ class MainWindow(QMainWindow):
     def _tray(self) -> QSystemTrayIcon:
         tray = QSystemTrayIcon(self)
         menu = QMenu(self)
+        menu.addAction(self.sync_action)
         self.open_action = menu.addAction(tr("Open window"))
         self.open_action.triggered.connect(self.raise_window)
         menu.addSeparator()
@@ -559,6 +669,30 @@ class MainWindow(QMainWindow):
         for page in self.pages:
             page.show_snapshot(snapshot)
         self.update_state()
+        self.update_actions()
+
+    def update_actions(self) -> None:
+        idle = self.runner is not None and not self.runner.busy
+        self.sync_action.setEnabled(idle)
+        self.decisions.resolve.setEnabled(idle and self.decisions.count > 0)
+
+    def send(self, command: str) -> None:
+        """Send ``sync`` or ``resolve`` to the daemon, in a thread."""
+        if self.runner is None or not self.runner.start(command):
+            return
+        self.update_actions()
+        self.activity.add(
+            tr("Sync now started")
+            if command == "sync"
+            else tr("Resolving the pending decisions")
+        )
+
+    def on_done(self, command: str, result, error) -> None:
+        text = result_text(command, result, error)
+        self.activity.add(text)
+        self.statusBar().showMessage(text, 10_000)
+        self.update_actions()
+        self.reader.request()
 
     def update_state(self) -> None:
         self.state = model.tray_state(self.snapshot, self.sync_event)
@@ -696,6 +830,23 @@ class Instance:
             self.lock_file = None
 
 
+def daemon_request(config, run_directory):
+    """The window's ``request``: one daemon request, waited for.
+
+    A button press, so, like the command line, it may start the daemon.
+    ``ui = "gui"``: the daemon asks its questions (passwords included)
+    in its own dialogs; nothing secret passes through this process.
+    """
+    from kp_sync.daemon.client import Client
+
+    def request(command):
+        return Client(config, directory=run_directory).request(
+            command, wait=True, ui="gui"
+        )
+
+    return request
+
+
 def application() -> QApplication:
     app = QApplication.instance()
     if app is None:
@@ -737,6 +888,7 @@ def run(config, run_directory) -> int:
             subscribe=lambda: Client(
                 config, directory=run_directory
             ).subscribe(),
+            request=daemon_request(config, run_directory),
         )
         instance.listen(window.raise_window)
         if window.tray is not None and QSystemTrayIcon.isSystemTrayAvailable():

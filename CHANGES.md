@@ -13,9 +13,11 @@ hold the details; design decisions live in the `design/` chapters.
   a `subscribe` request (an older daemon refuses it), and its status
   says whether a sync is running.
 - `kp-sync gui` (needs the `gui` extra): a main window with the cached
-  status, every recorded copy, each machine's copy and the daemon's
-  activity while it is open, and a tray icon showing the state. It
-  reads only local, cached state and never starts the daemon.
+  status, every recorded copy, each machine's copy, the pending
+  decisions and the daemon's activity while it is open, and a tray icon
+  showing the state. **Sync now** and **Resolve now** send `sync` and
+  `resolve` to the daemon; otherwise it reads only local, cached state
+  and never starts the daemon.
 
 ## 0.11.0 (2026-12-02)
 

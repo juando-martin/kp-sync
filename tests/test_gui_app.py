@@ -439,7 +439,7 @@ class WindowTest(QtCase):
         ):
             window.activity.add(line)
         for row, name in enumerate(
-            ("status", "copies", "machines", "activity")
+            ("status", "copies", "machines", "decisions", "activity")
         ):
             window.categories.setCurrentRow(row)
             self.settle(window)
@@ -583,7 +583,142 @@ class EventWindowTest(QtCase):
     def test_the_tray_menu(self):
         window, _ = self.events_window([])
         texts = [action.text() for action in window.tray_menu.actions()]
-        self.assertEqual(texts, ["Open window", "", "&Quit"])
+        self.assertEqual(texts, ["Sync now", "Open window", "", "&Quit"])
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class RequestTest(QtCase):
+    setUp = WindowTest.setUp
+    wait_for = WindowTest.wait_for
+
+    def request_window(self, request, snapshot=None):
+        from PySide6.QtCore import QSettings
+
+        from kp_sync.gui.app import MainWindow
+
+        snapshot = snapshot or model.Snapshot(status(), True)
+        self.reads = 0
+
+        def read():
+            self.reads += 1
+            return snapshot
+
+        window = MainWindow(
+            read,
+            profile="t",
+            settings=QSettings(
+                str(self.root / "gui.ini"), QSettings.Format.IniFormat
+            ),
+            request=request,
+        )
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window._shutdown)
+        self.wait_for(lambda: window.snapshot.status)
+        return window
+
+    def activity(self, window):
+        return EventWindowTest.activity(self, window)
+
+    def test_sync_now_runs_once_and_reports(self):
+        calls = []
+        release = threading.Event()
+
+        def request(command):
+            calls.append(command)
+            release.wait(5)
+            return {"action": "committed", "missing": ["drive:S:1"]}
+
+        window = self.request_window(request)
+        self.assertTrue(window.sync_action.isEnabled())
+        window.sync_action.trigger()
+        self.wait_for(lambda: calls)
+        self.assertFalse(window.sync_action.isEnabled())
+        window.send("sync")
+        reads = self.reads
+        release.set()
+        self.wait_for(lambda: window.sync_action.isEnabled())
+        self.assertEqual(calls, ["sync"])
+        self.assertEqual(
+            self.activity(window),
+            [
+                "Sync now started",
+                "Sync now: committed (not reached: drive:S:1)",
+            ],
+        )
+        self.wait_for(lambda: self.reads > reads)
+
+    def test_a_failed_request_is_reported(self):
+        def request(command):
+            raise RuntimeError("daemon is not running")
+
+        window = self.request_window(request)
+        window.sync_action.trigger()
+        self.wait_for(lambda: len(self.activity(window)) == 2)
+        self.assertEqual(
+            self.activity(window)[1],
+            "Sync now failed: daemon is not running",
+        )
+        self.assertTrue(window.sync_action.isEnabled())
+
+    def test_resolve_only_with_decisions(self):
+        calls = []
+
+        def request(command):
+            calls.append(command)
+            return {"action": "pending", "pending": "review"}
+
+        window = self.request_window(request)
+        self.assertFalse(window.decisions.resolve.isEnabled())
+        waiting = model.Snapshot(
+            status(
+                decisions={"conflict:1": {"reason": "<b>review</b>"}},
+                summary={"pending_decisions": 1},
+            ),
+            True,
+        )
+        window = self.request_window(request, waiting)
+        table = window.decisions.table
+        self.assertEqual(table.item(0, 1).text(), "<b>review</b>")
+        self.assertTrue(window.decisions.resolve.isEnabled())
+        window.decisions.resolve.click()
+        self.wait_for(lambda: len(self.activity(window)) == 2)
+        self.assertEqual(calls, ["resolve"])
+        self.assertEqual(
+            self.activity(window)[1],
+            "Resolve: pending (a decision is waiting)",
+        )
+
+    def test_without_a_daemon_request_nothing_is_offered(self):
+        window = self.request_window(None)
+        self.assertFalse(window.sync_action.isEnabled())
+        window.sync_action.trigger()
+        self.settle(None, 0.1)
+        self.assertEqual(self.activity(window), [])
+
+
+class DaemonRequestTest(Base):
+    @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+    def test_sync_and_resolve_through_a_real_daemon(self):
+        from kp_sync.gui.app import daemon_request
+
+        request = daemon_request(self.config, self.run)
+        with self.real_daemon() as controller:
+            sent = []
+            queue_sync = controller.queue_sync
+
+            def record(request, *args, **kwargs):
+                sent.append((request or {}).get("command", "?"))
+                sent.append((request or {}).get("ui"))
+                return queue_sync(request, *args, **kwargs)
+
+            with patch.object(controller, "queue_sync", record):
+                result = request("resolve")
+                self.assertIn("action", result)
+                result = request("sync")
+                self.assertIn("action", result)
+        # The daemon asks in its own dialogs: never questions over the
+        # socket to this process, which has no terminal.
+        self.assertEqual(sent, ["resolve", "gui", "sync", "gui"])
 
 
 class DaemonEventsTest(Base):
