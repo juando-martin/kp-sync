@@ -52,9 +52,11 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   is the same installation as its caller, and it reads no profile,
   configuration, keyring or socket. The daemon process never imports
   Qt; a crash of the helper is a failed dialog, never a failed daemon.
-- The progress dialog stays the zenity one (`ui/progress.py`) with the
-  `qt` backend until the tray brings a Qt one (G3). The shutdown rescue
-  prompt (`daemon/rescue.py`) also stays zenity until G3.
+- With the `qt` backend the zenity progress dialog (`ui/progress.py`)
+  is still shown (owner, 2026-12-02: switching to `qt` must not remove
+  the waiting feedback), until a Qt one replaces it (G3, or earlier as
+  a `progress` operation of the helper). The shutdown rescue prompt
+  (`daemon/rescue.py`) also stays zenity until G3.
 
 ## Dialog helper protocol
 

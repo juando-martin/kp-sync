@@ -136,7 +136,8 @@ send a request to the daemon, and in time-limited contexts return at once
     other), per-field choice, secrets masked with a show toggle.
     With `[ui].gui = "qt"` (optional, needs the `gui` extra) the
     questions and the review are Qt windows of the hidden
-    `kp-sync gui-dialog` helper; the progress dialog stays zenity. Its
+    `kp-sync gui-dialog` helper; the zenity progress dialog is still
+    shown (owner's decision, see the GUI chapter). Its
     protocol, review window and the rest of the Qt client are in the
     [GUI chapter](gui.md). Without PySide6 each question defers;
   - `none`: never asks.
