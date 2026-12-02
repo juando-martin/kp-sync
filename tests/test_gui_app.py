@@ -225,8 +225,23 @@ class EventTextTest(unittest.TestCase):
                 )
 
 
+def fake_credentials(config):
+    from kp_sync.credentials import CredentialProvider
+    from tests.test_credentials import FakeKeyring
+
+    return CredentialProvider(config, keyring=FakeKeyring())
+
+
 class SnapshotTest(Base):
     """Reading the status never starts a daemon."""
+
+    def read(self):
+        return model.read_snapshot(
+            self.config,
+            self.run,
+            client=self.client(),
+            credentials=fake_credentials(self.config),
+        )
 
     def client(self):
         def refuse():
@@ -235,9 +250,7 @@ class SnapshotTest(Base):
         return Client(self.config, directory=self.run, starter=refuse)
 
     def test_without_a_daemon_the_cached_status(self):
-        snapshot = model.read_snapshot(
-            self.config, self.run, client=self.client()
-        )
+        snapshot = self.read()
         self.assertFalse(snapshot.daemon)
         self.assertIsNone(snapshot.error)
         self.assertIn("copies", snapshot.status)
@@ -250,17 +263,13 @@ class SnapshotTest(Base):
         stale.bind(str(self.run / "control.sock"))
         stale.close()
         os.chmod(self.run / "control.sock", 0o600)
-        snapshot = model.read_snapshot(
-            self.config, self.run, client=self.client()
-        )
+        snapshot = self.read()
         self.assertFalse(snapshot.daemon)
         self.assertIsNone(snapshot.error)
 
     def test_the_running_daemon_answers(self):
         with self.real_daemon():
-            snapshot = model.read_snapshot(
-                self.config, self.run, client=self.client()
-            )
+            snapshot = self.read()
         self.assertTrue(snapshot.daemon)
         self.assertIn("syncing", snapshot.status)
         self.assertIn("leases", snapshot.status)
@@ -268,11 +277,58 @@ class SnapshotTest(Base):
     def test_an_unreadable_status_is_shown_not_raised(self):
         (self.run / "last-sync.json").write_text("[]")
         os.chmod(self.run / "last-sync.json", 0o600)
-        snapshot = model.read_snapshot(
-            self.config, self.run, client=self.client()
-        )
+        snapshot = self.read()
         self.assertIn("cannot read the cached status", snapshot.error)
         self.assertEqual(model.tray_state(snapshot), model.ERROR)
+
+
+class PasswordCachedTest(Base):
+    def test_whether_a_password_is_cached_without_reading_it(self):
+        from unittest.mock import Mock
+
+        credentials = fake_credentials(self.config)
+        keyring = credentials.keyring
+        self.assertFalse(credentials.is_cached())
+        credentials.cache_password("made-up")
+        keyring.read_key = Mock(side_effect=AssertionError("read"))
+        self.assertTrue(credentials.is_cached())
+        snapshot = model.read_snapshot(
+            self.config, self.run, credentials=credentials
+        )
+        self.assertTrue(snapshot.password)
+        credentials.forget()
+        self.assertFalse(credentials.is_cached())
+
+    def test_the_default_profile_sees_the_legacy_key(self):
+        from kp_sync.credentials import LEGACY_DESCRIPTION, CredentialProvider
+        from kp_sync.config import load_config
+        from tests.test_credentials import FakeKeyring
+
+        (self.home / ".config" / "kp-sync" / "config.toml").write_text("")
+        config = load_config(None, environ=dict(os.environ))
+        keyring = FakeKeyring()
+        keyring.value = b"made-up"
+        keyring.description = LEGACY_DESCRIPTION
+        self.assertTrue(
+            CredentialProvider(config, keyring=keyring).is_cached()
+        )
+        self.assertFalse(
+            CredentialProvider(self.config, keyring=keyring).is_cached()
+        )
+
+    def test_an_unusable_keyring_is_unknown(self):
+        from kp_sync.credentials import CredentialError
+
+        credentials = fake_credentials(self.config)
+
+        def broken(*args):
+            raise CredentialError("no keyring")
+
+        credentials.is_cached = broken
+        snapshot = model.read_snapshot(
+            self.config, self.run, credentials=credentials
+        )
+        self.assertIsNone(snapshot.password)
 
 
 class CommandTest(Base):
@@ -301,7 +357,7 @@ class WindowTest(QtCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
-    def window(self, snapshot=None, *, read=None):
+    def window(self, snapshot=None, *, read=None, **options):
         from PySide6.QtCore import QSettings
 
         from kp_sync.gui.app import MainWindow
@@ -311,7 +367,10 @@ class WindowTest(QtCase):
             str(self.root / "gui.ini"), QSettings.Format.IniFormat
         )
         window = MainWindow(
-            read or (lambda: snapshot), profile="t", settings=self.settings
+            read or (lambda: snapshot),
+            profile="t",
+            settings=self.settings,
+            **options,
         )
         self.addCleanup(window.deleteLater)
         window.show()
@@ -429,7 +488,28 @@ class WindowTest(QtCase):
         apply_style(self.app, "light")
         directory = Path(target)
         directory.mkdir(parents=True, exist_ok=True)
-        window = self.window()
+        window = self.window(
+            model.Snapshot(
+                status(
+                    decisions={
+                        "conflict:1a2b": {
+                            "reason": "field conflicts need review"
+                        }
+                    },
+                    summary={
+                        "recorded_copies": 4,
+                        "unfinished_sessions": 0,
+                        "pending_decisions": 1,
+                    },
+                ),
+                True,
+                None,
+                True,
+            ),
+            request=lambda command, **fields: {"action": "done"},
+            forget=lambda: True,
+        )
+        window.drives.table.selectRow(0)
         for line in (
             "Following the daemon",
             "application keepassxc started",
@@ -439,7 +519,15 @@ class WindowTest(QtCase):
         ):
             window.activity.add(line)
         for row, name in enumerate(
-            ("status", "copies", "machines", "decisions", "activity")
+            (
+                "status",
+                "copies",
+                "machines",
+                "drives",
+                "decisions",
+                "password",
+                "activity",
+            )
         ):
             window.categories.setCurrentRow(row)
             self.settle(window)
@@ -583,7 +671,17 @@ class EventWindowTest(QtCase):
     def test_the_tray_menu(self):
         window, _ = self.events_window([])
         texts = [action.text() for action in window.tray_menu.actions()]
-        self.assertEqual(texts, ["Sync now", "Open window", "", "&Quit"])
+        self.assertEqual(
+            texts,
+            [
+                "Sync now",
+                "Open KeePassXC",
+                "Safely remove drive",
+                "Open window",
+                "",
+                "&Quit",
+            ],
+        )
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
@@ -696,6 +794,156 @@ class RequestTest(QtCase):
         self.assertEqual(self.activity(window), [])
 
 
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class DrivesAndPasswordTest(QtCase):
+    setUp = WindowTest.setUp
+    wait_for = WindowTest.wait_for
+    activity = EventWindowTest.activity
+
+    def make(self, snapshot=None, *, forget=None):
+        self.calls = []
+
+        def request(command, **fields):
+            self.calls.append((command, fields))
+            return {"action": "done"}
+
+        window = RequestTest.request_window(
+            self,
+            request,
+            snapshot or model.Snapshot(status(), True, None, True),
+        )
+        window._forget = forget
+        window.update_actions()
+        return window
+
+    def test_drives_list_and_removal_needs_an_attached_selected_drive(self):
+        window = self.make()
+        drives = window.drives
+        names = [row[0] for row in WindowTest.texts(self, drives.table)]
+        self.assertEqual(names, ["<b>blue</b>", "SERIAL2:0000-0002"])
+        self.assertFalse(drives.remove.isEnabled())
+        drives.table.selectRow(0)
+        self.assertTrue(drives.remove.isEnabled())
+        detached = self.make(
+            model.Snapshot(status(leases={}), True, None, True)
+        )
+        detached.drives.table.selectRow(0)
+        self.assertFalse(detached.drives.remove.isEnabled())
+        with patch.object(detached, "confirm_removal", lambda name: True):
+            detached.remove_drive(detached.drives.rows[0])
+        self.settle(None, 0.1)
+        self.assertEqual(self.calls, [])
+
+    def test_removal_is_confirmed_first(self):
+        window = self.make()
+        window.drives.table.selectRow(0)
+        asked = []
+        with patch.object(
+            window, "confirm_removal", lambda name: asked.append(name)
+        ):
+            window.drives.remove.click()
+        self.assertEqual(asked, ["<b>blue</b>"])
+        self.settle(None, 0.1)
+        self.assertEqual(self.calls, [])
+        with patch.object(window, "confirm_removal", lambda name: True):
+            window.drives.remove.click()
+        self.wait_for(lambda: self.calls)
+        self.assertEqual(
+            self.calls, [("eject", {"drive_id": "SERIAL1:0000-0001"})]
+        )
+
+    def test_the_confirmation_defaults_to_no(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        window = self.make()
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            # Enter takes the default button.
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(window.confirm_removal("blue"))
+        self.assertEqual(len(seen), 1)
+        self.assertIn("No", seen[0])
+
+    def test_tray_removal(self):
+        one = self.make(
+            model.Snapshot(
+                status(leases={"drive:SERIAL1:0000-0001": {"kind": "drive"}}),
+                True,
+            )
+        )
+        self.assertTrue(one.remove_action.isEnabled())
+        with patch.object(one, "confirm_removal", lambda name: True):
+            one.remove_action.trigger()
+        self.wait_for(lambda: self.calls)
+        self.assertEqual(self.calls[0][0], "eject")
+        self.calls.clear()
+        two = self.make()
+        with (
+            patch.object(two, "raise_window"),
+            patch.object(two, "confirm_removal", lambda name: True),
+        ):
+            two.remove_action.trigger()
+        self.assertIs(two.stack.currentWidget(), two.drives)
+        self.settle(None, 0.1)
+        self.assertEqual(self.calls, [])
+        none = self.make(model.Snapshot(status(leases={}), True))
+        self.assertFalse(none.remove_action.isEnabled())
+
+    def test_open_keepassxc_raises_or_starts_it(self):
+        window = self.make()
+        window.open_keepassxc.trigger()
+        self.wait_for(lambda: self.calls)
+        self.assertEqual(
+            self.calls, [("run", {"args": [], "interactive": True})]
+        )
+        self.wait_for(lambda: "Open KeePassXC: done" in self.activity(window))
+
+    def test_password_page(self):
+        forgotten = []
+        window = self.make(forget=lambda: forgotten.append(1) or True)
+        page = window.password
+        self.assertEqual(
+            page.state.text(), "A password is cached for this profile."
+        )
+        self.assertTrue(page.forget.isEnabled())
+        page.forget.click()
+        self.assertEqual(forgotten, [1])
+        self.assertIn("Cached passwords forgotten", self.activity(window))
+        none = self.make(
+            model.Snapshot(status(), True, None, False), forget=lambda: False
+        )
+        self.assertEqual(
+            none.password.state.text(),
+            "No password is cached for this profile.",
+        )
+        self.assertFalse(none.password.forget.isEnabled())
+        unknown = self.make(model.Snapshot(status(), True), forget=None)
+        self.assertEqual(
+            unknown.password.state.text(), "The keyring could not be checked."
+        )
+        self.assertFalse(unknown.password.forget.isEnabled())
+
+    def test_a_failed_forget_is_reported(self):
+        def forget():
+            raise RuntimeError("cannot revoke cached password")
+
+        window = self.make(forget=forget)
+        window.password.forget.click()
+        self.assertIn(
+            "Forget failed: cannot revoke cached password",
+            self.activity(window),
+        )
+
+
 class DaemonRequestTest(Base):
     @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
     def test_sync_and_resolve_through_a_real_daemon(self):
@@ -716,6 +964,14 @@ class DaemonRequestTest(Base):
                 self.assertIn("action", result)
                 result = request("sync")
                 self.assertIn("action", result)
+            # Fields reach the daemon: an unknown drive is refused,
+            # with nothing unmounted.
+            from kp_sync.daemon.client import ClientError
+
+            with patch("subprocess.run") as run:
+                with self.assertRaises(ClientError):
+                    request("eject", drive_id="S:0000-0009")
+            run.assert_not_called()
         # The daemon asks in its own dialogs: never questions over the
         # socket to this process, which has no terminal.
         self.assertEqual(sent, ["resolve", "gui", "sync", "gui"])
@@ -748,7 +1004,11 @@ class DaemonEventsTest(Base):
             str(self.root / "gui.ini"), QSettings.Format.IniFormat
         )
         window = app.MainWindow(
-            lambda: model.read_snapshot(self.config, self.run),
+            lambda: model.read_snapshot(
+                self.config,
+                self.run,
+                credentials=fake_credentials(self.config),
+            ),
             profile="t",
             settings=settings,
             subscribe=lambda: Client(

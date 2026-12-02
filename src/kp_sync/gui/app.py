@@ -199,20 +199,20 @@ class Runner(QObject):
         self._lock = threading.Lock()
         self.busy = False
 
-    def start(self, command: str) -> bool:
+    def start(self, command: str, **fields) -> bool:
         with self._lock:
             if self.busy:
                 return False
             self.busy = True
         threading.Thread(
-            target=self._run, args=(command,), daemon=True
+            target=self._run, args=(command, fields), daemon=True
         ).start()
         return True
 
-    def _run(self, command: str) -> None:
+    def _run(self, command: str, fields: dict) -> None:
         result = error = None
         try:
-            result = self._request(command)
+            result = self._request(command, **fields)
         except Exception as exc:  # reported, never fatal to the window
             error = str(exc) or type(exc).__name__
         with self._lock:
@@ -222,7 +222,12 @@ class Runner(QObject):
 
 def result_text(command: str, result, error) -> str:
     """One activity line for a finished request."""
-    name = {"sync": "Sync now", "resolve": "Resolve"}.get(command, command)
+    name = {
+        "sync": "Sync now",
+        "resolve": "Resolve",
+        "run": "Open KeePassXC",
+        "eject": "Safely remove",
+    }.get(command, command)
     if error is not None:
         return tr("{name} failed: {error}").format(name=name, error=error)
     result = result if isinstance(result, dict) else {}
@@ -476,6 +481,112 @@ class DecisionsPage(Page):
         self.table.fill([([key, reason], key) for key, reason in rows])
 
 
+class DrivesPage(Page):
+    title = "Drives"
+
+    def __init__(self):
+        super().__init__()
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "Key drives the history records, and those attached "
+                    "now. Safely remove synchronizes, then unmounts the "
+                    "drive, as kp-sync eject does; nothing is unmounted "
+                    "when the sync leaves a decision or a copy unreached."
+                )
+            )
+        )
+        self.table = Table(
+            [
+                tr("Drive"),
+                tr("Attached"),
+                tr("State"),
+                tr("Last synchronized"),
+            ]
+        )
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.layout_.addWidget(self.table)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.remove = QPushButton(tr("Safely remove"))
+        self.remove.setEnabled(False)
+        row.addWidget(self.remove)
+        self.layout_.addLayout(row)
+        self.rows: list[dict] = []
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        selected = self.selected()
+        self.rows = model.drives(snapshot.status)
+        self.table.fill(
+            [
+                (
+                    [
+                        row.get("name"),
+                        tr("yes") if row.get("attached") else tr("no"),
+                        row.get("state"),
+                        row.get("synchronized_age", ""),
+                    ],
+                    row["identity"],
+                )
+                for row in self.rows
+            ]
+        )
+        for index, row in enumerate(self.rows):
+            if (
+                selected is not None
+                and row["identity"] == selected["identity"]
+            ):
+                self.table.selectRow(index)
+
+    def selected(self) -> dict | None:
+        rows = {index.row() for index in self.table.selectedIndexes()}
+        if len(rows) != 1:
+            return None
+        row = rows.pop()
+        return self.rows[row] if 0 <= row < len(self.rows) else None
+
+    def attached(self) -> list[dict]:
+        return [row for row in self.rows if row.get("attached")]
+
+
+class PasswordPage(Page):
+    title = "Password"
+
+    def __init__(self):
+        super().__init__()
+        self.state = _plain("")
+        self.layout_.addWidget(self.state)
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "The database password is kept in the kernel keyring "
+                    "for a while after it is typed, so synchronizations do "
+                    "not ask again. This window never reads it. Forget "
+                    "removes it and any other copy's password, as kp-sync "
+                    "forget does; the next synchronization that needs it "
+                    "asks again."
+                )
+            )
+        )
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.forget = QPushButton(tr("Forget cached passwords"))
+        row.addWidget(self.forget)
+        self.layout_.addLayout(row)
+        self.layout_.addStretch(1)
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        self.state.setText(
+            {
+                True: tr("A password is cached for this profile."),
+                False: tr("No password is cached for this profile."),
+                None: tr("The keyring could not be checked."),
+            }[snapshot.password]
+        )
+
+
 class ActivityPage(Page):
     title = "Activity"
 
@@ -540,6 +651,7 @@ class MainWindow(QMainWindow):
         settings: QSettings,
         subscribe=None,
         request=None,
+        forget=None,
         tray: bool = True,
     ):
         super().__init__()
@@ -555,11 +667,16 @@ class MainWindow(QMainWindow):
         self.state = model.SYNCED
         self.activity = ActivityPage()
         self.decisions = DecisionsPage()
+        self.drives = DrivesPage()
+        self.password = PasswordPage()
+        self._forget = forget
         self.pages: list[Page] = [
             StatusPage(),
             CopiesPage(),
             MachinesPage(),
+            self.drives,
             self.decisions,
+            self.password,
             self.activity,
         ]
         self.categories = QListWidget()
@@ -607,8 +724,28 @@ class MainWindow(QMainWindow):
         self.runner = Runner(request) if request is not None else None
         if self.runner is not None:
             self.runner.done.connect(self.on_done)
+        self.open_keepassxc = QAction(
+            icon("keepassxc", QStyle.StandardPixmap.SP_DialogOpenButton),
+            tr("Open KeePassXC"),
+            self,
+        )
+        self.open_keepassxc.setToolTip(
+            tr("Synchronize, then start KeePassXC as kp-sync run does")
+        )
+        self.toolbar.addAction(self.open_keepassxc)
+        self.remove_action = QAction(tr("Safely remove drive"), self)
         self.sync_action.triggered.connect(lambda: self.send("sync"))
         self.decisions.resolve.clicked.connect(lambda: self.send("resolve"))
+        # As kp-sync run from a desktop: an open window is raised.
+        self.open_keepassxc.triggered.connect(
+            lambda: self.send("run", args=[], interactive=True)
+        )
+        self.drives.remove.clicked.connect(
+            lambda: self.remove_drive(self.drives.selected())
+        )
+        self.drives.table.itemSelectionChanged.connect(self.update_actions)
+        self.remove_action.triggered.connect(self.remove_from_tray)
+        self.password.forget.clicked.connect(self.forget_passwords)
 
         self.reader = Reader(read)
         self.reader.done.connect(self.show_snapshot)
@@ -648,6 +785,8 @@ class MainWindow(QMainWindow):
         tray = QSystemTrayIcon(self)
         menu = QMenu(self)
         menu.addAction(self.sync_action)
+        menu.addAction(self.open_keepassxc)
+        menu.addAction(self.remove_action)
         self.open_action = menu.addAction(tr("Open window"))
         self.open_action.triggered.connect(self.raise_window)
         menu.addSeparator()
@@ -674,18 +813,82 @@ class MainWindow(QMainWindow):
     def update_actions(self) -> None:
         idle = self.runner is not None and not self.runner.busy
         self.sync_action.setEnabled(idle)
+        self.open_keepassxc.setEnabled(idle)
         self.decisions.resolve.setEnabled(idle and self.decisions.count > 0)
+        selected = self.drives.selected()
+        self.drives.remove.setEnabled(
+            idle and selected is not None and bool(selected.get("attached"))
+        )
+        self.remove_action.setEnabled(idle and bool(self.drives.attached()))
+        self.password.forget.setEnabled(
+            self._forget is not None and self.snapshot.password is not False
+        )
 
-    def send(self, command: str) -> None:
-        """Send ``sync`` or ``resolve`` to the daemon, in a thread."""
-        if self.runner is None or not self.runner.start(command):
+    def send(self, command: str, **fields) -> None:
+        """Send a request to the daemon, in a thread, one at a time."""
+        if self.runner is None or not self.runner.start(command, **fields):
             return
         self.update_actions()
         self.activity.add(
-            tr("Sync now started")
-            if command == "sync"
-            else tr("Resolving the pending decisions")
+            {
+                "sync": tr("Sync now started"),
+                "resolve": tr("Resolving the pending decisions"),
+                "run": tr("Opening KeePassXC"),
+                "eject": tr("Safely removing a drive"),
+            }.get(command, command)
         )
+
+    def confirm_removal(self, name: str) -> bool:
+        """Ask before removing a drive; No is the default."""
+        from PySide6.QtWidgets import QMessageBox
+
+        answer = QMessageBox.question(
+            self,
+            tr("Safely remove drive"),
+            tr(
+                "Synchronize, then unmount {name}? If the sync leaves a "
+                "decision or an unreached copy, nothing is unmounted. "
+                "Removing the last key drive also does what unplugging "
+                "it does (kp-sync eject)."
+            ).format(name=name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def remove_drive(self, row: dict | None) -> None:
+        if row is None or not row.get("attached"):
+            return
+        if not self.confirm_removal(str(row.get("name"))):
+            return
+        self.send(
+            "eject", drive_id=str(row["identity"]).removeprefix("drive:")
+        )
+
+    def remove_from_tray(self) -> None:
+        attached = self.drives.attached()
+        if len(attached) == 1:
+            self.remove_drive(attached[0])
+        else:
+            self.categories.setCurrentRow(self.pages.index(self.drives))
+            self.raise_window()
+
+    def forget_passwords(self) -> None:
+        if self._forget is None:
+            return
+        try:
+            forgotten = self._forget()
+        except Exception as exc:  # reported, never fatal to the window
+            text = tr("Forget failed: {error}").format(error=exc)
+        else:
+            text = (
+                tr("Cached passwords forgotten")
+                if forgotten
+                else tr("No cached password")
+            )
+        self.activity.add(text)
+        self.statusBar().showMessage(text, 10_000)
+        self.reader.request()
 
     def on_done(self, command: str, result, error) -> None:
         text = result_text(command, result, error)
@@ -839,9 +1042,9 @@ def daemon_request(config, run_directory):
     """
     from kp_sync.daemon.client import Client
 
-    def request(command):
+    def request(command, **fields):
         return Client(config, directory=run_directory).request(
-            command, wait=True, ui="gui"
+            command, wait=True, ui="gui", **fields
         )
 
     return request
@@ -878,6 +1081,7 @@ def run(config, run_directory) -> int:
         return 1
     try:
         settings = QSettings(str(settings_path()), QSettings.Format.IniFormat)
+        from kp_sync.credentials import CredentialProvider
         from kp_sync.daemon.client import Client
 
         window = MainWindow(
@@ -889,6 +1093,7 @@ def run(config, run_directory) -> int:
                 config, directory=run_directory
             ).subscribe(),
             request=daemon_request(config, run_directory),
+            forget=CredentialProvider(config).forget_all,
         )
         instance.listen(window.raise_window)
         if window.tray is not None and QSystemTrayIcon.isSystemTrayAvailable():

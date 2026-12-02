@@ -175,10 +175,11 @@ decisions (resolve, using G1's dialogs); Activity (events from G2).
 Progress (branch `gui-g3-main-window`, from G2's): `kp-sync gui` with
 one instance per profile, the window (category list, toolbar,
 `gui.ini`), the Qt-free snapshot model, the Status, Copies, Machines,
-Pending decisions (Resolve now) and Activity pages (daemon events),
-Sync now, the tray icon with its state. Next: Drives with safe removal
-(daemon `eject`), Password cache, Open KeePassXC, the Qt rescue
-prompt.
+Drives (Safely remove = daemon `eject`, confirmed), Pending decisions
+(Resolve now), Password (cached or not, Forget) and Activity pages
+(daemon events), Sync now, Open KeePassXC, the tray icon with its
+state and menu. Left: the Qt rescue prompt, the desktop entry
+(installed only on request), the owner's look on a real display.
 
 ### G4. Wizards
 

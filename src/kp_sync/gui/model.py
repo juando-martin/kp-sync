@@ -43,15 +43,23 @@ class Snapshot:
             not be read.
         daemon: Whether the answer came from a running daemon.
         error: Why the status could not be read, if it could not.
+        password: Whether the profile's password is cached in the
+            kernel keyring (None: unknown); the password itself is
+            never read.
     """
 
     status: dict[str, Any]
     daemon: bool
     error: str | None = None
+    password: bool | None = None
 
 
 def read_snapshot(
-    config: Config, run_directory: str | Path, *, client=None
+    config: Config,
+    run_directory: str | Path,
+    *,
+    client=None,
+    credentials=None,
 ) -> Snapshot:
     """Read the status as ``kp-sync status --json`` does.
 
@@ -61,14 +69,31 @@ def read_snapshot(
         client: The daemon client to ask (tests pass one); by default
             a ``Client`` for ``run_directory``. It is never allowed to
             start a daemon.
+        credentials: The ``CredentialProvider`` to ask whether a
+            password is cached (tests pass one with a fake keyring).
 
     Returns:
         The daemon's answer when it runs, else the cached status.
     """
+    from dataclasses import replace
+
+    snapshot = _read_status(config, Path(run_directory), client)
+    return replace(snapshot, password=_password_cached(config, credentials))
+
+
+def _password_cached(config: Config, credentials) -> bool | None:
+    from kp_sync.credentials import CredentialError, CredentialProvider
+
+    try:
+        return (credentials or CredentialProvider(config)).is_cached()
+    except (CredentialError, OSError, ImportError):
+        return None
+
+
+def _read_status(config: Config, directory: Path, client) -> Snapshot:
     from kp_sync.daemon.client import Client, ClientError, DaemonUnavailable
     from kp_sync.daemon.protocol import ProtocolError
 
-    directory = Path(run_directory)
     if (directory / "control.sock").exists():
         try:
             asked = client or Client(config, directory=directory)

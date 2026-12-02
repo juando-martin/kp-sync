@@ -294,6 +294,29 @@ class CredentialProvider:
             ) from exc
         return True
 
+    def is_cached(self) -> bool:
+        """Whether this profile's password is cached; never reads it.
+
+        Only searches the keyring (for the default profile, the legacy
+        key too); the key's value is not read.
+        """
+        backend = self._backend()
+        link_user_keyring(backend)
+        descriptions = [self._description()]
+        if self.config.profile is None:
+            descriptions.append(LEGACY_DESCRIPTION)
+        for description in descriptions:
+            try:
+                backend.search(KEY_SPEC_USER_KEYRING, description)
+            except OSError as exc:
+                if _missing_key(exc):
+                    continue
+                raise CredentialError(
+                    f"cannot search the user keyring: {exc}"
+                ) from exc
+            return True
+        return False
+
     def forget(self) -> bool:
         """Revoke this profile's database password."""
         backend = self._backend()

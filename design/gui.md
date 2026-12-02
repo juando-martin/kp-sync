@@ -73,6 +73,18 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   itself; nothing secret passes through the GUI process, and it never
   answers questions over the socket (it has no terminal). The result
   or error goes to the Activity page and the status bar.
+- **Open KeePassXC** (toolbar, tray) sends `run` with `interactive`
+  (an open window is raised), as `kp-sync run` from a desktop does.
+  **Safely remove** on the Drives page (an attached, selected drive)
+  and **Safely remove drive** in the tray (only with exactly one drive
+  attached; otherwise it opens the Drives page) send `eject` with the
+  drive's ID after a confirmation whose default is **No**; the daemon's
+  refusals (a pending decision, an unreached copy) are reported and
+  nothing is unmounted.
+- The Password page shows whether the profile's password is cached
+  (`CredentialProvider.is_cached`: a keyring search, the key is never
+  read) and **Forget cached passwords** runs `forget_all` in the GUI
+  process, as `kp-sync forget` does.
 - `kp-sync gui-dialog` (hidden from help) is a short helper the daemon,
   or an in-process command, runs for **one** question, as it runs zenity
   today: one JSON request on stdin, one JSON answer on stdout, exit. It

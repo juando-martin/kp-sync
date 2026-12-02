@@ -422,7 +422,8 @@ ask to pair again.
 Open the profile's main window (needs the
 .B gui
 extra, PySide6): a list of pages on the left (status, copies,
-machines, pending decisions, activity) showing the same cached state as
+machines, drives, pending decisions, password, activity) showing the
+same cached state as
 .BR status ,
 read again every ten seconds, on
 .B Refresh
@@ -441,8 +442,23 @@ in its menu ends the GUI.
 and
 .B resolve
 to the daemon, starting it if needed, as these commands do; its
-questions come in its own dialogs, and closing one defers it. Apart
-from these buttons it never starts the daemon or contacts an endpoint. One window per profile: starting it again shows
+questions come in its own dialogs, and closing one defers it.
+.B Open KeePassXC
+sends
+.B run
+(an open window is raised), and
+.B Safely remove
+(drives page; in the tray menu with one drive attached) sends
+.B eject
+for the selected drive after asking, with
+.B No
+as the default answer.
+.B Forget cached passwords
+on the password page does what
+.B forget
+does; the page shows whether a password is cached without reading it.
+Apart from these buttons it never starts the daemon or contacts an
+endpoint. One window per profile: starting it again shows
 the open one. Its size and
 last page are kept in
 .IR $XDG_CONFIG_HOME/kp\-sync/gui.ini .
