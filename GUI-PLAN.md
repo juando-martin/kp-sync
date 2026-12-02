@@ -26,10 +26,16 @@ Update it as phases finish: delete what is done, keep what is left.
   one, and the zenity/kdialog questions by Qt dialogs, for one look.
 - **Scope:** everything the CLI does, plus wizards for a new database,
   a new key drive and SSH sessions (feature list below).
+- **Order (owner, 2026-12-02):** this plan's phases as written, G0 and
+  G1 before the module reviews in REVIEW.md (they touch neither the
+  daemon nor the engine); the reviews follow. `tomlkit` is approved as
+  a `gui` extra dependency. G1 may be built on G0's branch while G0 is
+  unmerged. Icons from the installed KeePassXC at run time.
 
 ## Rules for these phases
 
-1. One phase at a time, on its own branch from `main` (`gui-gN-…`).
+1. One phase at a time, on its own branch from `main` (`gui-gN-…`),
+   or from the previous phase's branch while that one is unmerged.
    Never merge, push or tag; the owner merges.
 2. Read first: `DESIGN.md`, the interaction chapter (user interaction,
    credentials), the lifecycle chapter (daemon, leases), the commands
@@ -79,13 +85,13 @@ Update it as phases finish: delete what is done, keep what is left.
 
 ## Prerequisites (owner)
 
-- PySide6 for development: either `python -m pip install
-  PySide6-Essentials` in the development environment, or the
+- PySide6 for development: `PySide6-Essentials` in the development
+  environment (done on the development machine, 6.12.1), or the
   distribution's `python3-pyside6.qtwidgets` and friends (then the
   environment must see system site-packages). G0 and G2 need neither.
-- `tomlkit` (comment-preserving TOML writing) as part of the `gui`
-  extra: approve it as a dependency in G2.
-- Approval of this plan's order; then approval at each "Owner gate".
+- `tomlkit` (comment-preserving TOML writing) for the `gui` extra:
+  approved; installed on the development machine (0.13.2).
+- Plan order: approved. Still the owner's: each "Owner gate".
 
 ## Phases
 
@@ -214,7 +220,7 @@ installed.
 
 | Decision | Default until the owner decides |
 |---|---|
-| Icons: KeePassXC's installed ones at run time, or bundled copies | Run time from the installed KeePassXC, falling back to Qt's standard icons; bundling only after a per-file licence check |
+| Icons | Decided: run time from the installed KeePassXC, falling back to Qt's standard icons; bundling only after a per-file licence check |
 | Review payload with secret values to the helper | On its stdin pipe, as passwords come back on stdout today |
 | `[ui].gui` default | `zenity` until G1b |
 | Database creation in G4 | Open KeePassXC; no password handling of ours |

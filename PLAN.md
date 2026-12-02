@@ -307,12 +307,19 @@ join this list as one line and wait their turn.
     action only outside; `hash` in all four replies used). Not live: no
     pairing with a real KeePassXC yet.
 
-23. **Qt GUI client.** Proposed 2026-12-02, not approved for
-    implementation; not yet placed in the order of work. Architecture
+23. **Qt GUI client.** Proposed 2026-12-02; phase order approved the
+    same day, G0 and G1 next, before the module reviews. Architecture
     and toolkit chosen by the owner (a PySide6 client using the daemon
     socket and the in-process commands; KeePassXC's look); the Qt
     conflict review replaces the tkinter one. Route, decisions and
     phases G0-G6 in [GUI-PLAN.md](GUI-PLAN.md). Large.
+
+24. **Release tool: an idle daemon exit is not a test failure.**
+    Proposed 2026-12-02. `releases.py test` compares the daemon before
+    and after and reports FAIL when an on-demand daemon exited on
+    `idle_exit` during the suite (seen on `beta` with 0.10.0; journal:
+    normal exit). Accept active→inactive without a failed result;
+    still fail on a restart (new PID) or a failed unit. Small.
 
 ## Deferred and supervised work
 
