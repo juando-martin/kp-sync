@@ -332,7 +332,9 @@ join this list as one line and wait their turn.
     window) released in 0.11.0.
     G2 done on `gui-g2-groundwork` (from `main`): restart when idle,
     validated configuration writing, daemon events, `--json` outputs.
-    G3 in progress on `gui-g3-main-window` (from G2's).
+    G2 and G3 merged 2026-12-02 (unreleased): the groundwork and
+    `kp-sync gui` (pages, tray, actions, Qt rescue question). G1c on
+    `gui-g1c-drop-tk` (owner, 2026-12-02): the tkinter review removed.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released

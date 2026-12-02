@@ -26,6 +26,13 @@ hold the details; design decisions live in the `design/` chapters.
   unsynchronized copy to a pendrive is a Qt window too (zenity's if the
   Qt one cannot be shown).
 
+### Changed
+
+- The conflict review with zenity, kdialog or a custom `[ui].gui`
+  command is the Qt review window; the tkinter window is gone. Without
+  the `gui` extra (PySide6) a desktop review is deferred: run
+  `kp-sync resolve` in a terminal to review there.
+
 ## 0.11.0 (2026-12-02)
 
 ### Added

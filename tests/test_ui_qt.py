@@ -197,6 +197,81 @@ def _gone(pid, seconds):
     return False
 
 
+class OtherBackendsReviewTest(unittest.TestCase):
+    """zenity, kdialog and custom commands review in the Qt window."""
+
+    setUp = QtBackendTest.setUp
+    stub = QtBackendTest.stub
+    recorded = QtBackendTest.recorded
+
+    def backends(self):
+        from kp_sync.ui.gui import CustomCommandUI, KDialogUI, ZenityUI
+
+        return (
+            ZenityUI(timeout=30),
+            KDialogUI(timeout=30),
+            CustomCommandUI(["made-up-command"], timeout=30),
+        )
+
+    def test_the_review_is_the_helpers_window(self):
+        command = self.stub("""
+            print(json.dumps({c["id"]: "other" for c in request["conflicts"]}))
+            """)
+        conflicts = [dict(CONFLICTS[0], other=SECRET), *CONFLICTS[1:]]
+        for ui in self.backends():
+            with self.subTest(backend=type(ui).__name__):
+                with patch("kp_sync.ui.qt.helper_command", lambda: command):
+                    answer = ui.review(conflicts)
+                self.assertEqual(set(answer.values()), {"other"})
+                record = self.recorded()
+                request = json.loads(record["request"])
+                self.assertEqual(request["operation"], "review")
+                self.assertEqual(request["timeout"], 30)
+                self.assertIn(SECRET, record["request"])
+                self.assertNotIn(SECRET, json.dumps(record["argv"]))
+
+    def test_without_pyside6_the_review_defers(self):
+        real = importlib.util.find_spec
+
+        def find_spec(name, *args, **kwargs):
+            if name == "PySide6":
+                return None
+            return real(name, *args, **kwargs)
+
+        for ui in self.backends():
+            with self.subTest(backend=type(ui).__name__):
+                with (
+                    patch("importlib.util.find_spec", find_spec),
+                    patch(
+                        "kp_sync.ui.qt.helper_command",
+                        lambda: self.fail("no helper without PySide6"),
+                    ),
+                    patch("subprocess.run") as run,
+                    self.assertRaises(UIUnavailable) as raised,
+                ):
+                    ui.review(CONFLICTS)
+                run.assert_not_called()
+                self.assertIn("kp-sync resolve", str(raised.exception))
+
+    def test_tkinter_is_never_imported(self):
+        import builtins
+
+        real = builtins.__import__
+
+        def guarded(name, *args, **kwargs):
+            if name.split(".")[0] == "tkinter":
+                raise AssertionError("tkinter imported")
+            return real(name, *args, **kwargs)
+
+        command = self.stub("print('null')")
+        with (
+            patch("builtins.__import__", guarded),
+            patch("kp_sync.ui.qt.helper_command", lambda: command),
+        ):
+            for ui in self.backends():
+                self.assertIsNone(ui.review(CONFLICTS))
+
+
 class RescuePromptTest(unittest.TestCase):
     """The shutdown rescue question with the Qt dialogs."""
 
@@ -528,8 +603,8 @@ class DaemonQtPathTest(unittest.TestCase):
         with (
             patch.dict(os.environ, {"DISPLAY": ":kp-sync-test"}),
             patch("kp_sync.daemon.server.SyncProgress") as progress,
-            # No tkinter review: no window, even on a fake display.
-            patch("kp_sync.ui.gui._TkReviewMixin.review", return_value=None),
+            # No review window, even on a fake display.
+            patch("kp_sync.ui.gui._QtReviewMixin.review", return_value=None),
         ):
             # PySide6 is reported present except in the last row; the
             # patch reaches the backend's own check too.

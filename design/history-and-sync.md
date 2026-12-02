@@ -916,7 +916,7 @@ history that the old content is wanted.
   for a limited time unless marked "keep forever".
 - **`--merge`** (default): a 2-way merge from the old copy into the current
   version in the conflict review window (`kdbx-merge-review` semantics,
-  tkinter or terminal): entries missing from the current version
+  Qt or terminal): entries missing from the current version
   (including deleted ones) and entries that differ are listed, and the
   user picks what to bring back, field by field. Nothing is removed from
   the current version. Recovered entries get a new modification time, so

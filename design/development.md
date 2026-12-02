@@ -163,7 +163,7 @@
    merge-base, endpoints (`file`, `command`), drive instances, hashing,
    classification, verify, promote, backups, lock, logging.
 2. UI layer (`tty`, `gui`, `none`), 3-way merge engine
-   (`kp_sync/merge.py`), conflict review (tkinter and terminal), keyring-cached credentials,
+   (`kp_sync/merge.py`), conflict review (Qt and terminal; tkinter until G1c), keyring-cached credentials,
    content hash, unknown-copy check, foreign-change check, `pending.json`,
    `resolve`.
 3. `rclone` endpoint with probe; baseline stores (cloud, pendrive replicas,

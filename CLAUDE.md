@@ -296,7 +296,8 @@ architecture chapter).
   `DESIGN.md`. `qt` (optional `gui` extra) runs the hidden
   `kp-sync gui-dialog` helper with that protocol plus `warn`/`review`
   (`design/gui.md`); the daemon never imports Qt. The other backends'
-  field-conflict review uses tkinter. Each
+  field-conflict review is the same Qt window (deferred without
+  PySide6; tkinter is not used). Each
   decision has a safe answer (defer, overwrite nothing); undecidable now
   means `pending.json`, retried by the daemon or `kp-sync resolve`. udevmon
   hook requests return without waiting for the sync. `access-op` waits for

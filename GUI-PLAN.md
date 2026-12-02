@@ -23,8 +23,8 @@ Update it as phases finish: delete what is done, keep what is left.
 - **Look:** like KeePassXC: Fusion style with a light/dark palette
   following KeePassXC's own setting, its layout (category list on the
   left, a page per category, toolbar, form dialogs), its icons.
-- **Conflict review:** the tkinter window is to be replaced by a Qt
-  one, and the zenity/kdialog questions by Qt dialogs, for one look.
+- **Conflict review:** the Qt window replaced the tkinter one (G1c);
+  the zenity/kdialog questions stay for those backends.
 - **Scope:** everything the CLI does, plus wizards for a new database,
   a new key drive and SSH sessions (feature list below).
 - **Order (owner, 2026-12-02):** this plan's phases as written, G0 and
@@ -126,62 +126,28 @@ action icons fall back to the theme's or Qt's own. Rows name entries
 by title, short ID and group path (merge labels, owner 2026-12-02).
 
 G1b and G1d (released in 0.11.0): the default `[ui].gui` is `auto`,
-`qt` when PySide6 is installed and zenity otherwise, the Tk review
-staying only as the fallback without PySide6; the waiting window is
-the helper's Qt `progress` window with `qt`. G1c (owner decision): remove `_TkReviewMixin`
-once the Qt review has been used for real; without PySide6 the review
-then defers (the TTY review and `resolve` remain).
+`qt` when PySide6 is installed and zenity otherwise; the waiting
+window is the helper's Qt `progress` window with `qt`. G1c (owner,
+2026-12-02, on branch `gui-g1c-drop-tk`): the tkinter review is gone;
+zenity, kdialog and custom commands review in the Qt window, and
+without PySide6 the review defers (the TTY review and `resolve`
+remain).
 
-### G2. Groundwork for the main window (no Qt)
+### G2. Groundwork for the main window (done, merged)
 
-Each item is small, separately useful, and its own commit:
-1. Done on branch `gui-g2-groundwork` ("JSON output" in the commands
-   chapter; cleanup and repair-history already printed JSON):
-   `--json` output for the in-process commands the GUI will show
-   (`status --json` exists; add `history`, `doctor`,
-   `cleanup`/`repair-history` previews, `drive-setup`/`drive-retire`
-   previews; sessions are listed by `status`). Stable keys, documented
-   in the commands chapter; no secrets.
-2. Done on branch `gui-g2-groundwork` ("Events" in the lifecycle
-   chapter; an added request, not a new version, since the protocol
-   has no minor version and an old daemon refuses it clearly). Planned
-   as: daemon events, a `subscribe` request on the control socket (new
-   protocol minor version, the 1 MiB line limit kept) streaming sync
-   start/progress/result, lease changes and pending-decision changes;
-   events carry no database content. The client side is a reusable
-   generator in `daemon/client.py`.
-3. Done on branch `gui-g2-groundwork`: configuration writing,
-   `config_edit.py` using `tomlkit` (only in the
-   `gui` extra; imported lazily), preserving comments; every write
-   validated by loading the result with `load_config` before an atomic
-   replace; a refusal leaves the file unchanged.
-4. Done on branch `gui-g2-groundwork` (first, being the smallest):
-   `daemon_restart.py`, the restart-when-idle rule of the chapter's
-   "Configuration changes and the running daemon"; the daemon's
-   `status` gains `syncing`. No `reload` request.
+`daemon_restart.py` (restart when idle; `status` has `syncing`),
+`config_edit.py` (validated, comment-preserving writes), the daemon's
+`subscribe` events, `--json` for `history`, `doctor` and the drive
+previews. Details in the GUI, lifecycle and commands chapters.
 
-### G3. Main window and tray
+### G3. Main window and tray (done, merged)
 
-`kp-sync gui`: tray icon with state (synced, syncing, unsynced hub,
-decision waiting, offline, error) and menu (Sync now, Open KeePassXC
-through `kp-sync run`, Safely remove drive, Open window, Quit GUI).
-Pages: Status; Copies (every physical copy, its version, last seen,
-classification); Machines (hubs from the shared history); Pending
-decisions (resolve, using G1's dialogs); Activity (events from G2).
-(The Qt progress window came early, in G1d.) Desktop entry `kp-sync-gui.desktop`, installed only on request
-(never by tests for the test profile; see the local notes on
-`--desktop`).
-
-Progress (branch `gui-g3-main-window`, from G2's): `kp-sync gui` with
-one instance per profile, the window (category list, toolbar,
-`gui.ini`), the Qt-free snapshot model, the Status, Copies, Machines,
-Drives (Safely remove = daemon `eject`, confirmed), Pending decisions
-(Resolve now), Password (cached or not, Forget) and Activity pages
-(daemon events), Sync now, Open KeePassXC, the tray icon with its
-state and menu, the Qt shutdown rescue question (zenity as its
-fallback), and the menu entry template `examples/kp-sync-gui.desktop`
-(copied by hand; nothing installs it). Left: the owner's look on a
-real display (owner gate).
+`kp-sync gui`: one window per profile; Status, Copies, Machines,
+Drives (Safely remove = `eject`, confirmed), Pending decisions
+(Resolve now), Password (Forget) and Activity pages; tray with state
+and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
+`examples/kp-sync-gui.desktop` (copied by hand). Merged by the owner
+2026-12-02. Details in the GUI chapter's "Process model".
 
 ### G4. Wizards
 

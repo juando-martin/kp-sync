@@ -132,10 +132,14 @@ send a request to the daemon, and in time-limited contexts return at once
     Passwords are read only from the dialog's stdout pipe, never from argv.
     The delayed progress dialog is zenity's with `zenity` (and with `qt`
     without PySide6), the Qt helper's with `qt`, and not shown with the
-    others (see the GUI chapter). Conflict review is a dedicated tkinter
-    window (Python standard library) for the other GUI backends:
-    one list of conflicting entries, fields side by side (base / hub /
-    other), per-field choice, secrets masked with a show toggle.
+    others (see the GUI chapter). Conflict review is the Qt review
+    window of the GUI chapter with every GUI backend (the helper's
+    `review`): one list of conflicting entries, fields side by side
+    (base / hub / other), per-field choice, secrets masked with a show
+    toggle. Without PySide6 (the `gui` extra) a desktop review is
+    unavailable and the decision is deferred; `kp-sync resolve` in a
+    terminal reviews there (owner, 2026-12-02: the tkinter window was
+    removed, G1c).
     With `[ui].gui = "qt"` (or `auto` with the `gui` extra) the
     questions and the review are Qt windows of the hidden
     `kp-sync gui-dialog` helper, and so is the progress dialog (still

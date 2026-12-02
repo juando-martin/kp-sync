@@ -11,13 +11,13 @@ from kp_sync.log import logged
 from kp_sync.ui.base import UI, UIUnavailable
 
 
-class _TkReviewMixin:
-    """Shared conflict review window for GUI backends."""
+class _QtReviewMixin:
+    """Conflict review for the other desktop backends: the Qt window."""
 
     def review(
         self, conflicts: list[dict[str, object]]
     ) -> dict[str, str] | None:
-        """Show merge choices with secrets masked by default.
+        """Show the Qt review window (the ``gui-dialog`` helper).
 
         Args:
             conflicts: Conflict IDs, labels, and side values.
@@ -26,115 +26,20 @@ class _TkReviewMixin:
             Mapping from conflict ID to side, or ``None`` if deferred.
 
         Raises:
-            UIUnavailable: If tkinter or a display is unavailable.
+            UIUnavailable: Without PySide6 (the gui extra), or when the
+                helper fails; the decision is then deferred.
         """
-        try:
-            import tkinter as tk
-            from tkinter import ttk
-        except ImportError as exc:
-            raise UIUnavailable(
-                "tkinter is unavailable for conflict review"
-            ) from exc
+        import importlib.util
 
-        result: dict[str, str] | None = None
-        try:
-            root = tk.Tk()
-        except tk.TclError as exc:
+        if importlib.util.find_spec("PySide6") is None:
             raise UIUnavailable(
-                "display unavailable for conflict review"
-            ) from exc
-        root.title("KeePass sync conflicts")
-        root.geometry("800x500")
-        frame = ttk.Frame(root, padding=12)
-        frame.pack(fill="both", expand=True)
-        columns = ("label", "base", "hub", "other", "choice")
-        tree = ttk.Treeview(frame, columns=columns, show="headings")
-        for column, label in (
-            ("label", "Field"),
-            ("base", "Base"),
-            ("hub", "Hub"),
-            ("other", "Other"),
-            ("choice", "Keep"),
-        ):
-            tree.heading(column, text=label)
-            tree.column(column, width=150)
-        tree.pack(fill="both", expand=True)
-        choices: dict[str, str] = {}
-        secret_values: dict[str, tuple[str, str, str]] = {}
-        for conflict in conflicts:
-            key = str(conflict["id"])
-            secret = bool(conflict.get("secret"))
-            values = [
-                str(conflict.get(side, ""))
-                for side in ("base", "hub", "other")
-            ]
-            if secret:
-                secret_values[key] = tuple(values)
-                values = ["[hidden]" if value else "" for value in values]
-            choices[key] = "hub"
-            tree.insert(
-                "",
-                "end",
-                iid=key,
-                values=(str(conflict["label"]), *values, choices[key]),
+                "the conflict review window needs PySide6 (the gui extra, "
+                "pip install 'kp-sync[gui]'); kp-sync resolve in a "
+                "terminal reviews there instead"
             )
+        from kp_sync.ui.qt import QtUI
 
-        def cycle_choice(event: tk.Event) -> None:
-            row = tree.identify_row(event.y)
-            column = tree.identify_column(event.x)
-            if row and column == "#5":
-                choices[row] = {
-                    "hub": "other",
-                    "other": "base",
-                    "base": "hub",
-                }[choices[row]]
-                values = list(tree.item(row, "values"))
-                values[-1] = choices[row]
-                tree.item(row, values=values)
-
-        tree.bind("<Double-1>", cycle_choice)
-
-        show_secrets = tk.BooleanVar(value=False)
-
-        def toggle_secrets() -> None:
-            for key, values in secret_values.items():
-                visible = (
-                    list(values)
-                    if show_secrets.get()
-                    else ["[hidden]" if value else "" for value in values]
-                )
-                row = list(tree.item(key, "values"))
-                row[1:4] = visible
-                tree.item(key, values=row)
-
-        def finish() -> None:
-            nonlocal result
-            result = dict(choices)
-            root.destroy()
-
-        def defer() -> None:
-            root.destroy()
-
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", pady=(10, 0))
-        ttk.Label(
-            buttons,
-            text="Double-click the Keep column to cycle hub / other / base.",
-        ).pack(side="left")
-        ttk.Checkbutton(
-            buttons,
-            text="Show secrets",
-            variable=show_secrets,
-            command=toggle_secrets,
-        ).pack(side="left", padx=8)
-        ttk.Button(buttons, text="Apply choices", command=finish).pack(
-            side="left", padx=8
-        )
-        ttk.Button(buttons, text="Defer", command=defer).pack(side="right")
-        root.protocol("WM_DELETE_WINDOW", defer)
-        root.after(self.timeout * 1000, defer)
-        root.mainloop()
-        return result
+        return QtUI(timeout=self.timeout).review(conflicts)
 
 
 def _run_dialog(
@@ -163,8 +68,8 @@ def _run_dialog(
         ) from exc
 
 
-class ZenityUI(_TkReviewMixin, UI):
-    """Desktop backend using Zenity and tkinter conflict review."""
+class ZenityUI(_QtReviewMixin, UI):
+    """Desktop backend using Zenity, with the Qt conflict review."""
 
     def __init__(self, *, timeout: int = 600) -> None:
         """Set the maximum duration for each dialog."""
@@ -239,8 +144,8 @@ class ZenityUI(_TkReviewMixin, UI):
         return Path(output) if output else None
 
 
-class KDialogUI(_TkReviewMixin, UI):
-    """Desktop backend using KDialog and tkinter conflict review."""
+class KDialogUI(_QtReviewMixin, UI):
+    """Desktop backend using KDialog, with the Qt conflict review."""
 
     def __init__(self, *, timeout: int = 600) -> None:
         """Set the maximum duration for each dialog."""
@@ -316,7 +221,7 @@ class KDialogUI(_TkReviewMixin, UI):
         return Path(output) if output else None
 
 
-class CustomCommandUI(_TkReviewMixin, UI):
+class CustomCommandUI(_QtReviewMixin, UI):
     """Desktop backend using the configured JSON command protocol.
 
     Receives one JSON request on stdin. Passwords return through stdout,

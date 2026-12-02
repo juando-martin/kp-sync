@@ -35,8 +35,10 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   questions and the conflict review are Qt windows shown by the dialog
   helper. The default `auto` (G1b) is `qt` when PySide6 is installed
   (found without importing Qt, at each question) and zenity otherwise;
-  an explicit backend is kept. The tkinter review stays as the review
-  of the other backends until G1c.
+  an explicit backend is kept. The other backends review in the same
+  Qt window (G1c, owner 2026-12-02: the tkinter window is removed);
+  without PySide6 the review defers, and `kp-sync resolve` in a
+  terminal reviews there.
 - **English only**, with strings wrapped for Qt Linguist (`tr()`), so a
   translation needs no code change.
 
@@ -159,13 +161,13 @@ engine turns into a deferral.
 
 ## Conflict review window
 
-Parity with the tkinter window first, KeePassXC's look:
+KeePassXC's look (it replaced the former tkinter window, G1c):
 
 - One row per conflicting field, grouped under its entry or group
   (`where`; a conflict with only a `label` is split at its first `: `),
   named by `field`, with base, hub and other side by
   side and one radio-button group per row (`Hub`, `Other`, `Base`).
-  The default choice is `hub`, as in the tkinter window.
+  The default choice is `hub`.
 - Buttons to choose one side for every row, **Apply** and **Defer**.
   Everything is reachable by keyboard (Tab, arrows, Space); Apply is not
   the default button, so Enter never applies by accident.

@@ -537,8 +537,11 @@ writes a JSON answer on standard output.
 .RE
 .IP
 On the desktop, the field-by-field conflict review is a Qt window with
-.BR qt ,
-and a built-in tkinter window with every other backend. Protected
+every backend; it needs the
+.B gui
+extra (PySide6). Without it the review is deferred: run
+.B kp\-sync resolve
+in a terminal to review there. Protected
 values are hidden until shown; closing the window, Escape or the
 timeout defers the merge.
 .TP
