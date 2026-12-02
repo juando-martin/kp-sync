@@ -247,3 +247,32 @@ def stop_session(config, name: str, *, runner=None) -> Outcome:
     return run(
         config, "service", "stop", "ssh-session", "--", name, **_runner(runner)
     )
+
+
+def end_session(config, session_id: str, *, runner=None) -> Outcome:
+    """``end-session ID``: the session ends now and loses its key."""
+    return run(config, "end-session", "--", session_id, **_runner(runner))
+
+
+def retire_session_preview(config, *, runner=None) -> dict:
+    """``retire-session --json``: old session records in the history.
+
+    ``candidates`` lists each ``identity`` with ``eligible`` and
+    ``reason``; ``shared_stores`` how each store was read.
+    """
+    outcome = run(config, "retire-session", "--json", **_runner(runner))
+    return _json(outcome, "retire-session")
+
+
+def retire_session(config, identity: str, *, runner=None) -> Outcome:
+    """``retire-session --identity ID --confirm ID``, one exact record.
+
+    Exit status 3: retired here, not yet published everywhere.
+    """
+    return run(
+        config,
+        "retire-session",
+        f"--identity={identity}",
+        f"--confirm={identity}",
+        **_runner(runner),
+    )

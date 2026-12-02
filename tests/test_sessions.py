@@ -336,6 +336,66 @@ class FinishSessionTest(unittest.TestCase):
             self.assertEqual(log.call_count, 2)
 
 
+class EndSessionTest(unittest.TestCase):
+    setUp = FinishSessionTest.setUp
+
+    def end(self, session_id):
+        from kp_sync.sessions.session import end_session
+
+        return end_session(
+            self.manager.config, session_id, manager=self.manager
+        )
+
+    def test_a_live_owner_is_asked_to_stop(self):
+        owner = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdin=subprocess.DEVNULL,
+        )
+        self.addCleanup(owner.kill)
+        deadline = time.monotonic() + 5
+        while process_start(owner.pid) is None:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        rec = record()
+        rec = rec.__class__(
+            **{
+                **rec.__dict__,
+                "owner_pid": owner.pid,
+                "owner_start": process_start(owner.pid),
+            }
+        )
+        self.manager.store.save(rec)
+        self.assertIn("asked session", self.end(rec.id))
+        self.assertEqual(owner.wait(5), -signal.SIGTERM)
+        # The owner withdraws its own key; nothing was removed here.
+        self.assertEqual(self.manager.authkeys.removed, [])
+
+    def test_a_reused_owner_pid_is_never_signaled(self):
+        rec = record()
+        rec = rec.__class__(
+            **{**rec.__dict__, "owner_start": rec.owner_start + 1}
+        )
+        self.manager.store.save(rec)
+        with patch("os.kill") as kill:
+            self.assertIn("withdrew the key", self.end(rec.id))
+        kill.assert_not_called()
+        self.assertEqual(self.manager.authkeys.removed, [rec.id])
+
+    def test_a_gone_owner_loses_its_key_and_keeps_its_record(self):
+        rec = record(alive=False)
+        self.manager.store.save(rec)
+        self.assertIn("withdrew the key", self.end(rec.id))
+        self.assertEqual(self.manager.authkeys.removed, [rec.id])
+        self.assertEqual(self.manager.store.load(rec.id), rec)
+
+    def test_unknown_or_invalid_ids_are_refused(self):
+        for session_id in ("aabbccdd", "../x", "AABBCCDD"):
+            with self.subTest(session_id=session_id):
+                with self.assertRaises(SessionError):
+                    self.end(session_id)
+        self.assertEqual(self.manager.authkeys.removed, [])
+
+
 class RetirementProgressTest(unittest.TestCase):
     def test_progress_owner_must_match_retired_session_identity(self):
         with tempfile.TemporaryDirectory() as temp:

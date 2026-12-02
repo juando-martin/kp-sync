@@ -502,6 +502,10 @@
   A disconnected or expired owner alone is not proof of successful
   synchronization. This applies to normal client completion and daemon
   recovery of dead clients, including named SSH sessions.
+  `kp-sync end-session ID` ends one session from outside: a live owner
+  (pid and start time match the record) receives `SIGTERM` and takes the
+  normal stop path above; a gone owner's recorded ssh is stopped and its
+  key line withdrawn at once, and the record stays for that recovery.
 - **Named remote services**: a `[ssh_sessions.NAME]` entry starts the same
   confined session lifecycle as `kp-sync session`, but under a transient
   systemd user service with no terminal attached. Its SSH stdin pipe remains

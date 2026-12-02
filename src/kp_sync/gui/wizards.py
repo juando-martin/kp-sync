@@ -473,6 +473,180 @@ class RetireDialog(QDialog):
         super().reject()
 
 
+def retire_session_text(outcome) -> str:
+    """``retire-session --confirm``'s JSON answer as sentences."""
+    import json
+
+    try:
+        result = json.loads(outcome.stdout)
+    except (TypeError, ValueError):
+        result = None
+    if not isinstance(result, dict) or "identity" not in result:
+        return outcome.output or tr("Done.")
+    lines = [
+        (
+            tr("Retired {identity}.")
+            if result.get("retired")
+            else tr("{identity} was not retired.")
+        ).format(identity=result["identity"])
+    ]
+    for name, state in sorted((result.get("shared_stores") or {}).items()):
+        lines.append(f"{name}: {state}")
+    if result.get("publication_error"):
+        lines.append(str(result["publication_error"]))
+    return "\n".join(lines)
+
+
+class RetireSessionsDialog(QDialog):
+    """Old session records in the history: preview, retire one.
+
+    Args:
+        preview: ``()`` -> the ``retire-session --json`` preview.
+        retire: ``(identity)`` -> ``Outcome`` of retiring exactly it.
+    """
+
+    def __init__(self, preview, retire, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Old session records"))
+        self._preview = preview
+        self._retire = retire
+        self.applying = False
+        self.result = ""
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "Sessions that ended without cleaning up can leave "
+                    "their copy recorded in the shared history. Retiring a "
+                    "record removes it there; only records no running "
+                    "session or staged copy still uses can be retired. The "
+                    "list reads the shared history (the cloud too)."
+                )
+            )
+        )
+        self.list = QListWidget()
+        self.list.setAccessibleName(tr("Session records"))
+        self.list.itemSelectionChanged.connect(self.update_buttons)
+        layout.addWidget(self.list)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        self.buttons = QDialogButtonBox()
+        self.retire = self.buttons.addButton(
+            tr("Retire"), QDialogButtonBox.ButtonRole.DestructiveRole
+        )
+        self.retire.setAutoDefault(False)
+        self.retire.clicked.connect(self.confirm_and_retire)
+        self.close_button = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.previewed)
+        self.apply_task = Task(self)
+        self.apply_task.done.connect(self.retired)
+        self.update_buttons()
+        self.resize(640, 420)
+
+    def ask(self) -> None:
+        self.list.clear()
+        self.message.setText(tr("Reading the shared history..."))
+        self.update_buttons()
+        preview = self._preview
+        self.task.start(lambda: preview())
+
+    def previewed(self, report, error) -> None:
+        if error:
+            self.message.setText(tr("No preview:") + "\n" + error)
+            self.update_buttons()
+            return
+        unavailable = [
+            name
+            for name, outcome in (report.get("shared_stores") or {}).items()
+            if outcome == "unavailable"
+        ]
+        for candidate in report.get("candidates") or ():
+            identity = str(candidate.get("identity", ""))
+            eligible = candidate.get("eligible") is True
+            item = QListWidgetItem(
+                f"{identity}: "
+                + (tr("can be retired") if eligible else tr("blocked"))
+                + f" ({candidate.get('reason', '')})"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, identity)
+            if not eligible:
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsSelectable)
+            self.list.addItem(item)
+        text = (
+            ""
+            if self.list.count()
+            else tr("No old session records in the shared history.")
+        )
+        if unavailable:
+            text += (" " if text else "") + tr(
+                "Not read: {stores}; records there are not listed."
+            ).format(stores=", ".join(sorted(unavailable)))
+        if self.result:
+            text = self.result + ("\n" + text if text else "")
+        self.message.setText(text)
+        self.update_buttons()
+
+    def selected(self) -> str | None:
+        items = self.list.selectedItems()
+        if len(items) != 1:
+            return None
+        if not items[0].flags() & Qt.ItemFlag.ItemIsSelectable:
+            return None
+        return items[0].data(Qt.ItemDataRole.UserRole)
+
+    def update_buttons(self) -> None:
+        busy = self.task.running or self.apply_task.running
+        self.retire.setEnabled(not busy and self.selected() is not None)
+        self.close_button.setEnabled(not self.applying)
+
+    def confirm(self, identity: str) -> bool:
+        """Last question; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("Old session records"),
+            tr(
+                "Retire {identity} from the shared history? It cannot be "
+                "undone."
+            ).format(identity=identity),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def confirm_and_retire(self) -> None:
+        identity = self.selected()
+        if identity is None or self.applying or not self.confirm(identity):
+            return
+        self.applying = True
+        self.message.setText(
+            tr("Retiring {identity}...").format(identity=identity)
+        )
+        retire = self._retire
+        self.apply_task.start(lambda: retire(identity))
+        self.update_buttons()
+
+    def retired(self, outcome, error) -> None:
+        self.applying = False
+        text = error if error else retire_session_text(outcome)
+        if not error and outcome.returncode == 3:
+            text += "\n" + tr(
+                "Retired here; a shared store still has to receive it "
+                "(the next synchronization publishes it)."
+            )
+        self.result = text
+        self.ask()
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class Wizards:
     """The window's wizards for one profile, running its commands."""
 
@@ -494,6 +668,21 @@ class Wizards:
         from kp_sync.gui import commands
 
         return commands.stop_session(self.config, name)
+
+    def end_session(self, session_id: str):
+        from kp_sync.gui import commands
+
+        return commands.end_session(self.config, session_id)
+
+    def retire_sessions_dialog(self, parent=None) -> RetireSessionsDialog:
+        from kp_sync.gui import commands
+
+        config = self.config
+        return RetireSessionsDialog(
+            lambda: commands.retire_session_preview(config),
+            lambda identity: commands.retire_session(config, identity),
+            parent,
+        )
 
     def drive_wizard(self, parent=None) -> DriveWizard:
         from kp_sync.gui import commands

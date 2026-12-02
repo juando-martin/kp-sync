@@ -253,7 +253,12 @@ command printed is shown.
   page is read again. The unit's ssh has no terminal: its login uses
   keys, an agent or the desktop's askpass helper; the window never asks
   for a password, and a login that needs typing goes through
-  `kp-sync session TARGET` in a terminal.
+  `kp-sync session TARGET` in a terminal. **End now** (a running
+  session, asked first with No the default) runs `end-session -- ID`.
+  **Old session records** shows `retire-session --json`; only an
+  eligible record can be selected, and **Retire** asks once more, then
+  runs `retire-session --identity=ID --confirm=ID` and lists again
+  (exit status 3: retired here, publication still to come).
 - **Drive names** (Drives page): a `[drives.aliases]` name, else the
   udevmon device whose match has both `drive_serial` and `fs_uuid`
   (`devices list --json`, read-only, at most once a minute; a name

@@ -43,6 +43,7 @@ COMMANDS = (
     ("restore", "Restore older database content"),
     ("history", "List retained database versions"),
     ("retire-session", "Preview or retire exact legacy session records"),
+    ("end-session", "End a running session now and withdraw its key"),
     ("cleanup", "Preview or remove obsolete baseline files"),
     ("repair-history", "Preview or repair versions with missing bases"),
     ("forget", "Forget the cached passwords"),
@@ -224,6 +225,15 @@ def _build_parser() -> argparse.ArgumentParser:
                 "--confirm",
                 metavar="IDENTITY",
                 help="confirm retirement of this exact identity",
+            )
+            command_parser.add_argument(
+                "--json",
+                action="store_true",
+                help="print the preview as JSON (not with --confirm)",
+            )
+        elif name == "end-session":
+            command_parser.add_argument(
+                "session_id", metavar="ID", help="the session's 8-hex ID"
             )
         elif name == "restore":
             source = command_parser.add_mutually_exclusive_group(required=True)
@@ -1043,7 +1053,28 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         except (OSError, RuntimeError, ValueError, StateError) as exc:
             error(str(exc))
             return 1
+    if args.command == "end-session":
+        from kp_sync.log import info
+        from kp_sync.sessions.records import SessionError
+        from kp_sync.sessions.session import end_session
+
+        try:
+            config = load_config(args.config, profile=args.profile)
+            info(
+                end_session(
+                    config,
+                    args.session_id,
+                    run_directory=ensure_run_dir(config.profile),
+                )
+            )
+            return 0
+        except (ConfigError, SessionError, OSError) as exc:
+            error(str(exc))
+            return 1
     if args.command == "retire-session":
+        if args.json and args.confirm is not None:
+            error("--json previews; it cannot be used with --confirm")
+            return 2
         if args.confirm is not None:
             if not args.identity:
                 error("--confirm requires --identity")
@@ -1078,6 +1109,9 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                     return 3
                 return 0
             report = engine.session_retirement_preview(args.identity)
+            if args.json:
+                print(json.dumps(report, sort_keys=True))
+                return 0
             preview = report["candidates"]
             for name, result in report["shared_stores"].items():
                 if result == "unavailable":

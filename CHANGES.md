@@ -23,8 +23,11 @@ hold the details; design decisions live in the `design/` chapters.
 - In the window, a wizard sets up a new key drive (preview, then
   `drive-setup`) and a dialog retires one (preview, then `drive-retire
   --confirm`).
-- The window's SSH sessions page starts and stops the named sessions
-  and shows the running ones with their key expiry; the machines page
+- `kp-sync end-session ID` ends a running session now and withdraws its
+  key; `kp-sync retire-session --json` prints the preview as JSON.
+- The window's SSH sessions page starts and stops the named sessions,
+  ends a running one (**End now**), retires old session records from
+  the history and shows the running ones with their key expiry; the machines page
   shows the steps to set up another machine.
 - The window's drives page names each drive by its `[drives.aliases]`
   entry or, failing that, its udevmon device name, and shows its

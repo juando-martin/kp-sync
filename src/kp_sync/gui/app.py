@@ -39,6 +39,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QMainWindow,
     QMenu,
+    QMessageBox,
     QPushButton,
     QStackedWidget,
     QStyle,
@@ -623,15 +624,32 @@ class SessionsPage(Page):
                 tr("Owner"),
             ]
         )
+        self.live.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.live.itemSelectionChanged.connect(self.update_buttons)
         self.layout_.addWidget(self.live)
+        row = QHBoxLayout()
+        self.old_records = QPushButton(tr("Old session records..."))
+        self.old_records.clicked.connect(self.open_old_records)
+        row.addWidget(self.old_records)
+        row.addStretch(1)
+        self.end = QPushButton(tr("End now"))
+        self.end.setEnabled(False)
+        self.end.clicked.connect(self.end_selected)
+        row.addWidget(self.end)
+        self.layout_.addLayout(row)
         self.message = _plain("")
         self.message.setWordWrap(True)
         self.layout_.addWidget(self.message)
         self.rows: list[dict] = []
+        self.live_rows: list[dict] = []
+        self.dialogs: list = []
         self.reading = Task(self)
         self.reading.done.connect(self.filled)
         self.acting = Task(self)
         self.acting.done.connect(self.acted)
+        self.update_buttons()
 
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
         self.load()
@@ -660,6 +678,8 @@ class SessionsPage(Page):
         for index, row in enumerate(self.rows):
             if selected is not None and row["name"] == selected["name"]:
                 self.configured.selectRow(index)
+        chosen = self.selected_live()
+        self.live_rows = list(data.get("live") or ())
         self.live.fill(
             [
                 (
@@ -683,9 +703,12 @@ class SessionsPage(Page):
                     ],
                     row["id"],
                 )
-                for row in data.get("live") or ()
+                for row in self.live_rows
             ]
         )
+        for index, row in enumerate(self.live_rows):
+            if chosen is not None and row["id"] == chosen["id"]:
+                self.live.selectRow(index)
         self.update_buttons()
 
     def selected(self) -> dict | None:
@@ -695,7 +718,62 @@ class SessionsPage(Page):
         row = rows.pop()
         return self.rows[row] if 0 <= row < len(self.rows) else None
 
+    def selected_live(self) -> dict | None:
+        rows = {index.row() for index in self.live.selectedIndexes()}
+        if len(rows) != 1:
+            return None
+        row = rows.pop()
+        return self.live_rows[row] if 0 <= row < len(self.live_rows) else None
+
+    def confirm_end(self, row: dict) -> bool:
+        """Last question; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("End a session"),
+            tr(
+                "End the session on {host} now? Its key stops working at "
+                "once; anything the remote side has not saved is lost."
+            ).format(host=row["host"]),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def end_selected(self) -> None:
+        row = self.selected_live()
+        if row is None or self.sessions is None or self.acting.running:
+            return
+        if not self.confirm_end(row):
+            return
+        session_id = row["id"]
+        sessions = self.sessions
+        self.message.setText(
+            tr("Ending the session on {host}...").format(host=row["host"])
+        )
+        self.acting.start(lambda: sessions.end_session(session_id))
+        self.update_buttons()
+
+    def open_old_records(self) -> None:
+        if self.sessions is None:
+            return
+        dialog = self.sessions.retire_sessions_dialog(self)
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+
+        dialog.finished.connect(closed)
+        dialog.show()
+        dialog.ask()
+
     def update_buttons(self) -> None:
+        self.old_records.setEnabled(self.sessions is not None)
+        self.end.setEnabled(
+            self.sessions is not None
+            and not self.acting.running
+            and self.selected_live() is not None
+        )
         row = self.selected()
         idle = self.sessions is not None and not self.acting.running
         active = row is not None and row["state"] in {

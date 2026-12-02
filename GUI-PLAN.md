@@ -161,10 +161,11 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
   the SSH sessions page (named sessions' start/stop and the running
   sessions with their key expiry) and the "Set up another machine"
   steps (Machines page).
-- SSH sessions, still to do: revoking a live session's key, the
-  `doctor --self-test` session check and `retire-session`; ad hoc
-  targets stay in the terminal (`kp-sync session`), since their login
-  may need typing.
+- Also done: ending a running session (`end-session`) and retiring
+  old session records (`retire-session --json`), on the sessions page.
+- SSH sessions, still to do: the `doctor --self-test` session check;
+  ad hoc targets stay in the terminal (`kp-sync session`), since their
+  login may need typing.
 
 ### G5. Administration and recovery
 

@@ -256,6 +256,25 @@ class SessionCommandsTest(Base):
             {row["state"] for row in data["configured"]}, {"unknown"}
         )
 
+    def test_ending_and_retiring_sessions(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return completed(argv, 0, json.dumps(RECORDS))
+
+        commands.end_session(self.config, "-x", runner=run)
+        self.assertEqual(calls[-1][-3:], ["end-session", "--", "-x"])
+        self.assertEqual(
+            commands.retire_session_preview(self.config, runner=run), RECORDS
+        )
+        self.assertEqual(calls[-1][-2:], ["retire-session", "--json"])
+        commands.retire_session(self.config, "--all", runner=run)
+        self.assertEqual(
+            calls[-1][-3:],
+            ["retire-session", "--identity=--all", "--confirm=--all"],
+        )
+
     def test_start_and_stop_name_the_session_after_the_separator(self):
         calls = []
 
@@ -301,6 +320,22 @@ class FakeSessions:
         self.actions.append(("stop", name))
         self.release.wait(5)
         return Outcome(0, f"INFO: stopped {name}")
+
+    def end_session(self, session_id):
+        self.actions.append(("end", session_id))
+        self.release.wait(5)
+        return Outcome(0, f"INFO: ended {session_id}")
+
+    def retire_sessions_dialog(self, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        test = self
+
+        class Fake(QDialog):
+            def ask(self):
+                test.actions.append(("records", None))
+
+        return Fake(parent)
 
 
 SESSIONS = {
@@ -391,6 +426,46 @@ class SessionsPageTest(QtCase):
             self.fake.actions, [("start", "lab"), ("stop", "work")]
         )
 
+    def test_end_now_asks_first(self):
+        page = self.page()
+        self.assertFalse(page.end.isEnabled())
+        page.live.selectRow(0)
+        self.assertTrue(page.end.isEnabled())
+        with patch.object(page, "confirm_end", return_value=False):
+            page.end.click()
+        self.assertEqual(self.fake.actions, [])
+        with patch.object(page, "confirm_end", return_value=True) as asked:
+            page.end.click()
+            self.wait_for(lambda: "ended aabbccdd" in page.message.text())
+        self.assertEqual(asked.call_args[0][0]["id"], "aabbccdd")
+        self.assertEqual(self.fake.actions, [("end", "aabbccdd")])
+
+    def test_end_now_defaults_to_no(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        page = self.page()
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(page.confirm_end(SESSIONS["live"][0]))
+        self.assertIn("No", seen[0])
+
+    def test_old_records_open_their_dialog(self):
+        page = self.page()
+        page.old_records.click()
+        self.assertEqual(self.fake.actions, [("records", None)])
+        page.dialogs[0].reject()
+        self.assertEqual(page.dialogs, [])
+
     def test_no_password_field(self):
         from PySide6.QtWidgets import QLineEdit
 
@@ -404,8 +479,140 @@ class SessionsPageTest(QtCase):
         self.addCleanup(page.deleteLater)
         page.load()
         page.act("start")
+        page.end_selected()
+        page.open_old_records()
         self.assertEqual(page.configured.rowCount(), 0)
         self.assertFalse(page.start.isEnabled())
+        self.assertFalse(page.old_records.isEnabled())
+        self.assertFalse(page.end.isEnabled())
+
+
+RECORDS = {
+    "candidates": [
+        {
+            "identity": "session:old:aabbccdd",
+            "eligible": True,
+            "reason": "requires explicit owner confirmation",
+        },
+        {
+            "identity": "session:live:11223344",
+            "eligible": False,
+            "reason": "a runtime session record still exists",
+        },
+    ],
+    "shared_stores": {"cloud": "read", "pendrive": "unavailable"},
+}
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class RetireSessionsDialogTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def dialog(self, report=RECORDS, outcome=None):
+        from kp_sync.gui.wizards import RetireSessionsDialog
+
+        self.asked = 0
+        self.retired = []
+        self.release = threading.Event()
+        self.release.set()
+
+        def preview():
+            self.asked += 1
+            if isinstance(report, Exception):
+                raise report
+            return report
+
+        def retire(identity):
+            self.retired.append(identity)
+            self.release.wait(5)
+            return outcome or Outcome(0, "retired")
+
+        dialog = RetireSessionsDialog(preview, retire)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.ask()
+        self.wait_for(lambda: self.asked and not dialog.task.running)
+        self.settle(None, 0.05)
+        return dialog
+
+    def test_only_eligible_records_can_be_retired(self):
+        dialog = self.dialog()
+        self.assertEqual(dialog.list.count(), 2)
+        self.assertIn("pendrive", dialog.message.text())
+        dialog.list.setCurrentRow(1)
+        self.assertIsNone(dialog.selected())
+        self.assertFalse(dialog.retire.isEnabled())
+        dialog.list.setCurrentRow(0)
+        self.assertEqual(dialog.selected(), "session:old:aabbccdd")
+        self.assertTrue(dialog.retire.isEnabled())
+
+    def test_confirmed_then_listed_again(self):
+        dialog = self.dialog(outcome=Outcome(3, "retired locally"))
+        dialog.list.setCurrentRow(0)
+        with patch.object(dialog, "confirm", return_value=False):
+            dialog.retire.click()
+        self.assertEqual(self.retired, [])
+        self.release.clear()
+        with patch.object(dialog, "confirm", return_value=True) as asked:
+            dialog.retire.click()
+        asked.assert_called_once_with("session:old:aabbccdd")
+        self.wait_for(lambda: self.retired)
+        self.assertFalse(dialog.close_button.isEnabled())
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        self.release.set()
+        self.wait_for(lambda: self.asked == 2 and not dialog.task.running)
+        self.settle(None, 0.05)
+        self.assertEqual(self.retired, ["session:old:aabbccdd"])
+        self.assertIn("retired locally", dialog.message.text())
+        self.assertIn("still has to receive it", dialog.message.text())
+        self.assertTrue(dialog.close_button.isEnabled())
+
+    def test_the_answer_in_sentences(self):
+        from kp_sync.gui.wizards import retire_session_text
+
+        answer = {
+            "identity": "session:old:aabbccdd",
+            "retired": True,
+            "publication_error": None,
+            "shared_stores": {"cloud": "published"},
+        }
+        self.assertEqual(
+            retire_session_text(Outcome(0, "x", json.dumps(answer))),
+            "Retired session:old:aabbccdd.\ncloud: published",
+        )
+        answer.update(retired=False, publication_error="cloud refused")
+        text = retire_session_text(Outcome(3, "x", json.dumps(answer)))
+        self.assertIn("was not retired", text)
+        self.assertIn("cloud refused", text)
+        self.assertEqual(
+            retire_session_text(Outcome(1, "ERROR: no")), "ERROR: no"
+        )
+
+    def test_a_failed_preview_offers_nothing(self):
+        dialog = self.dialog(CommandError("ERROR: history unreadable"))
+        self.assertEqual(dialog.list.count(), 0)
+        self.assertIn("history unreadable", dialog.message.text())
+        self.assertFalse(dialog.retire.isEnabled())
+
+    def test_the_confirmation_defaults_to_no(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        dialog = self.dialog()
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(dialog.confirm("session:old:aabbccdd"))
+        self.assertIn("No", seen[0])
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

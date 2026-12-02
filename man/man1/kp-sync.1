@@ -938,7 +938,7 @@ Requires
 .BR \-\-confirm\-writers\-paused .
 .RE
 .TP
-\fBretire\-session\fR [\fB\-\-identity\fR \fIID\fR] [\fB\-\-confirm\fR \fIID\fR]
+\fBretire\-session\fR [\fB\-\-identity\fR \fIID\fR] [\fB\-\-confirm\fR \fIID\fR | \fB\-\-json\fR]
 Remove the records of old session copies from the history, so they no
 longer appear in status or protect old versions. Database copies are not
 deleted.
@@ -956,7 +956,33 @@ Retire the identity given with
 The value must match it exactly. Runtime evidence is rechecked under lock
 before anything changes. Exits 3 if a shared store could not be updated;
 the local record then publishes it later.
+.TP
+.B \-\-json
+Print the preview as one JSON object:
+.B candidates
+(each with
+.BR identity ,
+.B eligible
+and
+.BR reason )
+and
+.B shared_stores
+(how each store was read). Not with
+.BR \-\-confirm .
 .RE
+.TP
+\fBend\-session\fR \fIID\fR
+End a running session now. When its owner (the
+.B session
+command or a named session's service) is still running, it is asked to
+stop as a service stop does: it closes ssh, withdraws the session's key
+and synchronizes. When the owner is gone, the recorded ssh is stopped and
+the key line removed from
+.I ~/.ssh/authorized_keys
+here; the session record stays so the daemon synchronizes what the
+session left. The owner is identified by its process start time, so a
+reused process ID is never signaled. Exits 1 when no valid record has
+this ID.
 .SH JSON OUTPUT
 These print one JSON object on standard output, for scripts and the
 graphical client. They hold no password, protected value or database

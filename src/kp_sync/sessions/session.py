@@ -31,6 +31,7 @@ from kp_sync.sessions.records import (
     SessionError,
     SessionRecord,
     SessionStore,
+    process_alive,
     process_start,
     stop_ssh,
 )
@@ -198,6 +199,48 @@ def read_host_key(path: Path = HOST_KEY) -> str:
     if found is None:
         raise SessionError(f"{path} is not an ssh-ed25519 public key")
     return f"{found.group(1)} {found.group(2)}"
+
+
+def end_session(
+    config, session_id: str, *, run_directory=None, manager=None
+) -> str:
+    """End one session now (``kp-sync end-session ID``).
+
+    A live owner is asked to stop (``SIGTERM``, the signal a named
+    session's service stop sends): it closes ssh, withdraws the key and
+    runs the final synchronization. When the owner is gone, the
+    recorded ssh is stopped and the key line withdrawn here; the record
+    and staged copy stay for the daemon's recovery to synchronize.
+
+    Returns:
+        What was done, as a sentence.
+
+    Raises:
+        SessionError: No valid record for ``session_id``, or the key
+            could not be withdrawn.
+    """
+    manager = manager or SessionManager(config, run_directory)
+    record = manager.store.load(session_id)
+    if process_alive(record.owner_pid, record.owner_start):
+        try:
+            os.kill(record.owner_pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        else:
+            return (
+                f"asked session {record.id} on {record.host} to end; it "
+                "withdraws its key and synchronizes"
+            )
+    try:
+        manager.revoke(record)
+    except (AuthorizedKeysError, OSError) as exc:
+        raise SessionError(
+            f"cannot withdraw the key of session {record.id}: {exc}"
+        ) from exc
+    return (
+        f"withdrew the key of session {record.id} on {record.host}; its "
+        "owner is gone, so the daemon synchronizes what it left"
+    )
 
 
 def kp_sync_executable() -> str:

@@ -155,6 +155,7 @@ class SkeletonTest(unittest.TestCase):
                 "restore",
                 "history",
                 "retire-session",
+                "end-session",
                 "cleanup",
                 "repair-history",
                 "gui",
@@ -181,6 +182,28 @@ class SkeletonTest(unittest.TestCase):
             self.assertEqual(main(["repair-history", "--apply"]), 2)
         load.assert_not_called()
         self.assertIn("--confirm-writers-paused", output.getvalue())
+
+    def test_retirement_json_preview_refuses_confirm_first(self) -> None:
+        from unittest.mock import patch
+
+        output = io.StringIO()
+        with (
+            patch("kp_sync.cli.load_config") as load,
+            contextlib.redirect_stderr(output),
+        ):
+            status = main(
+                [
+                    "retire-session",
+                    "--json",
+                    "--identity",
+                    "session:remote:aabbccdd",
+                    "--confirm",
+                    "session:remote:aabbccdd",
+                ]
+            )
+        self.assertEqual(status, 2)
+        load.assert_not_called()
+        self.assertIn("--json", output.getvalue())
 
     def test_retirement_confirmation_mismatch_does_not_load_config(
         self,
