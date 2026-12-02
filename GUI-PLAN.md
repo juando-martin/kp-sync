@@ -141,7 +141,10 @@ Each item is small, separately useful, and its own commit:
    `cleanup`/`repair-history` previews, `drive-setup`/`drive-retire`
    previews; sessions are listed by `status`). Stable keys, documented
    in the commands chapter; no secrets.
-2. Daemon events: a `subscribe` request on the control socket (new
+2. Done on branch `gui-g2-groundwork` ("Events" in the lifecycle
+   chapter; an added request, not a new version, since the protocol
+   has no minor version and an old daemon refuses it clearly). Planned
+   as: daemon events, a `subscribe` request on the control socket (new
    protocol minor version, the 1 MiB line limit kept) streaming sync
    start/progress/result, lease changes and pending-decision changes;
    events carry no database content. The client side is a reusable
@@ -203,6 +206,6 @@ installed.
 | Icons | Decided: run time from the installed KeePassXC, falling back to Qt's standard icons; bundling only after a per-file licence check |
 | Review payload with secret values to the helper | On its stdin pipe, as passwords come back on stdout today |
 | `[ui].gui` default | Done in G1b: `auto` (qt with PySide6, else zenity) |
-| Event stream framing | Same JSON lines, `type: "event"`, on a separate connection |
+| Event stream framing | Done: same JSON lines, `type: "event"`, on a separate connection |
 | GUI settings file | `$XDG_CONFIG_HOME/kp-sync/gui.ini`, non-secret only |
 | Translations | English only; strings wrapped for Qt Linguist |

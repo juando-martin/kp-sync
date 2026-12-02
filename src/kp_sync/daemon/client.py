@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
-"""Daemon socket client and connection-bound leases."""
+"""Daemon socket client, connection-bound leases and event streams."""
 
 import os
 import select
@@ -294,6 +294,19 @@ class Client:
         finally:
             connection.close()
 
+    def subscribe(self):
+        """Open an event stream; never starts a daemon.
+
+        Returns:
+            A ``Subscription``; iterate it for events.
+
+        Raises:
+            DaemonUnavailable: If the daemon is not running.
+            ClientError: If the daemon refuses (one that predates
+                events answers "unknown daemon request").
+        """
+        return Subscription(self.connect(activate=False))
+
     def _answer(self, question):
         backend = create_ui("tty", timeout=self.config.ui["dialog_timeout"])
         method = question.get("method")
@@ -324,6 +337,64 @@ class Client:
             if method == "file_path" and answer is not None
             else answer
         )
+
+
+class Subscription:
+    """The daemon's state-change events, one connection.
+
+    Iterating yields event mappings (``event`` is ``sync``, ``leases``
+    or ``decisions``; the first ones give the current state) and ends
+    when the daemon stops or ``close`` is called, from any thread.
+    """
+
+    def __init__(self, connection):
+        """Send the request and check that the daemon accepted it."""
+        self.connection = connection
+        try:
+            connection.send({"command": "subscribe", "wait": True})
+            reply = connection.receive()
+            if reply.get("type") == "error":
+                raise ClientError(reply.get("message", "subscribe refused"))
+            if reply.get("type") != "accepted":
+                raise ProtocolError("unexpected daemon reply")
+        except BaseException:
+            connection.close()
+            raise
+
+    def __iter__(self):
+        try:
+            while True:
+                try:
+                    reply = self.connection.receive()
+                except (EOFError, OSError):
+                    # Closed by close(), or the daemon stopped.
+                    return
+                if reply.get("type") == "error":
+                    raise ClientError(
+                        reply.get("message", "event stream failed")
+                    )
+                if reply.get("type") != "event" or not isinstance(
+                    reply.get("event"), str
+                ):
+                    raise ProtocolError("unexpected daemon reply")
+                yield reply
+        finally:
+            self.close()
+            self.connection.close()
+
+    def close(self):
+        """End the stream; a blocked iteration returns."""
+        try:
+            self.connection.socket.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+        self.connection.close()
 
 
 class LeaseConnection:

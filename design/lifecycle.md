@@ -15,7 +15,8 @@ command is a short client that sends it a request over a Unix socket.
   uid (`SO_PEERCRED`) and rejects anyone else. Requests and replies are
   JSON lines with a protocol version and a small fixed set of requests
   (`sync`, `attach`, `detach`, `run`, `up`, `down`, `eject`, `lease`,
-  `release`, `status`, `resolve`, `restore`, `access-op`, `ui-reply`).
+  `release`, `status`, `resolve`, `restore`, `access-op`, `ui-reply`,
+  `subscribe`).
   Any request may carry `"debug": true` (a client's `--debug`; see
   Logging in the architecture chapter); a waiting client then also
   receives `{"type": "log", "message": "DEBUG: ..."}` lines before its
@@ -23,7 +24,26 @@ command is a short client that sends it a request over a Unix socket.
   Each message is bounded to 1 MiB; unexpected fields, non-finite
   JSON numbers and invalid argument shapes are rejected. A client of
   another version is refused with a
-  clear error. No secret ever crosses the socket (a password typed in a
+  clear error.
+- **Events**: `subscribe` (for the GUI; no other field, waiting, no UI)
+  never starts a daemon (the client does not activate one) and is
+  answered `{"type": "accepted"}`, then with
+  `{"type": "event", "event": KIND, ...}` lines on the same connection:
+  first the current state, then each change, checked every half second.
+  Kinds: `sync` (`syncing`, while a sync holds or waits for the sync
+  slot; `runs` started; `last`: `run`, `action` or `failed`,
+  `dry_run`), `leases` (`leases`: `name` and `kind` of each) and
+  `decisions` (`count` of pending decisions, `null` while the file is
+  invalid). Events carry no database content, paths, decision details
+  or questions; a client reads `status` for detail. The subscriber
+  sends nothing more (anything it sends ends the stream), holds no
+  lease, so the daemon still exits when idle, and its stream ends when
+  the daemon stops. At most four subscribers at once, so requests keep
+  their places. It is an added request, not a new protocol version: a
+  daemon that predates it answers "unknown daemon request".
+  `daemon.client.Client.subscribe` returns the client side, an iterable
+  `Subscription` whose `close` (from any thread) ends it. `status`
+  also carries `syncing`. No secret ever crosses the socket (a password typed in a
   client's terminal goes straight into the keyring, see Credentials).
 - **Thin daemon**: the daemon only queues requests, tracks leases and
   triggers, and owns the UI; every decision about copies is made by the

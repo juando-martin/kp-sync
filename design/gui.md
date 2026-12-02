@@ -161,8 +161,8 @@ was. Then it calls `daemon_restart.restart_when_idle` (G2, done), which does:
    `post-install` check in `upgrade.use_refusals`: no drive, session or
    access lease, no live session, no running application; and no
    pending decision, and no sync running: the daemon's `status` answer
-   carries `syncing`, true while a sync holds or waits for the sync
-   slot), it runs `kp-sync service restart daemon`'s restart (the GUI
+   and its `sync` events carry `syncing`, true while a sync holds or
+   waits for the sync slot), it runs `kp-sync service restart daemon`'s restart (the GUI
    asks first with **Restart now**). `restart_refusals` gives the
    reasons alone, for a page that shows them. The stop is the daemon's graceful one (a bounded final
    sync); waiting for a running sync keeps an open question from being

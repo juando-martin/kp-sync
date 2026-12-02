@@ -330,8 +330,8 @@ join this list as one line and wait their turn.
     profile, with entry titles in the rows). G1b on branch
     `gui-g1b-default`: default `[ui].gui = "auto"` (qt with PySide6).
     G1d on `gui-g1d-progress` (from G1b's): the Qt waiting window.
-    G2 items 4 and 3 on `gui-g2-groundwork` (from G1d's): restart
-    when idle; validated configuration writing.
+    G2 items 4, 3 and 2 on `gui-g2-groundwork` (from G1d's): restart
+    when idle; validated configuration writing; daemon events.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released

@@ -7,6 +7,7 @@ import fcntl
 import hashlib
 import itertools
 import os
+import select
 import shutil
 import signal
 import socket
@@ -333,6 +334,9 @@ class Controller:
         self.queued_request: dict = {}
         self.queued_debug: list = []
         self.inflight = 0
+        # For subscribers: runs started, and how the last one ended.
+        self.sync_runs = 0
+        self.last_sync = None
         self.last_written = file_hash(config.hub)
         # Hub hash a failed run left; not re-triggered until it changes.
         self.failed_hub = None
@@ -560,7 +564,9 @@ class Controller:
                 if queued is not None and self.queued_sync is queued:
                     self.queued_sync = None
                 self.inflight += 1
+                self.sync_runs += 1
                 self.triggers.due = None
+            ended = "failed"
             try:
                 mode = request.get("ui", self.config.ui["mode"])
                 window = progress_backend(self.config.ui["gui"])
@@ -642,9 +648,15 @@ class Controller:
                         self._warn_stale_cloud(outcome)
                     except Exception as exc:
                         error(f"cloud staleness check failed: {exc}")
+                ended = outcome.action
                 return outcome.to_dict()
             finally:
                 with self.guard:
+                    self.last_sync = {
+                        "run": self.sync_runs,
+                        "action": ended,
+                        "dry_run": bool(request.get("dry_run", False)),
+                    }
                     self.inflight -= 1
                     self.triggers.idle_since = self.clock()
 
@@ -759,6 +771,37 @@ class Controller:
         result["rescue_needed"] = self.rescue_needed
         result["syncing"] = bool(self.sync_gate.locked() or self.inflight)
         return result
+
+    def event_state(self):
+        """The state a subscriber is told about, without content.
+
+        Returns:
+            ``sync`` (running, runs started, how the last one ended),
+            ``leases`` (names and kinds) and ``decisions`` (how many
+            are pending; ``None`` when the file is invalid).
+        """
+        with self.guard:
+            sync = {
+                "syncing": bool(self.sync_gate.locked() or self.inflight),
+                "runs": self.sync_runs,
+                "last": dict(self.last_sync) if self.last_sync else None,
+            }
+            leases = sorted(
+                (
+                    {"name": name, "kind": lease.kind}
+                    for name, lease in self.leases.leases.items()
+                ),
+                key=lambda lease: lease["name"],
+            )
+        try:
+            count = len(PendingStore(self.directory).load()["decisions"])
+        except (OSError, PendingError, ValueError):
+            count = None
+        return {
+            "sync": sync,
+            "leases": {"leases": leases},
+            "decisions": {"count": count},
+        }
 
     def _desktop_ui(self):
         return create_ui(
@@ -1949,6 +1992,45 @@ class Server:
         self.clients_lock = threading.Lock()
         self.request_numbers = itertools.count(1)
         self.slots = threading.BoundedSemaphore(32)
+        self.subscribers = 0
+
+    #: At most this many event subscribers, so requests keep slots.
+    MAX_SUBSCRIBERS = 4
+    #: Seconds between a subscriber's checks for changes.
+    EVENT_POLL = 0.5
+
+    def _subscribe(self, connection, sock):
+        """Stream state changes to one subscriber until it or we stop.
+
+        The first events give the current state; later ones are sent
+        when it changes. A subscriber sends nothing more: its closing
+        (or anything it sends) ends the stream. It holds no lease, so
+        it never keeps the daemon from exiting when idle.
+        """
+        with self.clients_lock:
+            if self.subscribers >= self.MAX_SUBSCRIBERS:
+                raise ProtocolError("too many event subscribers")
+            self.subscribers += 1
+        try:
+            connection.send(
+                {"type": "accepted", "result": {"action": "subscribed"}}
+            )
+            sent = {}
+            while not self.stop_event.is_set():
+                for kind, state in self.controller.event_state().items():
+                    if sent.get(kind) != state:
+                        connection.send(
+                            {"type": "event", "event": kind, **state}
+                        )
+                        sent[kind] = state
+                readable, _, _ = select.select([sock], [], [], self.EVENT_POLL)
+                if readable:
+                    if sock.recv(1, socket.MSG_PEEK):
+                        raise ProtocolError("event subscribers send nothing")
+                    return
+        finally:
+            with self.clients_lock:
+                self.subscribers -= 1
 
     def listen(self):
         """Acquire the daemon lock and prepare the profile socket.
@@ -2084,6 +2166,10 @@ class Server:
                     )
                     token = log.set_requests([traced])
                     debug(f"request {request['command']} (debugged)")
+                if request["command"] == "subscribe":
+                    # validate_request allows no other fields.
+                    self._subscribe(connection, sock)
+                    break
                 if not waiting:
                     if request.get("ui") == "tty":
                         raise ProtocolError(

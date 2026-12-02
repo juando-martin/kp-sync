@@ -24,6 +24,7 @@ COMMANDS = {
     "eject",
     "access-op",
     "restore",
+    "subscribe",
 }
 ENVIRONMENT = {
     "DISPLAY",
@@ -180,6 +181,13 @@ def validate_request(message: dict) -> dict:
     }
     if set(message) - allowed:
         raise ProtocolError("unknown request field")
+    if command == "subscribe" and (
+        set(message) - {"version", "command", "wait", "ui"}
+        or message.get("wait", True) is not True
+        or message.get("ui", "none") != "none"
+    ):
+        # A stream changes nothing: no display, debugging or questions.
+        raise ProtocolError("subscribe takes no fields, UI or background")
     specific = {
         "dry_run": {"sync", "restore"},
         "mountpoint": {"attach", "detach", "up", "down", "eject"},
