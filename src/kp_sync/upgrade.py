@@ -13,6 +13,7 @@ the top: a later import would load the new release into this process.
 
 import contextlib
 import dataclasses
+import fcntl
 import hashlib
 import http.client
 import importlib.metadata
@@ -49,7 +50,7 @@ from kp_sync.integration import (
     unit_names,
 )
 from kp_sync.lock import LockTimeout, file_lock
-from kp_sync.log import error, logged
+from kp_sync.log import error, info, logged
 from kp_sync.paths import atomic_write, ensure_run_dir
 from kp_sync.pending import _read_private_json
 from kp_sync.services import (
@@ -115,12 +116,18 @@ def installed_key(version: str) -> tuple[int, ...]:
 # Environment ----------------------------------------------------------
 
 
-def check_environment(*, replace: bool = True, runner=subprocess.run) -> str:
+def check_environment(
+    *,
+    replace: bool = True,
+    profile: str | None = None,
+    runner=subprocess.run,
+) -> str:
     """Return the path of this installed kp-sync program.
 
     Args:
         replace: Also require a virtual environment of its own with a
             pip that can install into it.
+        profile: The profile, for the commands the messages name.
         runner: Runs external commands.
 
     Raises:
@@ -150,9 +157,14 @@ def check_environment(*, replace: bool = True, runner=subprocess.run) -> str:
     command = installed_executable()
     if not replace:
         # Installed in some other way: the program the units would
-        # name must be this release.
+        # name must be this installation's, not a wrapper or another
+        # copy that only reports the same version.
         found = _version(command, runner)
-        if not os.path.isabs(command) or found != kp_sync.__version__:
+        if (
+            not os.path.isabs(command)
+            or os.path.realpath(command) not in _own_programs(distribution)
+            or found != kp_sync.__version__
+        ):
             raise UpgradeError(
                 f"{command} is not this kp-sync ({kp_sync.__version__})"
             )
@@ -167,9 +179,23 @@ def check_environment(*, replace: bool = True, runner=subprocess.run) -> str:
     if result.returncode != 0:
         raise UpgradeError(
             "this environment has no pip; upgrade kp-sync with the "
-            f"tool that installed it, then run '{command} post-install'"
+            "tool that installed it, then run "
+            f"'{_post_install_command(profile, command)}'"
         )
     return command
+
+
+def _own_programs(distribution) -> set[str]:
+    """The real paths of the distribution's own ``kp-sync`` programs.
+
+    From its installation record: pip and pipx list the console
+    script there. Without a record, none can be told apart.
+    """
+    return {
+        os.path.realpath(distribution.locate_file(file))
+        for file in distribution.files or ()
+        if file.name == "kp-sync"
+    }
 
 
 def _pip(args, *, runner=subprocess.run, **kwargs):
@@ -269,17 +295,29 @@ def running_apps(config: Config, *, runner=subprocess.run) -> set[str]:
     processes it did not start only every ``poll_interval``.
     """
     prefix = "kp-sync-app-" + (f"{config.profile}-" if config.profile else "")
-    units = SystemdUser(runner=runner).active_units(prefix)
+    units = set(SystemdUser(runner=runner).active_units(prefix))
     found = set()
     for name, spec in app_specs(config).items():
-        # Exactly: the prefix also matches other profiles' units.
-        if app_unit_name(config.profile, name) in units:
+        unit = app_unit_name(config.profile, name)
+        if unit in units:
             found.add(f"app:{name}")
+            units.discard(unit)
         elif (
             spec.processes
             and spec.discover
             and scan_processes(Path("/proc"), spec.processes)
         ):
+            found.add(f"app:{name}")
+    # The prefix also matches other profiles' units; any other unit is
+    # an application this profile started and no longer configures.
+    others = tuple(
+        f"kp-sync-app-{path.stem}-"
+        for path in (Path.home() / ".config" / "kp-sync").glob("*.toml")
+        if path.stem not in (config.profile, "config")
+    )
+    for unit in units:
+        if not unit.startswith(others):
+            name = unit.removeprefix(prefix).removesuffix(".service")
             found.add(f"app:{name}")
     return found
 
@@ -383,18 +421,40 @@ def _refuse_private_daemon(config, directory, runner) -> None:
 
 
 @contextlib.contextmanager
-def _one_at_a_time():
-    """Exclude other upgrades and post-installs, of any profile."""
+def _one_at_a_time(inherited: int | None = None):
+    """Exclude other upgrades and post-installs, of any profile.
+
+    Yields the lock's descriptor. ``inherited`` is the descriptor an
+    upgrade handing over passed down: its lock is this one's, so no
+    other command can come in between. It is confirmed, never released
+    here (that would release the upgrade's own), and closed at the end.
+    """
+    path = ensure_run_dir() / "upgrade.lock"
+    busy = UpgradeError("another kp-sync upgrade or post-install is running")
+    if inherited is not None:
+        try:
+            held = os.fstat(inherited)
+            found = os.stat(path, follow_symlinks=False)
+            if (held.st_dev, held.st_ino) != (found.st_dev, found.st_ino):
+                raise UpgradeError("not the upgrade lock")
+            # Granted at once when the upgrade holds it on this very
+            # open file; refused when anyone else does.
+            fcntl.flock(inherited, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise busy from None
+        except OSError as exc:
+            raise UpgradeError(f"not the upgrade lock: {exc}") from None
+        try:
+            yield inherited
+        finally:
+            os.close(inherited)
+        return
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(
-                file_lock(ensure_run_dir() / "upgrade.lock", 0)
-            )
+            fd = stack.enter_context(file_lock(path, 0))
         except LockTimeout:
-            raise UpgradeError(
-                "another kp-sync upgrade or post-install is running"
-            ) from None
-        yield
+            raise busy from None
+        yield fd
 
 
 # Package --------------------------------------------------------------
@@ -659,7 +719,10 @@ def _active_daemon(names, runner) -> list[str]:
 class _Signals:
     """Record termination signals instead of dying half way.
 
-    Ignored signals (``nohup``) stay ignored.
+    Ignored signals (``nohup``) stay ignored. One that arrived and was
+    not acted on with :meth:`raise_received` is reported when the
+    context ends without an error: what it would have interrupted has
+    finished, so the outcome stands.
     """
 
     def __init__(self):
@@ -677,16 +740,19 @@ class _Signals:
     def raise_received(self):
         """Raise ``UpgradeError`` once a signal has arrived."""
         if self.received:
-            raise UpgradeError(
-                f"interrupted ({signal.Signals(self.received[0]).name})"
-            )
+            number = self.received[0]
+            self.received.clear()
+            raise UpgradeError(f"interrupted ({signal.Signals(number).name})")
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, kind, *_):
         for number, handler in self.previous.items():
             signal.signal(number, handler)
+        if kind is None and self.received:
+            name = signal.Signals(self.received[0]).name
+            info(f"interrupted ({name}), but finished")
 
 
 @contextlib.contextmanager
@@ -723,7 +789,9 @@ def _enabled(unit: str, runner) -> bool:
 
 
 def _profile_args(config) -> list[str]:
-    return ["--profile", config.profile] if config.profile else []
+    """``--profile NAME`` for a configuration or a profile name."""
+    profile = getattr(config, "profile", config)
+    return ["--profile", profile] if profile else []
 
 
 # Commands -------------------------------------------------------------
@@ -767,7 +835,7 @@ def upgrade(
     _daemon_unit(config)  # refuses a custom --config
     if sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
         raise UpgradeError("--sha256 must be 64 hexadecimal digits")
-    command = check_environment(runner=runner)
+    command = check_environment(profile=config.profile, runner=runner)
     release = find_release(version, opener=opener)
     current = kp_sync.__version__
     print(f"installed: {current}; PyPI: {release.version}", flush=True)
@@ -795,7 +863,7 @@ def upgrade(
     others = _other_profiles(config, default_install_paths(home).unit_dir)
     units = _profile_units(config, others)
     with _Signals() as signals:
-        with _one_at_a_time():
+        with _one_at_a_time() as lock:
             _require_unused(config, runner)
             stopped = _replace(
                 config,
@@ -809,11 +877,13 @@ def upgrade(
                 runner=runner,
                 opener=opener,
             )
-        if stopped is None:
-            print("nothing changed")
-            return 1
-        # Its own lock: post-install takes it.
-        return _hand_over(config, release, command, units, stopped, runner)
+            if stopped is None:
+                print("nothing changed")
+                return 1
+            # Still held: post-install is given it.
+            return _hand_over(
+                config, release, command, units, stopped, runner, lock
+            )
 
 
 def _refuse_ask(_prompt):
@@ -896,21 +966,23 @@ def _replace(
     return stopped
 
 
-def _hand_over(config, release, command, units, stopped, runner) -> int:
+def _hand_over(config, release, command, units, stopped, runner, lock) -> int:
     """Run the new release's post-install and return its status.
 
     It is given this profile's triggers, whose order with the daemon
-    matters; other profiles' ones, and after a failure everything that
-    was running, are started here.
+    matters, and the upgrade lock's descriptor; other profiles'
+    triggers, and after a failure everything that was running, are
+    started here.
     """
     own = set(units[0].values())
     argv = [command, *_profile_args(config), "post-install"]
     for kind in TRIGGERS:
         if units[0][kind] in stopped:
             argv += ["--start", units[0][kind]]
+    argv += ["--upgrade-lock", str(lock)]
     try:
         print(f"installed {release.version}", flush=True)
-        status = logged(runner)(argv).returncode
+        status = logged(runner)(argv, pass_fds=(lock,)).returncode
     except (OSError, subprocess.SubprocessError) as exc:
         error(f"cannot run post-install: {exc}")
         status = 1
@@ -987,6 +1059,7 @@ def post_install(
     config: Config,
     *,
     start=(),
+    upgrade_lock: int | None = None,
     home: Path | None = None,
     runner: Callable = subprocess.run,
     readiness=None,
@@ -997,6 +1070,8 @@ def post_install(
         config: Loaded profile configuration.
         start: This profile's triggers to start besides the active and
             the enabled ones: those :func:`upgrade` stopped.
+        upgrade_lock: The descriptor of the upgrade lock that
+            :func:`upgrade` holds and passed down.
         home: Home directory holding the units.
         runner: Runs external commands.
         readiness: Waits for the daemon's socket.
@@ -1013,8 +1088,10 @@ def post_install(
     unknown = set(start) - {names[kind] for kind in TRIGGERS}
     if unknown:
         raise UpgradeError(f"not this profile's: {', '.join(sorted(unknown))}")
-    command = check_environment(replace=False, runner=runner)
-    with _one_at_a_time():
+    command = check_environment(
+        replace=False, profile=config.profile, runner=runner
+    )
+    with _one_at_a_time(upgrade_lock):
         print(f"kp-sync {kp_sync.__version__} ({command})")
         paths = default_install_paths(home)
         if not (paths.unit_dir / unit).exists():
@@ -1028,17 +1105,7 @@ def post_install(
             return 0
         directory = ensure_run_dir(config.profile)
         _refuse_private_daemon(config, directory, runner)
-        try:
-            reasons = use_refusals(
-                config,
-                read_status(config, directory),
-                ignored=unfinished_sessions(directory),
-                runner=runner,
-            )
-        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-            raise UpgradeError(f"cannot read the status: {exc}") from exc
-        if reasons:
-            raise UpgradeError("not now:\n  " + "\n  ".join(reasons))
+        _require_unused_now(config, directory, runner)
         manage_daemon_service(config, "install", paths=paths, runner=runner)
         _refresh_desktop(config, paths, command)
         started = _restart(config, names, start, runner, readiness)
@@ -1051,12 +1118,34 @@ def post_install(
     return 0
 
 
+def _require_unused_now(config, directory, runner, *, stopped=False):
+    """Refuse on post-install's reasons (leases and applications).
+
+    Args:
+        stopped: The daemon is stopped and its locks are held by this
+            process; read only the files.
+    """
+    try:
+        reasons = use_refusals(
+            config,
+            read_status(config, directory, ask=not stopped),
+            ignored=unfinished_sessions(directory),
+            runner=runner,
+        )
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        raise UpgradeError(f"cannot read the status: {exc}") from exc
+    if reasons:
+        raise UpgradeError("not now:\n  " + "\n  ".join(reasons))
+
+
 def _restart(config, names, start, runner, readiness) -> list[str]:
     """Restart the triggers and the daemon; return the triggers.
 
     In this order: the socket unit must own the control socket given to
     the daemon, and with everything stopped it takes its new settings;
     the timer is last, since starting it can synchronize at once.
+    What started using the daemon since the first check refuses, once
+    it is stopped, and everything is started again.
     """
     active = _active_triggers([names], runner)
     wanted = [
@@ -1072,6 +1161,9 @@ def _restart(config, names, start, runner, readiness) -> list[str]:
         signals.defer()
         try:
             _stop(config, [names], active, runner)
+            directory = ensure_run_dir(config.profile)
+            with _locks(config, directory, []):
+                _require_unused_now(config, directory, runner, stopped=True)
             _reset_failed(
                 [names[kind] for kind in ("service", *TRIGGERS)], runner
             )

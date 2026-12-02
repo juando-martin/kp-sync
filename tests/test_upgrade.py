@@ -19,7 +19,7 @@ import tempfile
 import threading
 import time
 import unittest
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
 
 from kp_sync import upgrade as up
@@ -91,6 +91,8 @@ class FakeSystem:
         self.post_install = 0
         self.on_stop = None
         self.on_install = None
+        self.daemon_exits = None
+        self.on_post_install = None
 
     def __call__(self, argv, **kwargs):
         self.calls.append(list(argv))
@@ -103,10 +105,21 @@ class FakeSystem:
         elif argv == [COMMAND, "--version"]:
             out, code = f"kp-sync {self.installed}\n", self.version_code
         elif "post-install" in argv:
-            self.test.assertFalse(
+            # Held by the upgrade and given to post-install.
+            self.test.assertTrue(
                 up.lock_held(self.test.runtime / "kp-sync" / "upgrade.lock")
             )
+            lock = int(argv[argv.index("--upgrade-lock") + 1])
+            self.test.assertEqual(kwargs.get("pass_fds"), (lock,))
+            self.test.assertTrue(
+                os.path.samestat(
+                    os.fstat(lock),
+                    os.stat(self.test.runtime / "kp-sync" / "upgrade.lock"),
+                )
+            )
             self.active_at_post_install = set(self.active)
+            if self.on_post_install:
+                self.on_post_install()
             if isinstance(self.post_install, Exception):
                 raise self.post_install
             code = self.post_install
@@ -148,6 +161,8 @@ class FakeSystem:
             return ("enabled\n", 0) if on else ("disabled\n", 1)
         if action == "stop":
             self.active -= set(units)
+            if self.daemon_exits and "kp-sync@t.service" in units:
+                self.daemon_exits()
             if self.on_stop and "kp-sync@t.service" in units:
                 self.on_stop()
         if action == "start":
@@ -284,8 +299,15 @@ class Base(unittest.TestCase):
         thread = threading.Thread(
             target=lambda: server.serve(startup_sync=False)
         )
+
+        def stop():
+            server.stop_event.set()
+            thread.join(10)
+
         with patch("kp_sync.daemon.server.list_drives", return_value=[]):
             thread.start()
+            # Stopping its service ends it, and frees its lock.
+            self.system.daemon_exits = stop
             try:
                 deadline = time.monotonic() + 10
                 while not (self.run / "control.sock").exists():
@@ -293,19 +315,25 @@ class Base(unittest.TestCase):
                     time.sleep(0.01)
                 yield controller
             finally:
-                server.stop_event.set()
-                thread.join(10)
+                self.system.daemon_exits = None
+                stop()
         self.assertFalse(thread.is_alive())
 
     @contextlib.contextmanager
     def daemon(self, status):
         """A running daemon: its lock held, answering ``status``."""
         with (
-            file_lock(self.run / "daemon.lock", 0),
+            contextlib.ExitStack() as running,
             patch.object(up, "Client", autospec=True) as client,
         ):
+            running.enter_context(file_lock(self.run / "daemon.lock", 0))
+            # Stopping its service ends it, and frees its lock.
+            self.system.daemon_exits = running.close
             client.return_value.request.return_value = status
-            yield client
+            try:
+                yield client
+            finally:
+                self.system.daemon_exits = None
 
 
 class UpgradeTest(Base):
@@ -316,8 +344,9 @@ class UpgradeTest(Base):
         last = [
             COMMAND, "--profile", "t", "post-install",
             "--start", "kp-sync@t.socket", "--start", "kp-sync-hub@t.path",
+            "--upgrade-lock",
         ]  # fmt: skip
-        self.assertEqual(calls[-1], last)
+        self.assertEqual(calls[-1][:-1], last)
         self.assertEqual(self.system.active_at_post_install, set())
         stops = [call[3:] for call in self.system.ran("stop")]
         self.assertEqual(
@@ -500,13 +529,25 @@ class UpgradeTest(Base):
         self.processes = set()
         self.system.app_units = ["kp-sync-app-t-keepassxc.service"]
         self.refused("app:keepassxc")
+        # One no longer configured is still running.
+        self.system.app_units = ["kp-sync-app-t-removed.service"]
+        self.refused("app:removed")
         # Other profiles' units also match the prefix.
+        profiles = self.home / ".config" / "kp-sync"
+        (profiles / "t-x.toml").write_text("")
         self.system.app_units = ["kp-sync-app-t-x-keepassxc.service"]
         self.assertEqual(self.upgrade(), 0)
         self.system = FakeSystem(self)
         self.system.app_units = ["kp-sync-app-work-keepassxc.service"]
+        (profiles / "work.toml").write_text("")
         default = dataclasses.replace(self.config, profile=None)
         self.assertEqual(up.running_apps(default, runner=self.system), set())
+        # Without that profile, it may be the default profile's.
+        (profiles / "work.toml").unlink()
+        self.assertEqual(
+            up.running_apps(default, runner=self.system),
+            {"app:work-keepassxc"},
+        )
 
     def test_an_application_started_at_the_question_refuses(self):
         def ask(_):
@@ -683,6 +724,20 @@ class UpgradeTest(Base):
             self.upgrade()
         self.assertIn("kp-sync@t.socket", self.system.active)
 
+    def test_a_signal_during_the_hand_over_is_reported_after_it(self):
+        handler = Mock()
+        before = signal.signal(signal.SIGTERM, handler)
+        self.addCleanup(signal.signal, signal.SIGTERM, before)
+        self.system.on_post_install = lambda: os.kill(
+            os.getpid(), signal.SIGTERM
+        )
+        self.assertEqual(self.upgrade(), 0)
+        handler.assert_not_called()
+        self.assertIn("kp-sync@t.socket", self.system.active)
+        output = self.output.getvalue()
+        self.assertIn("interrupted (SIGTERM), but finished", output)
+        self.assertNotIn("post-install failed", output)
+
     def test_one_upgrade_at_a_time(self):
         lock = up.ensure_run_dir() / "upgrade.lock"
         with file_lock(lock, 0):
@@ -834,10 +889,20 @@ class EnvironmentTest(Base):
         self.program.write_text("")
         self.direct_url = None
         self.located = up.kp_sync.__file__
+        # The record's paths, as pip writes them.
+        self.files = [PurePosixPath("../../../bin/kp-sync")]
+        (self.prefix / "lib" / "python3" / "site-packages").mkdir(parents=True)
 
-    def environment(self, *, command=None, base="/usr", pip=0, replace=True):
+    def environment(
+        self, *, command=None, base="/usr", pip=0, replace=True, profile=None
+    ):
         distribution = Mock()
-        distribution.locate_file.return_value = self.located
+        distribution.files = self.files
+        distribution.locate_file.side_effect = lambda path: (
+            self.located
+            if str(path) == "kp_sync/__init__.py"
+            else self.prefix / "lib" / "python3" / "site-packages" / path
+        )
         distribution.read_text.return_value = self.direct_url
         runner = Mock(
             return_value=subprocess.CompletedProcess([], pip, "", "")
@@ -856,7 +921,34 @@ class EnvironmentTest(Base):
                 return_value=str(command or self.program),
             ),
         ):
-            return up.check_environment(replace=replace, runner=runner)
+            return up.check_environment(
+                replace=replace, profile=profile, runner=runner
+            )
+
+    def test_post_install_needs_this_installations_program(self):
+        # A wrapper reporting the same version is not this one.
+        wrapper = self.root / "wrapper" / "kp-sync"
+        wrapper.parent.mkdir()
+        wrapper.write_text("")
+        link = self.root / "kp-sync"
+        link.symlink_to(self.program)
+        with patch.object(up, "_version", return_value=up.kp_sync.__version__):
+            with self.assertRaisesRegex(up.UpgradeError, "not this kp-sync"):
+                self.environment(command=wrapper, replace=False)
+            self.assertEqual(
+                self.environment(command=link, replace=False), str(link)
+            )
+            # Without a record, none can be told apart.
+            self.files = None
+            with self.assertRaisesRegex(up.UpgradeError, "not this kp-sync"):
+                self.environment(command=link, replace=False)
+
+    def test_no_pip_names_this_profiles_post_install(self):
+        for profile, words in (("work", "--profile work "), (None, "")):
+            with self.assertRaisesRegex(
+                up.UpgradeError, f"kp-sync {words}post-install'"
+            ):
+                self.environment(pip=1, profile=profile)
 
     def test_ordinary_installation_keeps_its_link(self):
         link = self.root / "kp-sync"
@@ -1027,14 +1119,64 @@ class PostInstallTest(Base):
                 self.assertTrue(before <= self.system.active)
 
     def test_termination_waits_for_the_restart(self):
-        before = signal.signal(signal.SIGHUP, Mock())
+        # Not lost: reported once the daemon is back, as finished.
+        handler = Mock()
+        before = signal.signal(signal.SIGHUP, handler)
         self.addCleanup(signal.signal, signal.SIGHUP, before)
-        handler = signal.getsignal(signal.SIGHUP)
         self.system.on_stop = lambda: os.kill(os.getpid(), signal.SIGHUP)
         self.assertEqual(self.post_install(), 0)
         handler.assert_not_called()
         self.assertIs(signal.getsignal(signal.SIGHUP), handler)
         self.assertIn("kp-sync@t.service", self.system.active)
+        self.assertIn(
+            "interrupted (SIGHUP), but finished", self.output.getvalue()
+        )
+
+    def test_an_application_started_while_stopping_refuses(self):
+        def start():
+            self.processes = {123}
+
+        self.system.on_stop = start
+        with self.assertRaisesRegex(up.UpgradeError, "app:keepassxc"):
+            self.post_install()
+        self.assertIn("kp-sync@t.service", self.system.active)
+        self.assertIn("kp-sync@t.socket", self.system.active)
+
+    def test_the_upgrades_lock_is_taken_over(self):
+        lock = up.ensure_run_dir() / "upgrade.lock"
+        child = (
+            "import sys\n"
+            "from kp_sync import upgrade as up\n"
+            "with up._one_at_a_time(int(sys.argv[1])):\n"
+            "    print('held', up.lock_held(up.ensure_run_dir()"
+            " / 'upgrade.lock'))\n"
+        )
+
+        def run(fd):
+            return subprocess.run(
+                [sys.executable, "-c", child, str(fd)],
+                pass_fds=(fd,),
+                env={**os.environ, "PYTHONPATH": str(Path(up.__file__)
+                                                     .parents[1])},
+                capture_output=True,
+                text=True,
+                timeout=60,
+                stdin=subprocess.DEVNULL,
+            )  # fmt: skip
+
+        with file_lock(lock, 0) as fd:
+            result = run(fd)
+            self.assertEqual(result.stdout, "held True\n", result.stderr)
+            # Closing its copy did not release the upgrade's lock.
+            self.assertTrue(up.lock_held(lock))
+            with open(lock) as other:
+                # Another process's lock is not this upgrade's.
+                result = run(other.fileno())
+                self.assertIn("another kp-sync upgrade", result.stderr)
+        with open(self.root / "elsewhere", "w") as stray:
+            result = run(stray.fileno())
+            self.assertIn("not the upgrade lock", result.stderr)
+        self.assertFalse(up.lock_held(lock))
 
     def test_an_unsafe_desktop_entry_is_reported_and_skipped(self):
         text = "[Desktop Entry]\nExec=/x/kp-sync --profile t run\n"
@@ -1044,6 +1186,11 @@ class PostInstallTest(Base):
         self.assertEqual(self.entry.read_text(), text)
         self.assertIn("not refreshed", self.output.getvalue())
         self.assertIn("start kp-sync@t.service", self.steps())
+
+    def test_the_upgrade_handing_over_gives_its_lock(self):
+        with file_lock(up.ensure_run_dir() / "upgrade.lock", 0) as fd:
+            # Its own copy: post-install closes it.
+            self.assertEqual(self.post_install(upgrade_lock=os.dup(fd)), 0)
 
     def test_not_during_an_upgrade(self):
         with file_lock(up.ensure_run_dir() / "upgrade.lock", 0):
@@ -1057,7 +1204,9 @@ class PostInstallTest(Base):
         with patch.object(up, "post_install", return_value=0) as run:
             main(["--profile", "t", "post-install", "--start", "a",
                   "--start", "b"])  # fmt: skip
-        self.assertEqual(run.call_args.kwargs, {"start": ["a", "b"]})
+        self.assertEqual(
+            run.call_args.kwargs, {"start": ["a", "b"], "upgrade_lock": None}
+        )
 
     def test_each_desktop_entry_is_refreshed_only_when_it_is_ours(self):
         autostart = self.home / ".config/autostart/kp-sync-keepassxc.desktop"
@@ -1130,11 +1279,12 @@ class PostInstallTest(Base):
     def test_a_real_daemon_is_asked(self):
         self.system.active.add("kp-sync@t.service")
         with self.real_daemon() as controller:
-            self.assertEqual(self.post_install(), 0)
             controller.leases.take("app:memory", "app")
-            self.system.active.add("kp-sync@t.service")
             with self.assertRaisesRegex(up.UpgradeError, "app:memory"):
                 self.post_install()
+            self.assertEqual(self.system.ran("stop"), [])
+            controller.leases.release("app:memory")
+            self.assertEqual(self.post_install(), 0)
 
     def test_triggers_enabled_until_reboot_are_started(self):
         for state, expected in (

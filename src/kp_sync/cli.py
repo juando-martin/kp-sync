@@ -399,6 +399,13 @@ def _build_parser() -> argparse.ArgumentParser:
                 default=[],
                 help=argparse.SUPPRESS,
             )
+            # From upgrade: the descriptor of the lock it holds.
+            command_parser.add_argument(
+                "--upgrade-lock",
+                metavar="FD",
+                type=int,
+                help=argparse.SUPPRESS,
+            )
         elif name == "completion":
             command_parser.add_argument(
                 "action", choices=("install",), help="what to do"
@@ -636,7 +643,9 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         try:
             config = load_config(args.config, profile=args.profile)
             if args.command == "post-install":
-                return post_install(config, start=args.start)
+                return post_install(
+                    config, start=args.start, upgrade_lock=args.upgrade_lock
+                )
             return upgrade(
                 config,
                 args.version,

@@ -289,8 +289,10 @@ it sends nothing but the requests for its package. Steps:
    start one and taking its lock would make a starting one fail.
    Otherwise the cached status and the unexpired leases on disk are used,
    with a lease per session record. Applications are looked for directly
-   (this profile's exact units, and processes): their leases exist only
-   in the daemon's memory. There is no `--force`: the user closes
+   (this profile's application units, and processes): their leases exist
+   only in the daemon's memory. A running unit of an application the
+   profile no longer configures counts too; a unit name that starts with
+   another existing profile's prefix is that profile's. There is no `--force`: the user closes
    KeePassXC and unplugs the drives. One upgrade or `post-install` runs
    at a time, of any profile (`upgrade.lock` in the default runtime
    directory; `--check` does not take it).
@@ -313,11 +315,17 @@ it sends nothing but the requests for its package. Steps:
    `keepassxc` extra is included when `[credentials.keepassxc]` is set.
    `pip check` must run and report nothing for kp-sync. pip runs in its
    own session and SIGINT, SIGHUP and SIGTERM are deferred until it ends,
-   so closing the terminal cannot leave the package half replaced.
+   so closing the terminal cannot leave the package half replaced. One
+   that arrived stops the upgrade there; during the hand-over, which is
+   not interrupted either, it is reported at the end ("interrupted,
+   but finished") and the outcome stands.
 7. **Hand over.** Release the locks and run the new `post-install` by
    the same path as this program, so units keep naming it, with the
-   triggers of this profile that were running (hidden `--start`). Then
-   start the other profiles' ones.
+   triggers of this profile that were running (hidden `--start`) and the
+   still-held `upgrade.lock` (an inherited descriptor, hidden
+   `--upgrade-lock`): post-install confirms it is that lock and holds it,
+   never unlocking it, so no other upgrade or post-install comes in
+   between. Then start the other profiles' ones.
 
 If step 5 refuses, or step 6 or 7 fails, everything that was running is
 started again, the daemon included, and the message gives the version
@@ -326,8 +334,10 @@ There is no automatic rollback; `kp-sync upgrade OLD` is the rollback.
 
 `kp-sync post-install` needs no network of its own and is also the step
 after a manual pip or pipx upgrade; it does not require a virtual
-environment, only that the program the units would name is this release
-(not a checkout or an editable installation). It refuses on step 2's
+environment, only that the program the units would name is this
+installation's own `kp-sync`, as its installation record lists it (not a
+wrapper or another copy reporting the same version, a checkout or an
+editable installation). It refuses on step 2's
 leases and applications, but the daemon may be running, and neither a
 pending decision's own lease nor an unfinished session (its owner dead;
 the restarted daemon finds it again from its record) counts, so a
@@ -335,8 +345,11 @@ release fixing either can be installed by hand. It rewrites the units
 only when this profile has them (otherwise it names `service install
 daemon`), and each desktop entry only when it exists, is this profile's
 and was not disabled by the user; one that cannot be rewritten safely is
-reported and skipped. Then, with termination signals deferred, it stops
-the active triggers and the daemon; clears start-limit failures; starts
+reported and skipped. Then, with termination signals deferred (reported
+at the end as "interrupted, but finished"), it stops the active triggers
+and the daemon; takes this profile's daemon, access-operation and engine
+locks and checks the leases and applications again from the files, so
+that one that began meanwhile refuses; clears start-limit failures; starts
 the socket and hub path units (so that a changed socket takes effect and
 owns the control socket); starts the daemon with the readiness check of
 `service restart`; and starts the timer last, since that can synchronize
