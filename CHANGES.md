@@ -13,6 +13,12 @@ hold the details; design decisions live in the `design/` chapters.
   unsynced or in use. `post-install` alone completes a manual pip or
   pipx upgrade.
 
+### Changed
+
+- The KeePassXC password lookup uses kp-sync's own protocol client: the
+  `keepassxc` extra now installs PyNaCl instead of
+  `keepassxc-proxy-client`. Existing pairings keep working.
+
 ### Fixed
 
 - The release tool's `install` no longer enables or recreates a

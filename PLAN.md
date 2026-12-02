@@ -280,7 +280,7 @@ join this list as one line and wait their turn.
     KeePassXC lookup).
 
 21. **`kp-sync upgrade` and `post-install`.** Approved 2026-12-01;
-    implemented on branch `upgrade-command` (`upgrade.py`; rules in
+    implemented, merged 2026-12-02, not released (`upgrade.py`; rules in
     "Upgrading an installation", configuration/commands chapter).
     Synthetic tests with mutation checks. Live (2026-12-01, a throwaway
     uv environment with real pip and locks, a stand-in for PyPI and no
@@ -290,16 +290,18 @@ join this list as one line and wait their turn.
     transient socket, path, timer and service units: upgrade,
     `post-install` alone, a failing hand-over and SIGHUP. Not live: the
     installed production units, real PyPI, pipx. Code reviewed four
-    times (36 findings, fixed; the fourth round's fixes, on branch
-    `upgrade-review4`, not reviewed).
+    times (36 findings, fixed; the fourth round's fixes not reviewed
+    and not run live).
 
-22. **Own KeePassXC client on PyNaCl.** Approved in principle
-    2026-12-01, after 21; design not written. Replace
-    `keepassxc-proxy-client` 0.1.7, whose framing, nonce check and
-    timeouts `keepassxc.py` already overrides. Adapt (not depend on) the
-    client of the same owner's sesscred; keep the pairing file, the
-    database hash check on every reply, the limit on the whole
-    transaction and the 1 MiB reply bound; add `SO_PEERCRED`. Small.
+22. **Own KeePassXC client on PyNaCl.** Approved 2026-12-01;
+    implemented, merged 2026-12-02, not released
+    (`keepassxc_client.py`; rules in "Own protocol client",
+    interaction chapter). Replaces `keepassxc-proxy-client` 0.1.7; the
+    `keepassxc` extra is PyNaCl. Tested against a fake KeePassXC server
+    with real NaCl in KeePassXC's message format, with mutation checks.
+    Not reviewed. Not live: no pairing with a real KeePassXC yet; the
+    first one must confirm that 2.6.6 and 2.7.10 name the database
+    (`hash`) in every encrypted reply, which the client now requires.
 
 ## Deferred and supervised work
 
