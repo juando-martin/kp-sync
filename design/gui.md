@@ -254,6 +254,11 @@ command printed is shown.
   keys, an agent or the desktop's askpass helper; the window never asks
   for a password, and a login that needs typing goes through
   `kp-sync session TARGET` in a terminal.
+- **Drive names** (Drives page): a `[drives.aliases]` name, else the
+  udevmon device whose match has both `drive_serial` and `fs_uuid`
+  (`devices list --json`, read-only, at most once a minute; a name
+  given to two drives, or two names to one, is not used), else the
+  identity, which has its own column.
 - **Set up another machine** (Machines page): the steps as text to
   read and copy (install from PyPI, `kp-sync setup HOST --dry-run`, then
   `setup`, udevmon, `doctor`) with a link to the guide built from the

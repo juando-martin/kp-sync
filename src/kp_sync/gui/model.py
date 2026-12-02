@@ -10,7 +10,7 @@ a password or writes a file, so the window can refresh it at any time.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -46,12 +46,15 @@ class Snapshot:
         password: Whether the profile's password is cached in the
             kernel keyring (None: unknown); the password itself is
             never read.
+        drive_names: udevmon's device name for each drive identity
+            (``SERIAL:FS_UUID``) it names; empty when unknown.
     """
 
     status: dict[str, Any]
     daemon: bool
     error: str | None = None
     password: bool | None = None
+    drive_names: dict[str, str] = field(default_factory=dict)
 
 
 def read_snapshot(
@@ -60,6 +63,7 @@ def read_snapshot(
     *,
     client=None,
     credentials=None,
+    drive_names=None,
 ) -> Snapshot:
     """Read the status as ``kp-sync status --json`` does.
 
@@ -71,6 +75,8 @@ def read_snapshot(
             start a daemon.
         credentials: The ``CredentialProvider`` to ask whether a
             password is cached (tests pass one with a fake keyring).
+        drive_names: Returns udevmon's names by drive identity (see
+            :func:`udevmon_drive_names`); its failure leaves them out.
 
     Returns:
         The daemon's answer when it runs, else the cached status.
@@ -78,7 +84,54 @@ def read_snapshot(
     from dataclasses import replace
 
     snapshot = _read_status(config, Path(run_directory), client)
-    return replace(snapshot, password=_password_cached(config, credentials))
+    names: dict[str, str] = {}
+    if drive_names is not None:
+        try:
+            names = dict(drive_names())
+        except Exception:  # names are a nicety; the status still shows
+            names = {}
+    return replace(
+        snapshot,
+        password=_password_cached(config, credentials),
+        drive_names=names,
+    )
+
+
+def udevmon_drive_names(*, runner=None) -> dict[str, str]:
+    """udevmon's device names by ``SERIAL:FS_UUID``; read-only.
+
+    Only devices whose match has both ``drive_serial`` and ``fs_uuid``
+    name a drive, as ``drive-retire`` resolves them; a name given to
+    two identities, or two names to one, is left out. No udevmon:
+    no names.
+    """
+    import subprocess
+
+    from kp_sync import udevmon
+
+    tool = udevmon.Udevmon(runner or subprocess.run)
+    try:
+        devices = tool.devices()
+    except (udevmon.UdevmonError, OSError):
+        return {}
+    found: dict[str, set[str]] = {}
+    for device in devices:
+        match = device.get("match") if isinstance(device, dict) else None
+        name = device.get("name") if isinstance(device, dict) else None
+        if not isinstance(match, dict) or not isinstance(name, str):
+            continue
+        serial, fs_uuid = match.get("drive_serial"), match.get("fs_uuid")
+        if isinstance(serial, str) and isinstance(fs_uuid, str):
+            found.setdefault(f"{serial}:{fs_uuid}", set()).add(name)
+    owners: dict[str, int] = {}
+    for names in found.values():
+        for name in names:
+            owners[name] = owners.get(name, 0) + 1
+    return {
+        identity: next(iter(names))
+        for identity, names in found.items()
+        if len(names) == 1 and owners[next(iter(names))] == 1
+    }
 
 
 def _password_cached(config: Config, credentials) -> bool | None:
@@ -162,13 +215,18 @@ def machines(status: dict[str, Any]) -> list[dict[str, Any]]:
     return [row for row in copies(status) if row.get("kind") == "hub"]
 
 
-def drives(status: dict[str, Any]) -> list[dict[str, Any]]:
+def drives(
+    status: dict[str, Any], names: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
     """Pendrives: those recorded in the history and attached ones.
 
     Each row has ``attached`` (the daemon holds a drive lease for it)
-    besides the copy's fields; an attached drive with no record yet is
-    listed with only its identity.
+    and ``technical`` (``SERIAL:FS_UUID``) besides the copy's fields;
+    an attached drive with no record yet is listed with only its
+    identity. A drive the status names only by its identity (no
+    ``[drives.aliases]`` entry) takes its udevmon name from ``names``.
     """
+    names = names or {}
     attached = {
         name
         for name, lease in (status.get("leases") or {}).items()
@@ -181,14 +239,25 @@ def drives(status: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         technical = row["identity"].removeprefix("drive:")
         seen.add(technical)
-        rows.append({**row, "attached": _attached(technical, attached)})
+        name = row.get("name")
+        if name in (None, "", technical) and technical in names:
+            name = names[technical]
+        rows.append(
+            {
+                **row,
+                "name": name,
+                "technical": technical,
+                "attached": _attached(technical, attached),
+            }
+        )
     for name in sorted(attached):
         technical = name.removeprefix("drive:")
         if technical not in seen:
             rows.append(
                 {
                     "identity": f"drive:{technical}",
-                    "name": technical,
+                    "name": names.get(technical, technical),
+                    "technical": technical,
                     "kind": "drive",
                     "state": "not synchronized yet",
                     "attached": True,
@@ -328,3 +397,35 @@ def another_machine_text(profile: str | None, url: str | None) -> str:
     if url:
         lines += ["", f"The full guide: {url}"]
     return "\n".join(lines)
+
+
+#: Seconds udevmon's drive names are reused before asking it again.
+NAMES_FOR = 60.0
+
+
+def _monotonic() -> float:
+    import time
+
+    return time.monotonic()
+
+
+class Cached:
+    """A function's result, reused for ``seconds``; thread-safe."""
+
+    def __init__(self, function, seconds: float, *, clock=_monotonic):
+        self.function = function
+        self.seconds = seconds
+        self.clock = clock
+        import threading
+
+        self._lock = threading.Lock()
+        self._value = None
+        self._at: float | None = None
+
+    def __call__(self):
+        with self._lock:
+            now = self.clock()
+            if self._at is None or now - self._at >= self.seconds:
+                self._value = self.function()
+                self._at = now
+            return self._value

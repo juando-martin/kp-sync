@@ -26,6 +26,9 @@ hold the details; design decisions live in the `design/` chapters.
 - The window's SSH sessions page starts and stops the named sessions
   and shows the running ones with their key expiry; the machines page
   shows the steps to set up another machine.
+- The window's drives page names each drive by its `[drives.aliases]`
+  entry or, failing that, its udevmon device name, and shows its
+  identity beside it.
 - `examples/kp-sync-gui.desktop`: a menu entry for the window, to copy
   by hand with your profile filled in.
 - With the Qt dialogs, the shutdown question offering to save an

@@ -510,6 +510,7 @@ class DrivesPage(Page):
         self.table = Table(
             [
                 tr("Drive"),
+                tr("Identity"),
                 tr("Attached"),
                 tr("State"),
                 tr("Last synchronized"),
@@ -535,12 +536,13 @@ class DrivesPage(Page):
 
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
         selected = self.selected()
-        self.rows = model.drives(snapshot.status)
+        self.rows = model.drives(snapshot.status, snapshot.drive_names)
         self.table.fill(
             [
                 (
                     [
                         row.get("name"),
+                        row.get("technical", ""),
                         tr("yes") if row.get("attached") else tr("no"),
                         row.get("state"),
                         row.get("synchronized_age", ""),
@@ -1313,8 +1315,12 @@ def run(config, run_directory) -> int:
         from kp_sync.daemon.client import Client
         from kp_sync.gui.wizards import Wizards
 
+        drive_names = model.Cached(model.udevmon_drive_names, model.NAMES_FOR)
+
         window = MainWindow(
-            lambda: model.read_snapshot(config, run_directory),
+            lambda: model.read_snapshot(
+                config, run_directory, drive_names=drive_names
+            ),
             profile=config.profile,
             settings=settings,
             # Client.subscribe never starts a daemon.

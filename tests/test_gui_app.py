@@ -12,9 +12,10 @@ import io
 import os
 import threading
 import time
+import subprocess
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kp_sync import cli
 from kp_sync.daemon.client import Client
@@ -1112,3 +1113,101 @@ class InstanceTest(QtCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DriveNamesTest(unittest.TestCase):
+    def test_udevmon_names_only_for_bare_identities(self):
+        copies = dict(STATUS["copies"])
+        copies["drive:SERIAL3:0000-0003"] = {
+            "kind": "drive",
+            "name": "SERIAL3:0000-0003",
+            "state": "unchanged",
+        }
+        names = {
+            "SERIAL1:0000-0001": "key-blue",
+            "SERIAL2:0000-0002": "key-new",
+            "SERIAL3:0000-0003": "key-daily",
+        }
+        rows = {
+            row["technical"]: row
+            for row in model.drives(status(copies=copies), names)
+        }
+        # An alias from the configuration wins over udevmon's name.
+        self.assertEqual(rows["SERIAL1:0000-0001"]["name"], "<b>blue</b>")
+        self.assertEqual(rows["SERIAL3:0000-0003"]["name"], "key-daily")
+        self.assertEqual(rows["SERIAL2:0000-0002"]["name"], "key-new")
+        self.assertEqual(
+            model.drives(status(copies=copies))[0]["technical"],
+            "SERIAL1:0000-0001",
+        )
+
+    def run_udevmon(self, devices, returncode=0):
+        import json
+
+        def runner(argv, **kwargs):
+            self.assertEqual(argv, ["udevmon", "devices", "list", "--json"])
+            return subprocess.CompletedProcess(
+                argv, returncode, json.dumps(devices), ""
+            )
+
+        return model.udevmon_drive_names(runner=runner)
+
+    def test_names_from_udevmon(self):
+        def device(name, **match):
+            return {"name": name, "match": match}
+
+        self.assertEqual(
+            self.run_udevmon(
+                [
+                    device("key", drive_serial="S1", fs_uuid="U1"),
+                    device("usb-only", serial="S9"),
+                    device("fs-only", fs_uuid="U2"),
+                    device("twice-a", drive_serial="S3", fs_uuid="U3"),
+                    device("twice-b", drive_serial="S3", fs_uuid="U3"),
+                    device("both", drive_serial="S4", fs_uuid="U4"),
+                    device("both", drive_serial="S5", fs_uuid="U5"),
+                    "junk",
+                ]
+            ),
+            {"S1:U1": "key"},
+        )
+        self.assertEqual(self.run_udevmon([], returncode=2), {})
+
+        def missing(argv, **kwargs):
+            raise FileNotFoundError("udevmon")
+
+        self.assertEqual(model.udevmon_drive_names(runner=missing), {})
+
+    def test_a_failing_name_reader_leaves_the_status(self):
+        read = model.Snapshot(status(), True)
+        with patch.object(model, "_read_status", return_value=read):
+            snapshot = model.read_snapshot(
+                Mock(),
+                "/nonexistent",
+                credentials=Mock(is_cached=Mock(return_value=None)),
+                drive_names=Mock(side_effect=RuntimeError("boom")),
+            )
+            self.assertEqual(snapshot.status, status())
+            self.assertEqual(snapshot.drive_names, {})
+            named = model.read_snapshot(
+                Mock(),
+                "/nonexistent",
+                credentials=Mock(is_cached=Mock(return_value=None)),
+                drive_names=lambda: {"S:U": "key"},
+            )
+            self.assertEqual(named.drive_names, {"S:U": "key"})
+
+    def test_cached_for_a_while(self):
+        now = [0.0]
+        calls = []
+
+        def read():
+            calls.append(now[0])
+            return {"n": len(calls)}
+
+        cached = model.Cached(read, 60, clock=lambda: now[0])
+        self.assertEqual(cached(), {"n": 1})
+        now[0] = 59
+        self.assertEqual(cached(), {"n": 1})
+        now[0] = 60
+        self.assertEqual(cached(), {"n": 2})
