@@ -290,12 +290,53 @@ class SnapshotTest(Base):
         self.assertFalse(snapshot.daemon)
         self.assertIsNone(snapshot.error)
 
+    def test_a_socket_held_for_activation_is_not_touched(self):
+        # As systemd holds it for socket activation: it accepts, and
+        # accepting would start the daemon.
+        import socket
+
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(str(self.run / "control.sock"))
+        os.chmod(self.run / "control.sock", 0o600)
+        listener.listen(4)
+        listener.settimeout(0.1)
+        accepted = []
+        done = threading.Event()
+
+        def accept():
+            while not done.is_set():
+                try:
+                    connection, _ = listener.accept()
+                except (socket.timeout, OSError):
+                    continue
+                accepted.append(True)
+                connection.close()
+
+        thread = threading.Thread(target=accept)
+        thread.start()
+        try:
+            snapshot = self.read()
+            follow = model.only_when_running(
+                self.run,
+                lambda: Client(self.config, directory=self.run).subscribe(),
+            )
+            with self.assertRaises(ConnectionRefusedError):
+                follow()
+        finally:
+            done.set()
+            thread.join(5)
+        self.assertEqual(accepted, [])
+        self.assertFalse(snapshot.daemon)
+        self.assertIsNone(snapshot.error)
+
     def test_the_running_daemon_answers(self):
         with self.real_daemon():
             wait_until_listening(self)
             snapshot = self.read()
         self.assertTrue(snapshot.daemon)
         self.assertIn("syncing", snapshot.status, snapshot.error)
+        self.assertFalse(model.daemon_running(self.run))
         self.assertIn("leases", snapshot.status)
 
     def test_an_unreadable_status_is_shown_not_raised(self):

@@ -473,7 +473,13 @@ session
 .RB ( end\-session )
 and retires old session records
 .RB ( retire\-session ),
-asking first, and never asks for a password. The machines page opens a
+asking first, and never asks for a password. The daemon page shows
+whether the daemon runs and its journal messages, and runs
+.B service start|stop|restart daemon
+and
+.B service enable|disable daemon \-\-now
+(asking before stopping). The window never starts a daemon by itself.
+The machines page opens a
 wizard for a new database: KeePassXC creates the database, then the
 wizard runs
 .B setup

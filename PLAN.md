@@ -344,7 +344,11 @@ join this list as one line and wait their turn.
     record retirement; it found the rescue's flat-lsblk bug (fixed) and
     a udevmon `apply` bug (reported to udevmon). Left in G4: the
     session self-test; a live run of the new database wizard. Closing
-    the window now quits (keeping it in the tray is an option).
+    the window now quits (keeping it in the tray is an option). Daemon
+    page (state, start/stop/restart, turn on/off, journal); the GUI no
+    longer wakes a stopped daemon through its socket. Owner
+    (2026-12-03): the GUI should cover everything the CLI does, except
+    the kp-access service, which is to be replaced.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released

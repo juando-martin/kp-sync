@@ -1238,6 +1238,33 @@ class Wizards:
 
         return commands.stop_session(self.config, name)
 
+    def daemon_state(self) -> dict:
+        from kp_sync.gui import commands
+
+        return commands.daemon_state(self.config, self.run_directory)
+
+    def daemon_service(self, action: str):
+        from kp_sync.gui import commands
+
+        outcome = commands.daemon_service(self.config, action)
+        if outcome.returncode:
+            raise CommandError(
+                outcome.output
+                or f"kp-sync service {action} daemon failed "
+                f"({outcome.returncode})"
+            )
+        return outcome
+
+    def daemon_refusals(self):
+        from kp_sync.daemon_restart import restart_refusals
+
+        return restart_refusals(self.config, self.run_directory)
+
+    def daemon_log(self) -> str:
+        from kp_sync.gui import commands
+
+        return commands.daemon_log(self.config)
+
     def session_defaults(self) -> dict:
         settings = self.current_config().sessions
         return {

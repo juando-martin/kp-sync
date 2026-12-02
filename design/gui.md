@@ -55,13 +55,17 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   copies with the profile filled in; kp-sync installs no entry for it
   (and tests never install one).
 - Pages read `gui/model.py`'s snapshot, in a thread, one reading at a
-  time: the running daemon's `status` answer (never activating one), or
-  the cached status `kp-sync status` reads without a daemon. A reading
+  time: the running daemon's `status` answer, or the cached status
+  `kp-sync status` reads without a daemon. A daemon runs when it holds
+  `daemon.lock` (read from the kernel's lock table); only then does the
+  GUI connect. The socket alone proves nothing: with socket activation
+  systemd holds `control.sock`, and connecting would start the daemon,
+  so polling it would keep a stopped daemon running. A reading
   that fails is shown as the problem, never a crash. It is read again
   every ten seconds, on **Refresh** and after each daemon event;
   nothing in it contacts an endpoint.
-- A thread follows the daemon's events (`Client.subscribe`, which never
-  starts a daemon; tried again every five seconds while none runs, and
+- A thread follows the daemon's events (`Client.subscribe`, only while
+  the lock shows a daemon, for the same reason; tried again every five seconds while none runs, and
   after a stream ends or breaks). The Activity page lists their changes
   (sync started and finished or failed, leases started and ended,
   decision count), kept in memory only and bounded. The tray icon shows
@@ -223,6 +227,24 @@ was. Then it calls `daemon_restart.restart_when_idle` (G2, done), which does:
    It never forces a restart and never starts a stopped daemon (its
    lock is checked; no socket connection could activate one).
 
+## Daemon page
+
+Shows whether the daemon runs (its lock), its service's state and
+whether its socket unit is enabled, and the latest 300 messages of the
+daemon and its sync service (`journalctl --user`, read while the page
+shows and on **Refresh**; kp-sync never logs a password). Its buttons
+run the CLI's own commands: **Start**, **Stop** and **Restart** are
+`service start|stop|restart daemon` (Stop leaves the triggers on, so
+something may start it again soon); **Turn off** is `service disable
+daemon --now` (socket, hub watch and timer disabled, then stopped;
+kp-sync commands, drive hooks and launchers still start it when they
+need it) and **Turn on** is `service enable daemon --now`. Stop,
+Restart and Turn off ask first, listing what is in use
+(`restart_refusals`), No the default. A daemon started by hand (lock
+held, service inactive) is shown as such, without Stop. Profiles read
+with `--config` have no units: the page says so and offers nothing.
+The access service is left out (to be replaced).
+
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would
@@ -329,7 +351,8 @@ never refresh by themselves.
 | G5 | History graph and restore browser | `history --json`, `restore` (PLAN 2's diff) |
 | G5 | Large-deletion confirmation listing entries | needs an engine field; owner decision |
 | G5 | Cloud reachability, doctor with safe local fixes | `doctor --json` |
-| G5 | Services, journal viewer with per-request debug | `service`, `journalctl` |
+| G4 | Daemon page (done): state, Start/Stop/Restart, Turn on/off, journal | `service … daemon`, `journalctl` |
+| G5 | Other services, journal with per-request debug | `service`, `journalctl` |
 | G5 | Maintenance previews | `cleanup`, `repair-history` |
 | G5 | Upgrade with live refusal reasons | `upgrade --check` |
 | G5 | KeePassXC pairing and test lookup | `keepassxc` module, `keepassxc-disconnect` |

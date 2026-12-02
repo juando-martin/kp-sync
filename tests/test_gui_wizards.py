@@ -1530,3 +1530,231 @@ class NewDatabaseWizardTest(QtCase):
         wizard.next()
         self.assertIs(wizard.currentPage(), wizard.database_page)
         self.assertEqual(self.applied, [])
+
+
+class DaemonCommandsTest(Base):
+    def setUp(self):
+        super().setUp()
+        from kp_sync.config import load_config
+
+        (self.home / ".config" / "kp-sync" / "t.toml").write_text("")
+        self.config = load_config(None, profile="t", environ=dict(os.environ))
+
+    def test_state_asks_systemd_and_never_the_socket(self):
+        calls = []
+
+        def systemctl(argv, **kwargs):
+            calls.append(argv)
+            out = "inactive" if "is-active" in argv else "enabled"
+            return subprocess.CompletedProcess(argv, 3, out + "\n", "")
+
+        with patch.object(
+            commands, "run", side_effect=AssertionError("kp-sync ran")
+        ):
+            state = commands.daemon_state(
+                self.config, self.run, runner=systemctl
+            )
+        self.assertEqual(
+            (state["running"], state["state"], state["activation"]),
+            (False, "inactive", "enabled"),
+        )
+        self.assertEqual(
+            calls,
+            [
+                [
+                    "systemctl",
+                    "--user",
+                    "is-active",
+                    "--",
+                    "kp-sync@t.service",
+                ],
+                [
+                    "systemctl",
+                    "--user",
+                    "is-enabled",
+                    "--",
+                    "kp-sync@t.socket",
+                ],
+            ],
+        )
+
+    def test_actions_are_the_cli_service_commands(self):
+        seen = []
+
+        def runner(argv, **kwargs):
+            seen.append(argv[argv.index("service") :])
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        for action in ("start", "stop", "restart", "enable", "disable"):
+            commands.daemon_service(self.config, action, runner=runner)
+        self.assertEqual(
+            seen,
+            [
+                ["service", "start", "daemon"],
+                ["service", "stop", "daemon"],
+                ["service", "restart", "daemon"],
+                ["service", "enable", "daemon", "--now"],
+                ["service", "disable", "daemon", "--now"],
+            ],
+        )
+        with self.assertRaises(ValueError):
+            commands.daemon_service(self.config, "uninstall", runner=runner)
+
+    def test_the_journal_of_both_units(self):
+        seen = []
+
+        def journal(argv, **kwargs):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "INFO: synced\n", "")
+
+        self.assertEqual(
+            commands.daemon_log(self.config, runner=journal), "INFO: synced\n"
+        )
+        self.assertEqual(seen[0][:2], ["journalctl", "--user"])
+        self.assertIn("--unit=kp-sync@t.service", seen[0])
+        self.assertIn("--unit=kp-sync-sync@t.service", seen[0])
+
+        def broken(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 1, "", "no journal")
+
+        with self.assertRaises(CommandError):
+            commands.daemon_log(self.config, runner=broken)
+
+
+class FakeDaemon:
+    def __init__(self, state, refusals=None):
+        self.state = state
+        self.refusals = refusals or []
+        self.actions = []
+
+    def daemon_state(self):
+        return dict(self.state)
+
+    def daemon_service(self, action):
+        self.actions.append(action)
+        return Outcome(0, f"did {action}", "")
+
+    def daemon_refusals(self):
+        return self.refusals
+
+    def daemon_log(self):
+        return "INFO: line one\nERROR: line two\n"
+
+
+RUNNING = {
+    "running": True,
+    "service": "kp-sync@t.service",
+    "socket": "kp-sync@t.socket",
+    "state": "active",
+    "activation": "enabled",
+    "error": None,
+}
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class DaemonPageTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def page(self, state, refusals=None):
+        from kp_sync.gui.app import DaemonPage
+
+        self.fake = FakeDaemon(state, refusals)
+        page = DaemonPage(self.fake)
+        self.addCleanup(page.deleteLater)
+        page.show()
+        page.load()
+        self.wait_for(lambda: page.info)
+        self.wait_for(lambda: "line two" in page.log.toPlainText())
+        return page
+
+    def buttons(self, page):
+        return [
+            button.isEnabled()
+            for button in (
+                page.start,
+                page.stop,
+                page.restart,
+                page.turn_on,
+                page.turn_off,
+            )
+        ]
+
+    def test_buttons_follow_the_state(self):
+        page = self.page(RUNNING)
+        self.assertEqual(page.state.text(), "Running")
+        self.assertEqual(self.buttons(page), [False, True, True, False, True])
+        stopped = self.page(dict(RUNNING, running=False, state="inactive"))
+        self.assertEqual(stopped.state.text(), "Not running")
+        self.assertIn("A request starts it", stopped.details.text())
+        self.assertEqual(
+            self.buttons(stopped), [True, False, False, False, True]
+        )
+        off = self.page(
+            dict(
+                RUNNING, running=False, state="inactive", activation="disabled"
+            )
+        )
+        self.assertIn("Nothing starts it", off.details.text())
+        self.assertEqual(self.buttons(off), [True, False, False, True, False])
+        by_hand = self.page(dict(RUNNING, state="inactive"))
+        self.assertEqual(by_hand.state.text(), "Running outside systemd")
+        self.assertFalse(by_hand.stop.isEnabled())
+        unusable = self.page(dict(RUNNING, error="no units for --config"))
+        self.assertEqual(self.buttons(unusable), [False] * 5)
+
+    def test_stopping_and_turning_off_are_confirmed(self):
+        page = self.page(RUNNING, refusals=["application KeePassXC"])
+        asked = []
+
+        def no(action, reasons):
+            asked.append((action, reasons))
+            return False
+
+        with patch.object(page, "confirm", side_effect=no):
+            for button in (page.stop, page.restart, page.turn_off):
+                button.click()
+                self.wait_for(lambda: not page.asking.running)
+                self.settle(None, 0.02)
+        self.assertEqual(self.fake.actions, [])
+        self.assertEqual(
+            asked,
+            [
+                (action, ["application KeePassXC"])
+                for action in ("stop", "restart", "disable")
+            ],
+        )
+        with patch.object(page, "confirm", return_value=True):
+            page.turn_off.click()
+            self.wait_for(lambda: self.fake.actions)
+        self.wait_for(lambda: "did disable" in page.message.text())
+        self.assertEqual(self.fake.actions, ["disable"])
+
+    def test_starting_needs_no_question(self):
+        page = self.page(dict(RUNNING, running=False, state="inactive"))
+        with patch.object(page, "confirm") as confirm:
+            page.start.click()
+            self.wait_for(lambda: "did start" in page.message.text())
+        confirm.assert_not_called()
+        self.assertEqual(self.fake.actions, ["start"])
+
+    def test_the_question_defaults_to_no(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QMessageBox
+
+        page = self.page(RUNNING)
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(
+                box.defaultButton()
+                is box.button(QMessageBox.StandardButton.No)
+            )
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(page.confirm("disable", ["a drive"]))
+        self.assertEqual(seen, [True])

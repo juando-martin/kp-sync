@@ -163,15 +163,19 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
   old session records (`retire-session --json`), on the sessions page.
 - Done (branch `gui-close-and-sessions`): adding and removing named
   sessions (`[ssh_sessions.NAME]`, with a login check), and closing the
-  window quits unless "keep running in the tray" is on.
+  window quits unless "keep running in the tray" is on. The Daemon
+  page (state, Start/Stop/Restart, Turn on/off, journal), and status
+  reads that never wake a stopped daemon.
 - SSH sessions, still to do: the `doctor --self-test` session check;
   ad hoc targets stay in the terminal (`kp-sync session`), since their
   login may need typing.
 
 ### G5. Administration and recovery
 
-History graph and restore browser (needs PLAN 2's diff), doctor with
-safe local fixes, services, journal viewer, maintenance previews,
+Owner (2026-12-03): everything the CLI does, except the kp-access
+service (to be replaced). History graph and restore browser (needs
+PLAN 2's diff), doctor with safe local fixes, the other services,
+journal with per-request debug, maintenance previews,
 upgrade with live refusal reasons, credentials (cache, KeePassXC
 pairing), sessions and kp-access leases, settings forms, profile
 switching.

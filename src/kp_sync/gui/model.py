@@ -143,11 +143,38 @@ def _password_cached(config: Config, credentials) -> bool | None:
         return None
 
 
+def daemon_running(directory: str | Path) -> bool:
+    """Whether the profile's daemon runs: it holds ``daemon.lock``.
+
+    Read from the kernel's lock table, never by connecting: with socket
+    activation systemd owns ``control.sock``, and a connection would
+    start the daemon.
+    """
+    from kp_sync.upgrade import lock_held
+
+    try:
+        return lock_held(Path(directory) / "daemon.lock")
+    except OSError:
+        return False
+
+
+def only_when_running(directory: str | Path, subscribe):
+    """``subscribe``, refused (as no daemon) unless one runs."""
+
+    def attempt():
+        if not daemon_running(directory):
+            raise ConnectionRefusedError("the daemon is not running")
+        return subscribe()
+
+    return attempt
+
+
 def _read_status(config: Config, directory: Path, client) -> Snapshot:
     from kp_sync.daemon.client import Client, ClientError, DaemonUnavailable
     from kp_sync.daemon.protocol import ProtocolError
 
-    if (directory / "control.sock").exists():
+    # A socket alone proves nothing: systemd may hold it to start one.
+    if daemon_running(directory) and (directory / "control.sock").exists():
         try:
             asked = client or Client(config, directory=directory)
             return Snapshot(asked.request("status", activate=False), True)

@@ -30,6 +30,9 @@ hold the details; design decisions live in the `design/` chapters.
   writes `[ssh_sessions.NAME]` (turning sessions on), **Check login**
   tests that ssh logs in without typing, **Remove** deletes a stopped
   one; an idle daemon is restarted only when asked.
+- The window's Daemon page shows whether the daemon runs, starts,
+  stops, restarts, turns it off (`service disable daemon --now`) or
+  on, and shows its journal messages.
 - Closing the window ends the GUI; **Keep running in the tray when the
   window is closed** (status page, tray menu) keeps the old behavior.
 - `kp-sync end-session ID` ends a running session now and withdraws its
@@ -56,6 +59,10 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- `kp-sync gui` no longer starts a stopped daemon: it connected to the
+  control socket whenever it existed, and with socket activation that
+  started the daemon (every ten seconds). It now connects only when the
+  daemon holds its lock.
 - The shutdown rescue found no USB drive to save an unsynced hub to:
   it read lsblk's list without its tree, so a partition never had its
   drive's serial. It asks lsblk for the tree now.

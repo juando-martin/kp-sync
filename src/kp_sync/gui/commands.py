@@ -526,3 +526,115 @@ def new_database_apply(answers, saved, *, cleanup=True) -> tuple[bool, str]:
             "run (or its menu entry), so that its edits are synchronized."
         )
     return recorded.ok, "\n".join(lines)
+
+
+#: Lines of the daemon's journal the window shows.
+LOG_LINES = 300
+
+
+def daemon_state(config, run_directory, *, runner=subprocess.run) -> dict:
+    """The daemon's units and whether it runs; read-only.
+
+    Returns ``running`` (it holds its lock), ``service`` and ``socket``
+    (unit names), ``state`` (the service's ``is-active``),
+    ``activation`` (the socket's ``is-enabled``: whether a request
+    starts it) and ``error`` (why the units could not be read, or
+    ``None``; ``--config`` profiles have no units).
+    """
+    from kp_sync.gui.model import daemon_running
+    from kp_sync.integration import unit_names
+    from kp_sync.services import ServiceError, _daemon_unit
+
+    result = {
+        "running": daemon_running(run_directory),
+        "service": None,
+        "socket": None,
+        "state": "unknown",
+        "activation": "unknown",
+        "error": None,
+    }
+    try:
+        result["service"] = _daemon_unit(config)
+    except ServiceError as exc:
+        result["error"] = str(exc)
+        return result
+    result["socket"] = unit_names(config)["socket"]
+    for key, verb, unit in (
+        ("state", "is-active", result["service"]),
+        ("activation", "is-enabled", result["socket"]),
+    ):
+        try:
+            done = runner(
+                ["systemctl", "--user", verb, "--", unit],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            result["error"] = f"cannot ask systemd: {exc}"
+            return result
+        result[key] = done.stdout.strip() or "unknown"
+    return result
+
+
+def daemon_service(config, action: str, *, runner=subprocess.run) -> Outcome:
+    """``kp-sync service ACTION daemon``.
+
+    ``start``, ``stop``, ``restart``; ``enable`` and ``disable`` (its
+    triggers: socket, hub watch, timer) with ``--now``, so turning off
+    also stops it and turning on starts the triggers.
+    """
+    if action in {"start", "stop", "restart"}:
+        return run(config, "service", action, "daemon", runner=runner)
+    if action in {"enable", "disable"}:
+        return run(config, "service", action, "daemon", "--now", runner=runner)
+    raise ValueError(f"not a daemon action: {action}")
+
+
+def daemon_log(
+    config, *, lines: int = LOG_LINES, runner=subprocess.run
+) -> str:
+    """The latest messages of the daemon and its sync service.
+
+    From the user journal (``journalctl --user``); kp-sync never logs a
+    password, so they are shown as they are.
+
+    Raises:
+        CommandError: journalctl is missing or failed.
+    """
+    from kp_sync.integration import unit_names
+    from kp_sync.services import ServiceError, _daemon_unit
+
+    try:
+        service = _daemon_unit(config)
+    except ServiceError as exc:
+        raise CommandError(str(exc)) from exc
+    command = [
+        "journalctl",
+        "--user",
+        "--no-pager",
+        "--quiet",
+        "--output=short-iso",
+        f"--lines={int(lines)}",
+        f"--unit={service}",
+        f"--unit={unit_names(config)['sync_service']}",
+    ]
+    try:
+        result = runner(
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CommandError(f"cannot read the journal: {exc}") from exc
+    if result.returncode != 0:
+        raise CommandError(
+            (result.stderr or "").strip()
+            or f"journalctl failed ({result.returncode})"
+        )
+    return result.stdout

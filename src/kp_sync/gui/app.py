@@ -27,7 +27,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QIcon, QKeySequence
+from PySide6.QtGui import QAction, QFontDatabase, QIcon, QKeySequence
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QStackedWidget,
     QStyle,
@@ -973,6 +974,257 @@ def state_icon(state: str) -> QIcon:
     return icon(name, fallback)
 
 
+class DaemonPage(Page):
+    """The daemon: running or not, start/stop/restart, its messages.
+
+    ``daemon`` provides ``daemon_state()``, ``daemon_service(action)``,
+    ``daemon_refusals()`` (what is in use now, or ``None`` when it is
+    not running) and ``daemon_log()`` (``None`` leaves the page empty).
+    The journal is read while the page shows and on **Refresh**.
+    """
+
+    title = "Daemon"
+
+    def __init__(self, daemon=None):
+        super().__init__()
+        self.daemon = daemon
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "The daemon synchronizes in the background and exits "
+                    "when idle. Requests, drives, the hub watch and the "
+                    "timer start it when their units are enabled; this "
+                    "window only shows it and starts it when you ask. "
+                    "Stop ends it with a short final sync and leaves "
+                    "those triggers on, so it may start again soon; Turn "
+                    "off also disables them (kp-sync commands, drive "
+                    "hooks and launchers still start it when they need "
+                    "it), and Turn on enables them again."
+                )
+            )
+        )
+        self.state = _plain("")
+        font = self.state.font()
+        font.setBold(True)
+        self.state.setFont(font)
+        self.state.setAccessibleName(tr("Daemon state"))
+        self.layout_.addWidget(self.state)
+        self.details = _plain("")
+        self.layout_.addWidget(self.details)
+        row = QHBoxLayout()
+        self.start = QPushButton(tr("Start"))
+        self.stop = QPushButton(tr("Stop"))
+        self.restart = QPushButton(tr("Restart"))
+        self.turn_on = QPushButton(tr("Turn on"))
+        self.turn_on.setToolTip(
+            tr("Enable its triggers: requests, hub saves and the timer")
+        )
+        self.turn_off = QPushButton(tr("Turn off"))
+        self.turn_off.setToolTip(tr("Disable its triggers and stop it"))
+        for button, action in (
+            (self.start, "start"),
+            (self.stop, "stop"),
+            (self.restart, "restart"),
+            (self.turn_on, "enable"),
+            (self.turn_off, "disable"),
+        ):
+            button.setEnabled(False)
+            button.clicked.connect(lambda _=False, a=action: self.act(a))
+            row.addWidget(button)
+        row.addStretch(1)
+        self.layout_.addLayout(row)
+        self.message = _plain("")
+        self.message.setWordWrap(True)
+        self.layout_.addWidget(self.message)
+        row = QHBoxLayout()
+        row.addWidget(_plain(tr("Messages (daemon and sync service)")))
+        row.addStretch(1)
+        self.refresh = QPushButton(tr("Refresh"))
+        self.refresh.clicked.connect(self.load_log)
+        row.addWidget(self.refresh)
+        self.layout_.addLayout(row)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.log.setFont(
+            QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        )
+        self.log.setAccessibleName(tr("Daemon messages"))
+        self.layout_.addWidget(self.log, 1)
+        self.info: dict = {}
+        self.reading = Task(self)
+        self.reading.done.connect(self.filled)
+        self.logging = Task(self)
+        self.logging.done.connect(self.logged)
+        self.asking = Task(self)
+        self.asking.done.connect(self.asked)
+        self.acting = Task(self)
+        self.acting.done.connect(self.acted)
+        self.pending: str | None = None
+        self.update_buttons()
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        self.load()
+        if self.isVisible():
+            self.load_log()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.load_log()
+
+    def load(self) -> None:
+        if self.daemon is None or self.reading.running:
+            return
+        daemon = self.daemon
+        self.reading.start(lambda: daemon.daemon_state())
+
+    def load_log(self) -> None:
+        if self.daemon is None or self.logging.running:
+            return
+        daemon = self.daemon
+        self.logging.start(lambda: daemon.daemon_log())
+
+    def filled(self, info, error) -> None:
+        if error:
+            self.state.setText(tr("Unknown"))
+            self.details.setText(error)
+            self.info = {}
+            self.update_buttons()
+            return
+        self.info = info
+        running = info.get("running")
+        state = info.get("state")
+        if running and state not in _SERVICE_UP:
+            text = tr("Running outside systemd")
+            more = tr(
+                "Started by hand (kp-sync daemon): stop it where it runs."
+            )
+        elif running:
+            text = tr("Running")
+            more = tr("{unit} is {state}.").format(
+                unit=info.get("service"), state=state
+            )
+        else:
+            text = tr("Not running")
+            more = (
+                tr("A request starts it ({unit} is {state}).")
+                if info.get("activation") == "enabled"
+                else tr(
+                    "Nothing starts it by itself ({unit} is {state}); "
+                    "Start does, or kp-sync service enable daemon."
+                )
+            ).format(unit=info.get("socket"), state=info.get("activation"))
+        if info.get("error"):
+            more = info["error"]
+        self.state.setText(text)
+        self.details.setText(more)
+        self.update_buttons()
+
+    def logged(self, text, error) -> None:
+        bar = self.log.verticalScrollBar()
+        at_end = bar.value() >= bar.maximum() - 2
+        keep = bar.value()
+        self.log.setPlainText(
+            error if error else (text or tr("No messages yet."))
+        )
+        bar.setValue(bar.maximum() if at_end else keep)
+
+    def update_buttons(self) -> None:
+        busy = self.acting.running or self.asking.running
+        info = self.info
+        usable = (
+            self.daemon is not None
+            and bool(info)
+            and not info.get("error")
+            and not busy
+        )
+        managed = info.get("state") in _SERVICE_UP
+        self.start.setEnabled(usable and not info.get("running"))
+        self.stop.setEnabled(usable and managed)
+        self.restart.setEnabled(usable and managed)
+        enabled = info.get("activation") == "enabled"
+        self.turn_on.setEnabled(usable and not enabled)
+        self.turn_off.setEnabled(usable and (enabled or managed))
+
+    def act(self, action: str) -> None:
+        if self.daemon is None or self.acting.running or self.asking.running:
+            return
+        if action in {"start", "enable"}:
+            self._run(action)
+            return
+        # What is in use now, read outside the window's thread.
+        self.pending = action
+        daemon = self.daemon
+        self.asking.start(lambda: daemon.daemon_refusals())
+        self.update_buttons()
+
+    def asked(self, reasons, error) -> None:
+        action, self.pending = self.pending, None
+        if action is None:
+            return
+        if error:
+            reasons = [error]
+        if not self.confirm(action, reasons or []):
+            self.update_buttons()
+            return
+        self._run(action)
+
+    def confirm(self, action: str, reasons: list) -> bool:
+        """Last question; No is the default."""
+        text = {
+            "stop": tr("Stop the daemon?"),
+            "restart": tr("Restart the daemon?"),
+            "disable": tr("Turn the daemon off?"),
+        }[action]
+        text += " " + tr("It first finishes with a short final sync.")
+        text += " " + (
+            tr(
+                "Saving the database and the timer no longer start a sync; "
+                "kp-sync commands, drive hooks and launchers still start "
+                "it when they need it. Turn on undoes this."
+            )
+            if action == "disable"
+            else tr("Its triggers stay on, so a request can start it again.")
+        )
+        if reasons:
+            text += "\n\n" + tr("In use now:") + "\n- " + "\n- ".join(reasons)
+        answer = QMessageBox.question(
+            self,
+            tr("Daemon"),
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _run(self, action: str) -> None:
+        daemon = self.daemon
+        self.message.setText(
+            {
+                "start": tr("Starting the daemon..."),
+                "stop": tr("Stopping the daemon..."),
+                "restart": tr("Restarting the daemon..."),
+                "enable": tr("Turning the daemon's triggers on..."),
+                "disable": tr("Turning the daemon off..."),
+            }[action]
+        )
+        self.acting.start(lambda: daemon.daemon_service(action))
+        self.update_buttons()
+
+    def acted(self, outcome, error) -> None:
+        if error:
+            self.message.setText(error)
+        else:
+            self.message.setText(outcome.output or tr("Done."))
+        self.update_buttons()
+        self.load()
+        self.load_log()
+
+
+#: The service states in which systemd runs the daemon.
+_SERVICE_UP = {"active", "activating", "reloading", "deactivating"}
+
+
 class MainWindow(QMainWindow):
     """Category list on the left, one page per category."""
 
@@ -1004,6 +1256,7 @@ class MainWindow(QMainWindow):
         self.drives = DrivesPage()
         self.password = PasswordPage()
         self.sessions = SessionsPage(wizards)
+        self.daemon_page = DaemonPage(wizards)
         self._forget = forget
         self.wizards = wizards
         self.dialogs: list = []
@@ -1015,6 +1268,7 @@ class MainWindow(QMainWindow):
             self.machines,
             self.drives,
             self.sessions,
+            self.daemon_page,
             self.decisions,
             self.password,
             self.activity,
@@ -1540,10 +1794,12 @@ def run(config, run_directory) -> int:
             ),
             profile=config.profile,
             settings=settings,
-            # Client.subscribe never starts a daemon.
-            subscribe=lambda: Client(
-                config, directory=run_directory
-            ).subscribe(),
+            # Only a running daemon: with socket activation, even
+            # connecting would start one.
+            subscribe=model.only_when_running(
+                run_directory,
+                lambda: Client(config, directory=run_directory).subscribe(),
+            ),
             request=daemon_request(config, run_directory),
             forget=CredentialProvider(config).forget_all,
             wizards=Wizards(config, run_directory),
