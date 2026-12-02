@@ -28,5 +28,7 @@ html_css_files = ["layout.css"]
 exclude_patterns = ["_build"]
 autodoc_member_order = "bysource"
 autodoc_typehints = "none"
+# The Qt client is optional: document it without PySide6 installed.
+autodoc_mock_imports = ["PySide6"]
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False

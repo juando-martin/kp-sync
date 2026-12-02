@@ -587,6 +587,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns the command's exit status. Commands use the daemon unless
     ``--no-daemon`` selects in-process sync.
     """
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["gui-dialog"]:
+        # Hidden helper of the qt backend: no profile, no logging setup.
+        from kp_sync.gui.dialog import main as dialog_main
+
+        return dialog_main(arguments[1:])
     parser = _build_parser()
     argcomplete.autocomplete(parser, always_complete_options=False)
     args = parser.parse_args(argv)
