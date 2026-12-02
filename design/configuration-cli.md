@@ -81,7 +81,8 @@ mistake. Keys:
   local lookup identifier, never fetched. No enable flag or password is
   stored in configuration. See "Credentials".
 - `[ui]`: `mode` (`auto`, `tty`, `gui`, `none`; default `auto`), `gui`
-  (`zenity` default, `kdialog`, or a custom command), `ask_first` (default
+  (`zenity` default, `kdialog`, `qt` with the optional `gui` extra, or
+  a custom command), `ask_first` (default
   true), `dialog_timeout` (default 10 min), `notify` (default true),
   `progress` (default true). `gui` may be a backend name, a custom command
   executable string, or a non-empty argument array; commands are never run

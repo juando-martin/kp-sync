@@ -75,8 +75,9 @@ Every request may carry `timeout` (seconds); the helper closes its
 window and answers `null` when it expires, and the caller kills it a
 few seconds later if it has not answered. Exit status 0 carries the
 answer; 1 means cancel; 2 is an invalid request; anything else (3 when
-PySide6 cannot be imported or no display opens) is an error the caller
-turns into `UIUnavailable`, which the engine turns into a deferral.
+PySide6 cannot be imported, or a crash such as Qt failing to open the
+display) is an error the caller turns into `UIUnavailable`, which the
+engine turns into a deferral.
 
 - **Secrets only through pipes.** The request (prompts quote database
   content; `review` carries protected values) goes on stdin, a password

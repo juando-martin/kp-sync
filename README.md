@@ -11,7 +11,8 @@ observed and synchronized.
 kp-sync runs on Linux with Python 3.11 or later. Install it from PyPI,
 preferably with pipx (or `python -m pip install kp-sync` in a virtual
 environment); add the `keepassxc` extra for optional password retrieval
-from a running KeePassXC:
+from a running KeePassXC, and the `gui` extra (PySide6) for the optional
+Qt dialogs (`[ui] gui = "qt"`):
 
 ```sh
 pipx install kp-sync            # or: pipx install 'kp-sync[keepassxc]'

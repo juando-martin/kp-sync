@@ -3,6 +3,16 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Added
+
+- `[ui].gui = "qt"`: new and optional. Desktop questions and the
+  conflict review become Qt windows in KeePassXC's look (protected
+  values hidden until shown; closing, Escape or the timeout defers).
+  Needs the new `gui` extra (`pip install 'kp-sync[gui]'`, PySide6);
+  without it questions are deferred. The default stays `zenity`.
+
 ## 0.10.0 (2026-12-02)
 
 ### Added

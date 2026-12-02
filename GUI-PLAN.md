@@ -114,40 +114,16 @@ Recorded with reasons in [design/gui.md](design/gui.md):
 `design/gui.md` written and indexed. Owner gate: the owner reads the
 chapter before G1 merges.
 
-### G1. Qt dialogs and conflict review (replaces tkinter)
+### G1. Qt dialogs and conflict review (done on `gui-g1-dialogs`)
 
-Smallest useful step; no daemon change.
-1. `src/kp_sync/gui/` package: `style.py` (Fusion, palette, KeePassXC
-   icons), `dialog.py` (the helper), `review.py` (the review widget).
-2. The helper implements today's custom-command protocol (`confirm`,
-   `choose`, `password`, `file_path`) plus `warn` and `review`.
-   `review` receives the conflicts list the engine builds today (`id`,
-   `label`, `base`, `hub`, `other`, `secret`, …; see `merge.py`) and
-   answers `{id: "hub"|"other"|"base"}` or `null` (defer).
-3. Review window, parity first: one row per conflicting field, grouped
-   by entry/group label; base / hub / other side by side; a choice per
-   field (radio buttons, keyboard usable), "apply" and "defer"; values
-   of `secret` rows shown as dots until a "show protected values"
-   toggle; a choice for all rows of one side; closing, Escape or the
-   timeout defers. Default choice "hub", as the Tk window has.
-4. New `[ui].gui = "qt"` backend (`ui/factory.py`, `config.py`):
-   `QtUI` runs `kp-sync gui-dialog` through `_run_dialog` (secrets on
-   stdin/stdout pipes only; the request is never logged). If PySide6 is
-   missing, `UIUnavailable` with "install the gui extra"; then the
-   usual safe deferral.
-5. The progress dialog stays zenity in G1 (`ui/progress.py`); a Qt one
-   comes with the tray in G3.
-6. Tests: protocol round trips through the real helper subprocess
-   (offscreen); review widget: masking by default, toggle, per-field
-   and per-side choices, defer on close/Escape/timeout, invalid input
-   rejected; `QtUI` against the helper; the daemon's `gui` path with
-   `[ui].gui = "qt"` (a real daemon server, the helper stubbed by a
-   test command speaking the protocol). Mutations: unmasked default,
-   close-means-apply, timeout ignored, a choice outside hub/other/base.
-7. Docs: the GUI chapter, the user-interaction section, `kp-sync.1`
-   / `kp-sync-config.5` (`[ui].gui = "qt"`), CHANGES "Unreleased".
+Built as the chapter's "Dialog helper protocol" and "Conflict review
+window" say; `[ui].gui = "qt"` is optional, zenity the default.
 Owner gate: the owner tries the review once with test data (a
-synthetic conflict on the test profile) before G1b.
+synthetic conflict on the test profile) before G1b. Left for later
+phases: KeePassXC 2.7 installs only its application icon on disk, so
+action icons fall back to the theme's or Qt's own; labels are the
+merge's (`entry UUID: field`), so entry titles in the review need an
+engine-side label change (owner decision, not G1).
 
 G1b (after the gate): `qt` becomes the default `[ui].gui` when PySide6
 is importable, zenity otherwise; the Tk review stays only as the

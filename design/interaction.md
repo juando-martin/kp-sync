@@ -129,13 +129,16 @@ send a request to the daemon, and in time-limited contexts return at once
     cancel). A choice string must match an option exactly. Exit status 1
     also means cancel; other non-zero statuses are errors.
     Passwords are read only from the dialog's stdout pipe, never from argv.
-    The delayed progress dialog remains zenity-only. Conflict review is a
-    dedicated tkinter window (Python standard library) for all GUI backends:
+    The delayed progress dialog remains zenity-only (shown with the
+    `zenity` and `qt` backends). Conflict review is a dedicated tkinter
+    window (Python standard library) for the other GUI backends:
     one list of conflicting entries, fields side by side (base / hub /
     other), per-field choice, secrets masked with a show toggle.
-    The planned `qt` backend shows the questions and the review through
-    the `kp-sync gui-dialog` helper; its protocol, review window and the
-    rest of the Qt client are in the [GUI chapter](gui.md);
+    With `[ui].gui = "qt"` (optional, needs the `gui` extra) the
+    questions and the review are Qt windows of the hidden
+    `kp-sync gui-dialog` helper; the progress dialog stays zenity. Its
+    protocol, review window and the rest of the Qt client are in the
+    [GUI chapter](gui.md). Without PySide6 each question defers;
   - `none`: never asks.
   Each decision has a safe answer for `none` and for a timed-out dialog:
   defer, overwrite nothing. The exception is "launch without the cloud?",

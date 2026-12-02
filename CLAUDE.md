@@ -290,9 +290,12 @@ architecture chapter).
   uses it to suppress its own hub-write events.
 - **User interaction**: all decisions go through one UI layer (`tty` on
   the waiting client's terminal; `gui` shown by the daemon; `none`).
-  `ui/factory.py` selects zenity, kdialog or a custom command from
+  `ui/factory.py` selects zenity, kdialog, qt or a custom command from
   `[ui].gui`; custom commands use the JSON stdin/stdout protocol in
-  `DESIGN.md`. Built-in field-conflict review uses tkinter. Each
+  `DESIGN.md`. `qt` (optional `gui` extra) runs the hidden
+  `kp-sync gui-dialog` helper with that protocol plus `warn`/`review`
+  (`design/gui.md`); the daemon never imports Qt. The other backends'
+  field-conflict review uses tkinter. Each
   decision has a safe answer (defer, overwrite nothing); undecidable now
   means `pending.json`, retried by the daemon or `kp-sync resolve`. udevmon
   hook requests return without waiting for the sync. `access-op` waits for

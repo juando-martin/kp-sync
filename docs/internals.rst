@@ -72,3 +72,9 @@ Module reference
 
 .. automodule:: kp_sync.ui.progress
    :members:
+
+.. automodule:: kp_sync.ui.qt
+   :members:
+
+.. automodule:: kp_sync.gui.protocol
+   :members:

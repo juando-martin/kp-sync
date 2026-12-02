@@ -513,14 +513,27 @@ GNOME/GTK dialogs.
 .B kdialog
 KDE dialogs.
 .TP
+.B qt
+Qt windows in KeePassXC's look, shown by a short helper process
+.RB ( "python \-m kp_sync gui\-dialog" )
+that gets each question, including protected values, only on its
+standard input. Needs the optional
+.B gui
+extra (PySide6); without it every question is deferred and the log says
+to install it. New and optional; the default stays
+.BR zenity .
+.TP
 .I other
 Any other string is an executable, and an array is a full argument list,
 for a custom program that reads a JSON request on standard input and
 writes a JSON answer on standard output.
 .RE
 .IP
-On the desktop, the field-by-field conflict review uses a built-in
-tkinter window with every backend.
+On the desktop, the field-by-field conflict review is a Qt window with
+.BR qt ,
+and a built-in tkinter window with every other backend. Protected
+values are hidden until shown; closing the window, Escape or the
+timeout defers the merge.
 .TP
 .BR ask_first " (boolean, default true)"
 Before asking for the password or opening the conflict review, first ask
@@ -541,7 +554,11 @@ Show a progress window when a desktop synchronization takes longer than
 two seconds. It names the profile and hub; its
 .B Hide
 button closes only the window, never the synchronization. Not shown for
-background polls.
+background polls. The window is a zenity one with the
+.B zenity
+and
+.B qt
+backends (zenity must be installed), and not shown with the others.
 .SH [credentials]
 .TP
 .BR cache_timeout " (integer, default 900)"
