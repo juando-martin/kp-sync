@@ -276,3 +276,253 @@ def retire_session(config, identity: str, *, runner=None) -> Outcome:
         f"--confirm={identity}",
         **_runner(runner),
     )
+
+
+# New database (the window's "New database" wizard).
+
+
+@dataclass(frozen=True)
+class NewDatabase:
+    """The answers of the new database wizard.
+
+    ``hub`` is a persistent hub path, or ``None`` for one in RAM.
+    """
+
+    profile: str
+    remote: str
+    key_file: str
+    drive_dir: str
+    history_dir: str = "kp-sync"
+    hub: str | None = None
+    rclone_config: str | None = None
+    desktop: bool = False
+
+    def setup_arguments(self, *, dry_run: bool) -> list[str]:
+        """``kp-sync setup`` for these answers (``--yes`` to apply)."""
+        arguments = ["setup"]
+        arguments += ["--dry-run"] if dry_run else ["--yes"]
+        arguments += (
+            ["--hub", self.hub] if self.hub is not None else ["--runtime-hub"]
+        )
+        arguments += [
+            "--key-file",
+            self.key_file,
+            "--remote",
+            self.remote,
+            "--drive-dir",
+            self.drive_dir,
+            "--history-dir",
+            self.history_dir,
+        ]
+        if self.rclone_config:
+            arguments += ["--rclone-config", self.rclone_config]
+        if not self.desktop:
+            arguments.append("--no-desktop")
+        return arguments + ["--", self.profile]
+
+    def save_path(self, environ=None) -> Path:
+        """Where KeePassXC saves the new database.
+
+        The persistent hub itself; with a hub in RAM, a private folder
+        in runtime storage, from where it is uploaded to the cloud.
+        """
+        if self.hub is not None:
+            return Path(self.hub).expanduser()
+        import os
+
+        environ = os.environ if environ is None else environ
+        runtime = environ.get("XDG_RUNTIME_DIR")
+        if not runtime:
+            raise CommandError("XDG_RUNTIME_DIR is not set")
+        return Path(runtime) / f"kp-sync-new-{self.profile}" / "pass.kdbx"
+
+
+def run_kp_sync(
+    *arguments: str,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    timeout: float = TIMEOUT,
+) -> Outcome:
+    """Run this installation's kp-sync with no profile chosen."""
+
+    class _NoProfile:
+        profile = None
+        source = None
+
+    return run(_NoProfile(), *arguments, runner=runner, timeout=timeout)
+
+
+def profile_exists(profile: str, *, home: Path | None = None) -> bool:
+    """Whether ``~/.config/kp-sync/PROFILE.toml`` exists."""
+    home = Path.home() if home is None else home
+    return (home / ".config" / "kp-sync" / f"{profile}.toml").exists()
+
+
+def _rclone(
+    answers: NewDatabase, *words: str, runner=subprocess.run, timeout=120
+):
+    command = ["rclone"]
+    if answers.rclone_config:
+        command += ["--config", str(Path(answers.rclone_config).expanduser())]
+    try:
+        return runner(
+            [*command, *words],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise CommandError(f"rclone {words[0]} did not finish") from exc
+    except OSError as exc:
+        raise CommandError(f"cannot run rclone: {exc}") from exc
+
+
+def cloud_folder_state(answers: NewDatabase, *, runner=subprocess.run) -> str:
+    """``missing``, ``empty`` or ``used``: the cloud folder now.
+
+    A folder that holds anything may belong to another database, so
+    the wizard never uses it.
+
+    Raises:
+        CommandError: rclone could not tell (no such remote, offline).
+    """
+    result = _rclone(
+        answers,
+        "lsjson",
+        "--max-depth",
+        "1",
+        "--",
+        answers.remote,
+        runner=runner,
+    )
+    if result.returncode == 3:  # rclone: directory not found
+        return "missing"
+    if result.returncode != 0:
+        raise CommandError(
+            "cannot read the cloud folder: "
+            + ((result.stderr or "").strip() or f"rclone {result.returncode}")
+        )
+    try:
+        listed = json.loads(result.stdout or "[]")
+    except ValueError as exc:
+        raise CommandError("rclone listed the folder unreadably") from exc
+    return "empty" if listed == [] else "used"
+
+
+def is_database(path: str | Path) -> bool:
+    """Whether ``path`` is a complete KDBX file (no password needed)."""
+    from kp_sync.kdbx import KdbxError, inspect_kdbx
+
+    try:
+        inspect_kdbx(path)
+    except (KdbxError, OSError, ValueError):
+        return False
+    return True
+
+
+def place_database(
+    answers: NewDatabase, saved: Path, *, runner=subprocess.run
+) -> list[str]:
+    """Create the cloud folder; with a hub in RAM, upload the file.
+
+    Refuses a cloud folder that holds anything. Returns what was done.
+
+    Raises:
+        CommandError: The folder is in use, or rclone failed.
+    """
+    done = []
+    state = cloud_folder_state(answers, runner=runner)
+    if state == "used":
+        raise CommandError(
+            f"the cloud folder {answers.remote} is not empty; it may hold "
+            "another database, so it is left alone"
+        )
+    if state == "missing":
+        result = _rclone(answers, "mkdir", "--", answers.remote, runner=runner)
+        if result.returncode != 0:
+            raise CommandError(
+                f"cannot create {answers.remote}: "
+                + ((result.stderr or "").strip() or "rclone failed")
+            )
+        done.append(f"Created the cloud folder {answers.remote}.")
+    if answers.hub is None:
+        if not is_database(saved):
+            raise CommandError(f"{saved} is not a complete database")
+        target = answers.remote.rstrip("/") + "/pass.kdbx"
+        result = _rclone(
+            answers,
+            "copyto",
+            "--",
+            str(saved),
+            target,
+            runner=runner,
+            timeout=600,
+        )
+        if result.returncode != 0:
+            raise CommandError(
+                f"cannot upload the database to {target}: "
+                + ((result.stderr or "").strip() or "rclone failed")
+            )
+        done.append(f"Uploaded the new database to {target}.")
+    return done
+
+
+def open_keepassxc(*, popen=subprocess.Popen) -> None:
+    """Start KeePassXC (an open one comes to the front)."""
+    try:
+        popen(
+            ["keepassxc"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        raise CommandError(f"cannot start KeePassXC: {exc}") from exc
+
+
+def new_database_plan(answers) -> str:
+    """The plan: the cloud folder check, then ``setup --dry-run``."""
+    state = cloud_folder_state(answers)
+    if state == "used":
+        raise CommandError(
+            f"the cloud folder {answers.remote} is not empty; it may hold "
+            "another database. Choose a new folder."
+        )
+    outcome = run_kp_sync(*answers.setup_arguments(dry_run=True))
+    if not outcome.ok:
+        raise CommandError(outcome.output or "kp-sync setup refused")
+    folder = (
+        "The cloud folder {remote} does not exist; it is created."
+        if state == "missing"
+        else "The cloud folder {remote} exists and is empty."
+    ).format(remote=answers.remote)
+    return folder + "\n\n" + outcome.output
+
+
+def new_database_apply(answers, saved, *, cleanup=True) -> tuple[bool, str]:
+    """Place it, ``setup --yes``, then ``history --record-database``."""
+    lines = place_database(answers, Path(saved))
+    outcome = run_kp_sync(*answers.setup_arguments(dry_run=False))
+    lines.append(outcome.output)
+    if not outcome.ok:
+        return False, "\n".join(lines)
+    recorded = run_kp_sync(
+        "--profile", answers.profile, "history", "--record-database"
+    )
+    lines.append(recorded.output)
+    if cleanup and answers.hub is None and recorded.ok:
+        # The staged file in RAM was uploaded and is now synchronized.
+        Path(saved).unlink(missing_ok=True)
+        if Path(saved).parent.name == f"kp-sync-new-{answers.profile}":
+            try:
+                Path(saved).parent.rmdir()
+            except OSError:
+                pass
+    if recorded.ok:
+        lines.append(
+            f"Open the new database with kp-sync --profile {answers.profile} "
+            "run (or its menu entry), so that its edits are synchronized."
+        )
+    return recorded.ok, "\n".join(lines)

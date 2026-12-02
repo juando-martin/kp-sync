@@ -464,8 +464,17 @@ preview, then
 with the identity shown). The SSH sessions page starts and stops the
 named sessions as
 .B service start|stop ssh\-session
-does and lists the running ones with their key expiry; it never asks
-for a password.
+does and lists the running ones with their key expiry; it ends a running
+session
+.RB ( end\-session )
+and retires old session records
+.RB ( retire\-session ),
+asking first, and never asks for a password. The machines page opens a
+wizard for a new database: KeePassXC creates the database, then the
+wizard runs
+.B setup
+and
+.BR "history \-\-record\-database" .
 .B Forget cached passwords
 on the password page does what
 .B forget

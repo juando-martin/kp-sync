@@ -23,6 +23,9 @@ hold the details; design decisions live in the `design/` chapters.
 - In the window, a wizard sets up a new key drive (preview, then
   `drive-setup`) and a dialog retires one (preview, then `drive-retire
   --confirm`).
+- The window's machines page has a wizard for a new database: it
+  checks the new cloud folder, opens KeePassXC to create the database,
+  waits for it, then runs `kp-sync setup` and records the database.
 - `kp-sync end-session ID` ends a running session now and withdraws its
   key; `kp-sync retire-session --json` prints the preview as JSON.
 - The window's SSH sessions page starts and stops the named sessions,

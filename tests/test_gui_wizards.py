@@ -1003,3 +1003,376 @@ class AnotherMachineDialogTest(QtCase):
             self.assertTrue(dialog.view.isReadOnly())
             dialog.copy.click()
         self.assertIn("kp-sync setup HOST", QApplication.clipboard().text())
+
+
+def new_answers(**changes):
+    from kp_sync.gui.commands import NewDatabase
+
+    values = dict(
+        profile="work",
+        remote="Drive:kp-work",
+        key_file="~/work.keyx",
+        drive_dir="kp-work",
+    )
+    values.update(changes)
+    return NewDatabase(**values)
+
+
+class NewDatabaseCommandsTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def database(self, name="pass.kdbx", folder=""):
+        from tests.fixtures import create_database
+
+        (self.root / folder).mkdir(exist_ok=True)
+        path = self.root / folder / name
+        create_database(str(path), password="test", keyfile=None).save()
+        return path
+
+    def test_setup_arguments(self):
+        self.assertEqual(
+            new_answers().setup_arguments(dry_run=True),
+            [
+                "setup",
+                "--dry-run",
+                "--runtime-hub",
+                "--key-file",
+                "~/work.keyx",
+                "--remote",
+                "Drive:kp-work",
+                "--drive-dir",
+                "kp-work",
+                "--history-dir",
+                "kp-sync",
+                "--no-desktop",
+                "--",
+                "work",
+            ],
+        )
+        applied = new_answers(
+            hub="~/w.kdbx",
+            desktop=True,
+            rclone_config="~/r.conf",
+            profile="-p",
+        ).setup_arguments(dry_run=False)
+        self.assertEqual(applied[:4], ["setup", "--yes", "--hub", "~/w.kdbx"])
+        self.assertIn("--rclone-config", applied)
+        self.assertNotIn("--no-desktop", applied)
+        self.assertEqual(applied[-2:], ["--", "-p"])
+
+    def test_where_keepassxc_saves(self):
+        from pathlib import Path
+
+        self.assertEqual(
+            new_answers().save_path({"XDG_RUNTIME_DIR": "/run/u"}),
+            Path("/run/u/kp-sync-new-work/pass.kdbx"),
+        )
+        self.assertEqual(
+            new_answers(hub="/data/w.kdbx").save_path({}),
+            Path("/data/w.kdbx"),
+        )
+        with self.assertRaises(CommandError):
+            new_answers().save_path({})
+
+    def test_profile_exists(self):
+        profiles = self.root / ".config" / "kp-sync"
+        profiles.mkdir(parents=True)
+        (profiles / "work.toml").write_text("")
+        self.assertTrue(commands.profile_exists("work", home=self.root))
+        self.assertFalse(commands.profile_exists("home", home=self.root))
+
+    def rclone(self, listing=None, returncode=0, fail=()):
+        self.calls = []
+
+        def run(argv, **kwargs):
+            self.calls.append(argv)
+            self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+            word = argv[argv.index("rclone") + 1 :][0]
+            if word == "--config":
+                word = argv[3]
+            if word in fail:
+                return completed(argv, 1, "", f"{word} failed")
+            if word == "lsjson":
+                return completed(argv, returncode, json.dumps(listing))
+            return completed(argv, 0)
+
+        return run
+
+    def test_cloud_folder_state(self):
+        cases = [
+            (None, 3, "missing"),
+            ([], 0, "empty"),
+            ([{"Name": "pass.kdbx"}], 0, "used"),
+        ]
+        for listing, returncode, state in cases:
+            with self.subTest(state=state):
+                self.assertEqual(
+                    commands.cloud_folder_state(
+                        new_answers(rclone_config="/r.conf"),
+                        runner=self.rclone(listing, returncode),
+                    ),
+                    state,
+                )
+                self.assertEqual(
+                    self.calls[0][:3], ["rclone", "--config", "/r.conf"]
+                )
+                self.assertEqual(self.calls[0][-2:], ["--", "Drive:kp-work"])
+        with self.assertRaises(CommandError):
+            commands.cloud_folder_state(
+                new_answers(), runner=self.rclone(None, 1)
+            )
+
+    def test_a_used_folder_is_left_alone(self):
+        saved = self.database()
+        with self.assertRaises(CommandError):
+            commands.place_database(
+                new_answers(), saved, runner=self.rclone([{"Name": "x"}])
+            )
+        self.assertEqual([argv[1] for argv in self.calls], ["lsjson"])
+
+    def test_placing_a_new_database(self):
+        saved = self.database()
+        done = commands.place_database(
+            new_answers(), saved, runner=self.rclone(None, 3)
+        )
+        self.assertEqual(
+            [argv[1] for argv in self.calls], ["lsjson", "mkdir", "copyto"]
+        )
+        self.assertEqual(
+            self.calls[2][-3:],
+            ["--", str(saved), "Drive:kp-work/pass.kdbx"],
+        )
+        self.assertEqual(len(done), 2)
+        # A persistent hub keeps the file; the sync uploads it.
+        commands.place_database(
+            new_answers(hub=str(saved)), saved, runner=self.rclone([])
+        )
+        self.assertEqual([argv[1] for argv in self.calls], ["lsjson"])
+        with self.assertRaises(CommandError):
+            commands.place_database(
+                new_answers(),
+                saved,
+                runner=self.rclone(None, 3, fail=("mkdir",)),
+            )
+        self.assertNotIn("copyto", [argv[1] for argv in self.calls])
+
+    def test_an_unfinished_file_is_never_uploaded(self):
+        saved = self.database()
+        partial = self.root / "partial.kdbx"
+        partial.write_bytes(saved.read_bytes()[:-100])
+        with self.assertRaises(CommandError):
+            commands.place_database(
+                new_answers(), partial, runner=self.rclone([])
+            )
+        self.assertNotIn("copyto", [argv[1] for argv in self.calls])
+        self.assertTrue(commands.is_database(saved))
+        self.assertFalse(commands.is_database(partial))
+        self.assertFalse(commands.is_database(self.root / "absent.kdbx"))
+
+    def test_keepassxc_is_started_detached(self):
+        calls = []
+        commands.open_keepassxc(
+            popen=lambda argv, **kwargs: calls.append((argv, kwargs))
+        )
+        self.assertEqual(calls[0][0], ["keepassxc"])
+        self.assertIs(calls[0][1]["stdin"], subprocess.DEVNULL)
+        self.assertTrue(calls[0][1]["start_new_session"])
+
+        def missing(argv, **kwargs):
+            raise FileNotFoundError("keepassxc")
+
+        with self.assertRaises(CommandError):
+            commands.open_keepassxc(popen=missing)
+
+    def test_plan_and_apply(self):
+        core = commands
+        saved = self.database(folder="kp-sync-new-work")
+        ran = []
+
+        def run_kp_sync(*arguments):
+            ran.append(arguments)
+            return Outcome(0 if "fail" not in arguments else 1, "said")
+
+        with (
+            patch.object(commands, "cloud_folder_state", return_value="used"),
+            patch.object(commands, "run_kp_sync", run_kp_sync),
+        ):
+            with self.assertRaises(CommandError):
+                core.new_database_plan(new_answers())
+        self.assertEqual(ran, [])
+        with (
+            patch.object(
+                commands, "cloud_folder_state", return_value="missing"
+            ),
+            patch.object(commands, "run_kp_sync", run_kp_sync),
+        ):
+            self.assertIn("is created", core.new_database_plan(new_answers()))
+        self.assertIn("--dry-run", ran[-1])
+        ran.clear()
+        with (
+            patch.object(commands, "place_database", return_value=["placed"]),
+            patch.object(commands, "run_kp_sync", run_kp_sync),
+        ):
+            ok, text = core.new_database_apply(new_answers(), saved)
+        self.assertTrue(ok)
+        self.assertEqual(ran[0][:2], ("setup", "--yes"))
+        self.assertEqual(
+            ran[1], ("--profile", "work", "history", "--record-database")
+        )
+        self.assertFalse(saved.exists())
+        self.assertFalse(saved.parent.exists())
+        self.assertTrue(self.root.is_dir())
+        # Only the wizard's own folder is removed.
+        saved = self.database(folder="other")
+        with (
+            patch.object(commands, "place_database", return_value=[]),
+            patch.object(commands, "run_kp_sync", run_kp_sync),
+        ):
+            core.new_database_apply(new_answers(), saved)
+        self.assertTrue(saved.parent.is_dir())
+        # A failed setup records nothing and keeps the file.
+        saved = self.database()
+        ran.clear()
+
+        def failing(*arguments):
+            ran.append(arguments)
+            return Outcome(1, "ERROR: setup failed")
+
+        with (
+            patch.object(commands, "place_database", return_value=[]),
+            patch.object(commands, "run_kp_sync", failing),
+        ):
+            ok, text = core.new_database_apply(new_answers(), saved)
+        self.assertFalse(ok)
+        self.assertEqual(len(ran), 1)
+        self.assertTrue(saved.exists())
+        # A persistent hub is the database itself: never removed.
+        with (
+            patch.object(commands, "place_database", return_value=[]),
+            patch.object(commands, "run_kp_sync", run_kp_sync),
+        ):
+            core.new_database_apply(new_answers(hub=str(saved)), saved)
+        self.assertTrue(saved.exists())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class NewDatabaseWizardTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def wizard(self, *, exists=(), plan=None, database=None, apply=None):
+        from kp_sync.gui.wizards import NewDatabaseWizard
+
+        self.opened = []
+        self.applied = []
+        self.present = False
+        self.release = threading.Event()
+        self.release.set()
+
+        def default_apply(answers, saved):
+            self.applied.append((answers, saved))
+            self.release.wait(5)
+            return True, "Done: set up."
+
+        wizard = NewDatabaseWizard(
+            lambda name: name in exists,
+            plan or (lambda answers: "the plan"),
+            lambda: self.opened.append(True),
+            database or (lambda path: self.present),
+            apply or default_apply,
+        )
+        wizard.database_page.timer.setInterval(10)
+        self.addCleanup(wizard.deleteLater)
+        wizard.show()
+        return wizard
+
+    def fill(self, wizard, profile="work"):
+        page = wizard.profile_page
+        page.profile.setText(profile)
+        page.remote.setText("Drive:kp-work")
+        page.drive_dir.setText("kp-work")
+        page.key_file.setText("~/work.keyx")
+
+    def test_answers_are_needed_and_the_profile_new(self):
+        wizard = self.wizard(exists={"work"})
+        page = wizard.profile_page
+        self.assertFalse(page.isComplete())
+        self.fill(wizard)
+        self.assertFalse(page.isComplete())
+        self.assertIn("exists", page.problem.text())
+        wizard.next()
+        self.assertIs(wizard.currentPage(), page)
+        page.profile.setText("home")
+        self.assertTrue(page.isComplete())
+        page.persistent_hub.setChecked(True)
+        self.assertFalse(page.isComplete())
+        page.hub.setText("~/home.kdbx")
+        self.assertEqual(page.answers().hub, "~/home.kdbx")
+        self.assertFalse(page.answers().desktop)
+
+    def test_a_refused_plan_stops_there(self):
+        def refuse(answers):
+            raise CommandError("the cloud folder Drive:kp-work is not empty")
+
+        wizard = self.wizard(plan=refuse)
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(lambda: not wizard.plan_page.task.running)
+        self.settle(None, 0.05)
+        self.assertIn("not empty", wizard.plan_page.view.toPlainText())
+        wizard.next()
+        self.assertIs(wizard.currentPage(), wizard.plan_page)
+
+    def test_waits_for_the_database_then_sets_up_once(self):
+        from PySide6.QtWidgets import QWizard
+
+        wizard = self.wizard()
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        page = wizard.database_page
+        self.assertIs(wizard.currentPage(), page)
+        self.assertIn("kp-sync-new-work", page.steps.text())
+        page.open.click()
+        self.assertEqual(self.opened, [True])
+        self.settle(None, 0.05)
+        self.assertFalse(page.isComplete())
+        wizard.next()
+        self.assertIs(wizard.currentPage(), page)
+        self.present = True
+        self.wait_for(page.isComplete)
+        self.release.clear()
+        wizard.next()
+        self.wait_for(lambda: self.applied)
+        self.assertEqual(self.applied[0][1], page.path)
+        self.assertFalse(
+            wizard.button(QWizard.WizardButton.CancelButton).isEnabled()
+        )
+        wizard.reject()
+        self.assertTrue(wizard.isVisible())
+        self.release.set()
+        self.wait_for(lambda: wizard.apply_page.finished)
+        self.assertTrue(wizard.apply_page.succeeded)
+        wizard.back()
+        wizard.apply_page.initializePage()
+        self.settle(None, 0.05)
+        self.assertEqual(len(self.applied), 1)
+
+    def test_the_file_is_checked_again_before_setting_up(self):
+        wizard = self.wizard()
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        self.present = True
+        self.wait_for(wizard.database_page.isComplete)
+        self.present = False
+        wizard.next()
+        self.assertIs(wizard.currentPage(), wizard.database_page)
+        self.assertEqual(self.applied, [])

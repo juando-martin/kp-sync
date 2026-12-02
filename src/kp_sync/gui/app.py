@@ -440,6 +440,9 @@ class MachinesPage(Page):
         )
         self.layout_.addWidget(self.table)
         row = QHBoxLayout()
+        self.new_database = QPushButton(tr("New database..."))
+        self.new_database.setEnabled(False)
+        row.addWidget(self.new_database)
         row.addStretch(1)
         self.another = QPushButton(tr("Set up another machine..."))
         row.addWidget(self.another)
@@ -1015,6 +1018,7 @@ class MainWindow(QMainWindow):
         self.password.forget.clicked.connect(self.forget_passwords)
         self.drives.new_drive.clicked.connect(self.open_drive_wizard)
         self.machines.another.clicked.connect(self.open_another_machine)
+        self.machines.new_database.clicked.connect(self.open_new_database)
         self.drives.retire.clicked.connect(
             lambda: self.open_retire(self.drives.selected())
         )
@@ -1093,6 +1097,7 @@ class MainWindow(QMainWindow):
         )
         self.remove_action.setEnabled(idle and bool(self.drives.attached()))
         self.drives.new_drive.setEnabled(self.wizards is not None)
+        self.machines.new_database.setEnabled(self.wizards is not None)
         self.drives.retire.setEnabled(
             self.wizards is not None and selected is not None
         )
@@ -1166,6 +1171,11 @@ class MainWindow(QMainWindow):
         from kp_sync.gui.wizards import AnotherMachineDialog
 
         self._keep(AnotherMachineDialog(self.profile, self))
+
+    def open_new_database(self) -> None:
+        if self.wizards is None:
+            return
+        self._keep(self.wizards.new_database_wizard(self))
 
     def open_drive_wizard(self) -> None:
         if self.wizards is None:

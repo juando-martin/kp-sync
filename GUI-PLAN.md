@@ -151,17 +151,15 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
 
 ### G4. Wizards
 
-- New profile and database: profile values, hub, key file, cloud
-  remote; database creation by KeePassXC (open it and wait for the
-  file; decided in G0: no password handling of ours);
-  first sync; `history --record-database`. Built on `setup`.
-- Done on `gui-g4-wizards`: the new key drive wizard and the retire
+- Done (merged): the new database wizard (Machines page; see the
+  GUI chapter's "Wizards"), not yet run live with KeePassXC.
+- Done (merged): the new key drive wizard and the retire
   dialog (Drives page), through `gui/commands.py` (the CLI's own
   commands and `--json` previews; see the GUI chapter's "Wizards"),
   the SSH sessions page (named sessions' start/stop and the running
   sessions with their key expiry) and the "Set up another machine"
   steps (Machines page).
-- Also done: ending a running session (`end-session`) and retiring
+- Also done (merged): ending a running session (`end-session`) and retiring
   old session records (`retire-session --json`), on the sessions page.
 - SSH sessions, still to do: the `doctor --self-test` session check;
   ad hoc targets stay in the terminal (`kp-sync session`), since their

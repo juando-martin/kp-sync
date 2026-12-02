@@ -259,6 +259,24 @@ command printed is shown.
   eligible record can be selected, and **Retire** asks once more, then
   runs `retire-session --identity=ID --confirm=ID` and lists again
   (exit status 3: retired here, publication still to come).
+- **New database** (Machines page), on `setup` and "Starting a new
+  database" in the examples guide: profile name (refused when it
+  exists), cloud folder, drive and history folders, key file, hub in
+  RAM or a persistent path, desktop entries (off: they replace the
+  KeePassXC entries). The plan is the cloud folder check (rclone
+  `lsjson`: missing, empty, or in use, which is refused since it may
+  hold another database) and `setup --dry-run`. **Open KeePassXC**
+  starts it; the user creates the database there with its password and
+  key file and saves it at the hub path, or with a hub in RAM at
+  `$XDG_RUNTIME_DIR/kp-sync-new-PROFILE/pass.kdbx`, then closes it. The
+  wizard waits until a complete KDBX is there (`inspect_kdbx`, no
+  password), checks again, then **Set up** (once, not closable):
+  creates the cloud folder if missing (refusing one now in use),
+  uploads a RAM-hub file, runs `setup --yes` (profile, units, first
+  sync with kp-sync's own password and first-version questions,
+  `doctor`), then `history --record-database`, and deletes the RAM
+  staging file and its own folder only after both succeeded. The
+  window never asks for the password.
 - **Drive names** (Drives page): a `[drives.aliases]` name, else the
   udevmon device whose match has both `drive_serial` and `fs_uuid`
   (`devices list --json`, read-only, at most once a minute; a name

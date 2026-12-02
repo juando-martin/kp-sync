@@ -13,6 +13,7 @@ text.
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt, Signal
 from PySide6.QtWidgets import (
@@ -647,6 +648,361 @@ class RetireSessionsDialog(QDialog):
         super().reject()
 
 
+class NewProfilePage(QWizardPage):
+    """Profile name, cloud folder, folders, key file and hub."""
+
+    def __init__(self, exists):
+        super().__init__()
+        self.setTitle(tr("A new database"))
+        self.setSubTitle(
+            tr(
+                "A new database gets its own profile and its own places: "
+                "never the cloud, history or drive folder of another "
+                "database. KeePassXC creates the database in a later step."
+            )
+        )
+        self._exists = exists
+        from PySide6.QtWidgets import QFormLayout, QRadioButton
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.profile = QLineEdit()
+        self.profile.setPlaceholderText("work")
+        self.remote = QLineEdit()
+        self.remote.setPlaceholderText("GoogleDrive:kp-work")
+        self.drive_dir = QLineEdit()
+        self.drive_dir.setPlaceholderText("kp-work")
+        self.history_dir = QLineEdit("kp-sync")
+        self.key_file = QLineEdit()
+        self.key_file.setPlaceholderText("~/data/work.keyx")
+        self.rclone_config = QLineEdit()
+        self.rclone_config.setPlaceholderText(tr("rclone's own (optional)"))
+        for label, field in (
+            (tr("Profile name"), self.profile),
+            (tr("Cloud folder (rclone REMOTE:PATH)"), self.remote),
+            (tr("Folder on key drives"), self.drive_dir),
+            (tr("History folder"), self.history_dir),
+            (tr("Key file"), self.key_file),
+            (tr("rclone configuration"), self.rclone_config),
+        ):
+            field.setAccessibleName(label)
+            field.textChanged.connect(self.completeChanged)
+            form.addRow(label, field)
+        layout.addLayout(form)
+        self.runtime_hub = QRadioButton(
+            tr("Keep this machine's copy in RAM (the cloud holds it)")
+        )
+        self.persistent_hub = QRadioButton(
+            tr("Keep it on an encrypted disk at:")
+        )
+        self.runtime_hub.setChecked(True)
+        self.hub = QLineEdit()
+        self.hub.setPlaceholderText("~/data/work.kdbx")
+        self.hub.setAccessibleName(tr("Hub path"))
+        self.hub.setEnabled(False)
+        self.persistent_hub.toggled.connect(self.hub.setEnabled)
+        self.persistent_hub.toggled.connect(self.completeChanged)
+        self.hub.textChanged.connect(self.completeChanged)
+        layout.addWidget(self.runtime_hub)
+        row = QHBoxLayout()
+        row.addWidget(self.persistent_hub)
+        row.addWidget(self.hub, 1)
+        layout.addLayout(row)
+        self.desktop = QCheckBox(
+            tr(
+                "Install menu and autostart entries for this profile "
+                "(they replace the KeePassXC entries kp-sync installed)"
+            )
+        )
+        layout.addWidget(self.desktop)
+        self.problem = _label("")
+        layout.addWidget(self.problem)
+
+    def answers(self):
+        from kp_sync.gui.commands import NewDatabase
+
+        return NewDatabase(
+            profile=self.profile.text().strip(),
+            remote=self.remote.text().strip(),
+            key_file=self.key_file.text().strip(),
+            drive_dir=self.drive_dir.text().strip(),
+            history_dir=self.history_dir.text().strip(),
+            hub=(
+                self.hub.text().strip()
+                if self.persistent_hub.isChecked()
+                else None
+            ),
+            rclone_config=self.rclone_config.text().strip() or None,
+            desktop=self.desktop.isChecked(),
+        )
+
+    def isComplete(self):
+        answers = self.answers()
+        filled = all(
+            (
+                answers.profile,
+                answers.remote,
+                answers.key_file,
+                answers.drive_dir,
+                answers.history_dir,
+            )
+        ) and (answers.hub is None or bool(answers.hub))
+        if filled and self._exists(answers.profile):
+            self.problem.setText(
+                tr("The profile {name} exists already.").format(
+                    name=answers.profile
+                )
+            )
+            return False
+        self.problem.setText("")
+        return filled
+
+    def validatePage(self):
+        return self.isComplete()
+
+
+class NewPlanPage(QWizardPage):
+    """``setup --dry-run`` and the cloud folder check."""
+
+    def __init__(self, plan):
+        super().__init__()
+        self.setTitle(tr("What will be done"))
+        self.setSubTitle(
+            tr(
+                "Nothing has changed yet. After KeePassXC has created the "
+                "database, Set up creates the cloud folder, places the "
+                "database, writes the profile, installs and starts its "
+                "daemon and runs the first sync."
+            )
+        )
+        self._plan = plan
+        layout = QVBoxLayout(self)
+        self.view = _text()
+        self.view.setAccessibleName(tr("Plan"))
+        layout.addWidget(self.view)
+        self.ok = False
+        self.task = Task(self)
+        self.task.done.connect(self.shown)
+
+    def initializePage(self):
+        self.ok = False
+        self.view.setPlainText(tr("Asking setup for its plan..."))
+        answers = self.wizard().profile_page.answers()
+        plan = self._plan
+        self.task.start(lambda: plan(answers))
+        self.completeChanged.emit()
+
+    def shown(self, text, error):
+        if error:
+            self.view.setPlainText(tr("It cannot be set up:") + "\n" + error)
+        else:
+            self.ok = True
+            self.view.setPlainText(text)
+        self.completeChanged.emit()
+
+    def isComplete(self):
+        return self.ok and not self.task.running
+
+    def validatePage(self):
+        return self.isComplete()
+
+
+class NewDatabasePage(QWizardPage):
+    """KeePassXC creates the database; the page waits for the file."""
+
+    def __init__(self, open_keepassxc, is_database, *, interval=1000):
+        super().__init__()
+        self.setTitle(tr("Create the database in KeePassXC"))
+        self._open = open_keepassxc
+        self._is_database = is_database
+        from PySide6.QtCore import QTimer
+
+        layout = QVBoxLayout(self)
+        self.steps = _label("")
+        layout.addWidget(self.steps)
+        row = QHBoxLayout()
+        self.open = QPushButton(tr("Open KeePassXC"))
+        self.open.clicked.connect(self.start_keepassxc)
+        row.addWidget(self.open)
+        self.copy = QPushButton(tr("Copy the file name"))
+        self.copy.clicked.connect(self.copy_path)
+        row.addWidget(self.copy)
+        row.addStretch(1)
+        layout.addLayout(row)
+        self.state = _label("")
+        layout.addWidget(self.state)
+        layout.addStretch(1)
+        self.path = None
+        self.found = False
+        self.timer = QTimer(self)
+        self.timer.setInterval(interval)
+        self.timer.timeout.connect(self.look)
+
+    def initializePage(self):
+        wizard = self.wizard()
+        answers = wizard.profile_page.answers()
+        try:
+            self.path = answers.save_path()
+        except CommandError as exc:
+            self.path = None
+            self.state.setText(str(exc))
+            return
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.steps.setText(
+            tr(
+                "In KeePassXC choose Database, New database. Give it a "
+                "password, and add the key file {key} (KeePassXC can "
+                "create it). Save it as:\n\n{path}\n\nThen close it in "
+                "KeePassXC (Database, Close database): once set up, it "
+                "is opened through kp-sync. This window never asks for "
+                "the password; the first sync asks in kp-sync's own "
+                "password window, to check the database."
+            ).format(key=answers.key_file, path=self.path)
+        )
+        self.found = False
+        self.look()
+        self.timer.start()
+
+    def cleanupPage(self):
+        self.timer.stop()
+
+    def start_keepassxc(self):
+        try:
+            self._open()
+        except CommandError as exc:
+            self.state.setText(str(exc))
+
+    def copy_path(self):
+        from PySide6.QtWidgets import QApplication
+
+        if self.path is not None:
+            QApplication.clipboard().setText(str(self.path))
+
+    def look(self):
+        found = self.path is not None and self._is_database(self.path)
+        if found != self.found:
+            self.found = found
+            self.completeChanged.emit()
+        if found:
+            self.timer.stop()
+            self.state.setText(tr("The database is saved; continue."))
+        elif self.path is not None:
+            self.state.setText(tr("Waiting for the database to be saved..."))
+
+    def isComplete(self):
+        return self.found
+
+    def validatePage(self):
+        # Checked again: the file may have changed since it was found.
+        self.found = self.path is not None and self._is_database(self.path)
+        return self.found
+
+
+class NewApplyPage(QWizardPage):
+    """Place the database, run setup, record the database."""
+
+    def __init__(self, apply):
+        super().__init__()
+        self.setTitle(tr("Setting up the new database"))
+        self._apply = apply
+        layout = QVBoxLayout(self)
+        self.view = _text()
+        self.view.setAccessibleName(tr("Output"))
+        layout.addWidget(self.view)
+        self.started = self.finished = self.succeeded = False
+        self.task = Task(self)
+        self.task.done.connect(self.applied)
+
+    def initializePage(self):
+        if self.started:
+            return
+        self.started = True
+        self.setSubTitle(
+            tr(
+                "This takes a while; kp-sync asks for the password in its "
+                "own window, and whether to record the new database as the "
+                "first version."
+            )
+        )
+        wizard = self.wizard()
+        wizard.busy(True)
+        answers = wizard.profile_page.answers()
+        saved = wizard.database_page.path
+        apply = self._apply
+        self.task.start(lambda: apply(answers, saved))
+
+    def applied(self, result, error):
+        self.finished = True
+        if error:
+            self.succeeded = False
+            text = error
+        else:
+            self.succeeded, text = result
+        self.view.setPlainText(text)
+        self.setSubTitle(
+            tr("The new database is set up.")
+            if self.succeeded
+            else tr("It is not finished; see what was said.")
+        )
+        self.wizard().busy(False)
+        self.completeChanged.emit()
+
+    def isComplete(self):
+        return self.finished
+
+
+class NewDatabaseWizard(QWizard):
+    """A new database and its profile: answers, plan, KeePassXC, set up.
+
+    Args:
+        exists: ``(profile)`` -> whether that profile exists.
+        plan: ``(answers)`` -> the plan as text (``CommandError`` when
+            it cannot be set up).
+        open_keepassxc: Starts KeePassXC.
+        is_database: ``(path)`` -> whether a complete database is there.
+        apply: ``(answers, saved_path)`` -> ``(succeeded, text)``.
+    """
+
+    def __init__(
+        self, exists, plan, open_keepassxc, is_database, apply, parent=None
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(tr("New database"))
+        self.setWizardStyle(QWizard.WizardStyle.ClassicStyle)
+        self.profile_page = NewProfilePage(exists)
+        self.plan_page = NewPlanPage(plan)
+        self.database_page = NewDatabasePage(open_keepassxc, is_database)
+        self.database_page.setCommitPage(True)
+        self.database_page.setButtonText(
+            QWizard.WizardButton.CommitButton, tr("Set up")
+        )
+        self.apply_page = NewApplyPage(apply)
+        for page in (
+            self.profile_page,
+            self.plan_page,
+            self.database_page,
+            self.apply_page,
+        ):
+            self.addPage(page)
+        self._busy = False
+        self.resize(720, 560)
+
+    def back(self):
+        if self.currentPage() is self.apply_page:
+            return
+        super().back()
+
+    def busy(self, busy: bool) -> None:
+        self._busy = busy
+        self.button(QWizard.WizardButton.CancelButton).setEnabled(not busy)
+
+    def reject(self):
+        if self._busy:
+            return
+        self.database_page.timer.stop()
+        super().reject()
+
+
 class Wizards:
     """The window's wizards for one profile, running its commands."""
 
@@ -673,6 +1029,18 @@ class Wizards:
         from kp_sync.gui import commands
 
         return commands.end_session(self.config, session_id)
+
+    def new_database_wizard(self, parent=None) -> NewDatabaseWizard:
+        from kp_sync.gui import commands
+
+        return NewDatabaseWizard(
+            commands.profile_exists,
+            commands.new_database_plan,
+            commands.open_keepassxc,
+            commands.is_database,
+            commands.new_database_apply,
+            parent,
+        )
 
     def retire_sessions_dialog(self, parent=None) -> RetireSessionsDialog:
         from kp_sync.gui import commands

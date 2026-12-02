@@ -333,8 +333,16 @@ join this list as one line and wait their turn.
     G2 done on `gui-g2-groundwork` (from `main`): restart when idle,
     validated configuration writing, daemon events, `--json` outputs.
     G2 and G3 merged 2026-12-02 (unreleased): the groundwork and
-    `kp-sync gui` (pages, tray, actions, Qt rescue question). G1c on
-    `gui-g1c-drop-tk` (owner, 2026-12-02): the tkinter review removed.
+    `kp-sync gui` (pages, tray, actions, Qt rescue question). G1c
+    merged (owner, 2026-12-02): the tkinter review removed. G4 merged
+    2026-12-02 (unreleased): new key drive wizard and retire dialog,
+    SSH sessions page (start/stop, `end-session`, `retire-session
+    --json`), new database wizard (on `setup`), "set up another
+    machine" steps. Live-tested on a throwaway drive with kp-test and
+    private udevmon: drive wizard, Safely remove, retire, and session
+    record retirement; it found the rescue's flat-lsblk bug (fixed) and
+    a udevmon `apply` bug (reported to udevmon). Left in G4: the
+    session self-test; a live run of the new database wizard.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released
