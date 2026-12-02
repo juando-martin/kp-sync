@@ -327,11 +327,14 @@ join this list as one line and wait their turn.
     open.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
-    Proposed 2026-12-02. `releases.py test` compares the daemon before
-    and after and reports FAIL when an on-demand daemon exited on
-    `idle_exit` during the suite (seen on `beta` with 0.10.0; journal:
-    normal exit). Accept active→inactive without a failed result;
-    still fail on a restart (new PID) or a failed unit. Small.
+    Approved and implemented 2026-12-02, not released
+    (`_daemon_change` in `tools/releases.py`). `releases.py test`
+    reported FAIL when an on-demand daemon exited on `idle_exit` during
+    the suite (seen on `beta` with 0.10.0). Now active → inactive with
+    the same start and a clean `Result` passes ("exited when idle"); a
+    restart, a failed or reset unit, a daemon started meanwhile or an
+    unreadable state still fails. Tested with 6 mutations killed. Not
+    run live yet (the next release's `test`).
 
 ## Deferred and supervised work
 

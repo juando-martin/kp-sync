@@ -583,6 +583,69 @@ class PyPITest(unittest.TestCase):
         self.assertTrue(install.call_args.kwargs["pypi"])
 
 
+def _daemon(
+    state="active",
+    start="Wed 2026-12-02 10:43:44 CET",
+    pid=9119,
+    result="success",
+):
+    """``systemctl show`` output for the profile's daemon."""
+    return (
+        f"ActiveState={state}\nActiveEnterTimestamp={start}\n"
+        f"MainPID={pid}\nResult={result}"
+    )
+
+
+class DaemonChangeTest(unittest.TestCase):
+    """The test leaves the daemon alone; an idle exit is no change."""
+
+    LATER = "Wed 2026-12-02 10:50:01 CET"
+
+    def test_unchanged_and_an_idle_exit_pass(self):
+        self.assertEqual(
+            releases._daemon_change(_daemon(), _daemon()), (True, "unchanged")
+        )
+        self.assertEqual(
+            releases._daemon_change(
+                _daemon(), _daemon(state="inactive", pid=0)
+            ),
+            (True, "exited when idle"),
+        )
+
+    def test_a_restart_or_a_failure_still_fails(self):
+        for after in (
+            # Restarted: a newer start, another PID.
+            _daemon(start=self.LATER, pid=9200),
+            # Restarted, then exited when idle.
+            _daemon(state="inactive", start=self.LATER, pid=0),
+            # Exited with an error, or the unit failed.
+            _daemon(state="inactive", pid=0, result="exit-code"),
+            _daemon(state="failed", pid=0, result="exit-code"),
+            # Still stopping, or unreadable.
+            _daemon(state="deactivating"),
+            "",
+        ):
+            with self.subTest(after=after):
+                self.assertEqual(
+                    releases._daemon_change(_daemon(), after),
+                    (False, "CHANGED"),
+                )
+
+    def test_a_failed_unit_reset_during_the_test_fails(self):
+        before = _daemon(state="failed", pid=0, result="exit-code")
+        self.assertEqual(
+            releases._daemon_change(before, _daemon(state="inactive", pid=0)),
+            (False, "CHANGED"),
+        )
+
+    def test_a_daemon_started_during_the_test_fails(self):
+        before = _daemon(state="inactive", pid=0, start="")
+        self.assertEqual(
+            releases._daemon_change(before, _daemon(start=self.LATER)),
+            (False, "CHANGED"),
+        )
+
+
 class TestReportTest(unittest.TestCase):
     def test_report_records_results_and_daemon_state(self):
         with tempfile.TemporaryDirectory(
@@ -624,6 +687,27 @@ class TestReportTest(unittest.TestCase):
             self.assertIn("## Full suite: OK", text)
             self.assertIn("## Daemon after: unchanged", text)
             self.assertIn("**Result: PASS**", text)
+            states = iter([_daemon(), _daemon(state="inactive", pid=0)])
+            self.assertTrue(
+                releases.test(
+                    "v1.2.4", report=report, profile="alpha", run=run
+                )
+            )
+            text = report.read_text()
+            self.assertIn("## Daemon after: exited when idle", text)
+            self.assertIn("**Result: PASS**", text)
+            # Everything else passes: a restart alone fails the test.
+            states = iter([_daemon(), _daemon(start="later", pid=2)])
+            self.assertFalse(
+                releases.test(
+                    "v1.2.4", report=report, profile="alpha", run=run
+                )
+            )
+            text = report.read_text()
+            self.assertIn("## Full suite: OK", text)
+            self.assertIn("## Daemon after: CHANGED", text)
+            self.assertIn("**Result: FAIL**", text)
+            states = iter(["MainPID=1", "PID=2"])
             fail = True
             self.assertFalse(
                 releases.test(

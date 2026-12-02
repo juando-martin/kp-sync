@@ -19,6 +19,9 @@ hold the details; design decisions live in the `design/` chapters.
   (`Mail (1a2b3c4d) in Root/Work: URL`) instead of its UUID, fields by
   readable names, and moves by group paths. A protected title shows as
   `(protected title)`. Pending decisions keep working.
+- `tools/releases.py test` no longer fails when the profile's
+  on-demand daemon exits when idle during the suite; a restart or a
+  failed unit still fails it.
 
 ## 0.10.0 (2026-12-02)
 

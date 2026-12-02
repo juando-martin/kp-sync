@@ -19,7 +19,9 @@ example ``~/.venvs/tools/bin/python tools/releases.py ...``:
 ``test TAG --report FILE``
     Run the focused tests, the full suite and pycodestyle from a
     private export, record the environment and the daemon state before
-    and after, and write a Markdown report.
+    and after, and write a Markdown report. The test fails if the
+    daemon was restarted or failed meanwhile; an on-demand daemon that
+    exited when idle (same start, clean exit) is no change.
 
 Exports live under ``$XDG_RUNTIME_DIR`` and are removed afterwards. None
 of these commands contacts endpoints or reads credentials, except that
@@ -467,10 +469,43 @@ def _daemon_state(profile: str, run) -> str:
             "ActiveEnterTimestamp",
             "-p",
             "MainPID",
+            "-p",
+            "Result",
             _unit_name(profile),
         ],
         run,
     )
+
+
+def _daemon_change(before: str, after: str) -> tuple[bool, str]:
+    """Judge the daemon's state after a test against before.
+
+    The daemon is on-demand: with nothing holding it, it exits after
+    ``idle_exit``, which a long suite can outlast. That is no change
+    made by the test. A restart (a newer start, another PID), a failed
+    unit or anything else unexplained still fails.
+
+    Returns:
+        Whether the test left the daemon alone, and the report's word.
+    """
+    if before == after:
+        return True, "unchanged"
+
+    def fields(text: str) -> dict[str, str]:
+        return dict(
+            line.split("=", 1) for line in text.splitlines() if "=" in line
+        )
+
+    old, new = fields(before), fields(after)
+    if (
+        old.get("ActiveState") == "active"
+        and new.get("ActiveState") == "inactive"
+        and new.get("Result") == "success"
+        and new.get("ActiveEnterTimestamp")
+        and new.get("ActiveEnterTimestamp") == old.get("ActiveEnterTimestamp")
+    ):
+        return True, "exited when idle"
+    return False, "CHANGED"
 
 
 def test(
@@ -556,10 +591,10 @@ def test(
     finally:
         shutil.rmtree(directory, ignore_errors=True)
     after = _daemon_state(profile, run)
-    unchanged = before == after
-    ok = ok and unchanged
+    alone, change = _daemon_change(before, after)
+    ok = ok and alone
     lines += [
-        f"## Daemon after: {'unchanged' if unchanged else 'CHANGED'}",
+        f"## Daemon after: {change}",
         "```",
         after,
         "```",

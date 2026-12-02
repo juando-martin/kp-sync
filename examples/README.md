@@ -148,7 +148,10 @@ kp-sync --profile HOST status         # unchanged; 0 pending
 rm -rf "$d"
 ```
 
-Quit KeePassXC before `install`; it restarts the daemon. Without the
+The test must leave the daemon alone: its report fails on a restart or
+a failed unit, while an on-demand daemon that exited when idle during
+the suite is reported as such and passes. Quit KeePassXC before
+`install`; it restarts the daemon. Without the
 release tool, `PY -m pip install kp-sync==X.Y.Z` followed by
 `kp-sync --profile HOST post-install` has the same effect, without the
 tests and checks. Rolling back is the same procedure with
