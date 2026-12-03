@@ -379,6 +379,16 @@ join this list as one line and wait their turn.
     restart, a failed or reset unit, a daemon started meanwhile or an
     unreadable state still fails. Tested with 6 mutations killed. Not
     run live yet (the next release's `test`).
+25. **Replace kp-access with a kp-sync access server.** Decided
+    2026-12-03 (kp-access deprecated); waits until after the GUI route
+    (23). The laptop serves the staged database over HTTPS (HTTP for
+    dialog-approved GET only, never with credentials), reverse-forwarded
+    by `ssh -R` to a unix socket; a stdlib relay sent each session to
+    `python3 -c 'eval(input())'` on the intermediary listens on the LAN,
+    applies the allow-list (IP and forward-confirmed host names), passes
+    the client address in a PROXY line and owns the key file's limited
+    lifetime. Nothing is installed remotely; the daemon protocol is
+    unchanged. First phase: record the design in its chapters. Large.
 
 ## Deferred and supervised work
 
