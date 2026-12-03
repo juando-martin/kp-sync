@@ -508,6 +508,13 @@ per shared store and runtime cache, and
 .BR repair\-history ;
 shared-store cleanup and history repair require the other machines'
 pause checkbox, and every apply asks with No as the default.
+The Upgrade page runs
+.B upgrade \-\-check \-\-json
+only on
+.BR Check .
+It enables Upgrade only with no refusal; an optional SHA-256 is accepted
+only as 64 hex digits, and the deployment confirmation defaults to No.
+After success it can restart the window on the newly installed code.
 The machines page opens a
 wizard for a new database: KeePassXC creates the database, then the
 wizard runs
@@ -857,7 +864,7 @@ shell files (it prints the
 .B alias
 line), creates or moves a database, or starts an application itself.
 .TP
-\fBupgrade\fR [\fIVERSION\fR] [\fB\-\-check\fR] [\fB\-\-yes\fR] [\fB\-\-sha256\fR \fIHEX\fR]
+\fBupgrade\fR [\fIVERSION\fR] [\fB\-\-check\fR [\fB\-\-json\fR]] [\fB\-\-yes\fR] [\fB\-\-sha256\fR \fIHEX\fR]
 Install a release from PyPI (default: the newest final one) into this
 environment with the profile's daemon stopped, then run the new
 release's
@@ -869,6 +876,10 @@ and checkouts.
 .B \-\-check
 only reports, including the optional extras that an upgrade would
 keep from this installation;
+.B \-\-json
+prints one check report with installed and newest versions, the
+decision, kept extras and refusals (and is refused without
+.BR \-\-check );
 .B \-\-yes
 is needed without a terminal;
 .B \-\-sha256

@@ -424,6 +424,11 @@ def _build_parser() -> argparse.ArgumentParser:
                 metavar="HEX",
                 help="required SHA-256 of the wheel, from another source",
             )
+            command_parser.add_argument(
+                "--json",
+                action="store_true",
+                help="with --check: emit the upgrade decision as JSON",
+            )
         elif name == "post-install":
             # From upgrade: the triggers it stopped.
             command_parser.add_argument(
@@ -696,6 +701,9 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
     if args.command in {"upgrade", "post-install"}:
         from kp_sync.upgrade import post_install, upgrade
 
+        if args.command == "upgrade" and args.json and not args.check:
+            error("--json requires --check")
+            return 2
         try:
             config = load_config(args.config, profile=args.profile)
             if args.command == "post-install":
@@ -709,6 +717,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 yes=args.yes,
                 sha256=args.sha256,
                 interactive=sys.stdin.isatty() and sys.stdout.isatty(),
+                json_output=args.json,
             )
         except (OSError, RuntimeError, ValueError) as exc:
             error(str(exc))

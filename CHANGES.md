@@ -50,6 +50,11 @@ hold the details; design decisions live in the `design/` chapters.
 - The window's Maintenance page previews cleanup per store/runtime and
   missing-base repair, then requires an explicit shared-writer pause
   where needed and a No-default confirmation before applying.
+- The window's Upgrade page shows `upgrade --check --json`, offers the
+  release only without refusals and, after a No-default confirmation,
+  can restart the window on the newly installed code.
+- `upgrade --check --json` reports installed/newest versions, extras,
+  the decision and every refusal without changing the installation.
 - `cleanup --json` and `repair-history --json` explicitly select their
   existing JSON reports.
 - Closing the window ends the GUI; **Keep running in the tray when the

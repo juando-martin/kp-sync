@@ -526,6 +526,55 @@ class MaintenanceCommandsTest(Base):
         self.assertTrue(parser.parse_args(["repair-history", "--json"]).json)
 
 
+class UpgradeCommandsTest(Base):
+    def setUp(self):
+        super().setUp()
+        from kp_sync.config import load_config
+
+        profile = self.home / ".config" / "kp-sync" / "t.toml"
+        profile.write_text("")
+        self.config = load_config(None, profile="t", environ=dict(os.environ))
+
+    def test_check_and_apply_commands_are_exact_and_accept_refusals(self):
+        calls = []
+        report = {
+            "installed": "0.12.0",
+            "newest": "0.13.0",
+            "action": "upgrade",
+            "can_upgrade": False,
+            "refusals": ["pending decision"],
+            "extras": ["gui"],
+        }
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            if "--check" in argv:
+                return completed(argv, 1, json.dumps(report))
+            return completed(argv, 0, "", "INFO: upgraded\n")
+
+        self.assertEqual(
+            commands.upgrade_check(self.config, runner=run), report
+        )
+        commands.upgrade_apply(self.config, "a" * 64, runner=run)
+        self.assertEqual(calls[0][0][-3:], ["upgrade", "--check", "--json"])
+        self.assertEqual(
+            calls[1][0][-4:],
+            ["upgrade", "--yes", "--sha256", "a" * 64],
+        )
+        self.assertTrue(
+            all(kwargs["stdin"] is subprocess.DEVNULL for _, kwargs in calls)
+        )
+
+    def test_restart_window_replaces_the_process_with_new_code(self):
+        from unittest.mock import Mock
+
+        replace = Mock()
+        commands.restart_window(self.config, execve=replace)
+        argv = replace.call_args.args[1]
+        self.assertEqual(replace.call_args.args[0], argv[0])
+        self.assertEqual(argv[-3:], ["--profile", "t", "gui"])
+
+
 class FakeSessions:
     def __init__(self, test, data):
         self.test = test
@@ -1199,6 +1248,99 @@ class MaintenancePageTest(QtCase):
         self.assertFalse(page.repair_read.isEnabled())
 
 
+class FakeUpgrade:
+    def __init__(self, report=None):
+        self.report = report or {
+            "installed": "0.12.0",
+            "newest": "0.13.0",
+            "action": "upgrade",
+            "can_upgrade": True,
+            "refusals": [],
+            "extras": ["gui"],
+        }
+        self.reads = 0
+        self.applies = []
+
+    def upgrade_check(self):
+        self.reads += 1
+        return self.report
+
+    def upgrade_dialog(self, version, sha256, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        fake = self
+
+        class Fake(QDialog):
+            def start(self):
+                fake.applies.append((version, sha256))
+
+        return Fake(parent)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class UpgradePageTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def page(self, report=None):
+        from kp_sync.gui.app import UpgradePage
+
+        fake = FakeUpgrade(report)
+        page = UpgradePage(fake)
+        self.addCleanup(page.deleteLater)
+        return page, fake
+
+    def test_check_is_on_demand_and_refusals_disable_apply(self):
+        page, fake = self.page()
+        page.show_snapshot(None)
+        self.assertEqual(fake.reads, 0)
+        page.check.click()
+        self.wait_for(lambda: fake.reads == 1)
+        self.wait_for(lambda: page.apply.isEnabled())
+        page.sha256.setText("bad")
+        self.assertFalse(page.apply.isEnabled())
+        page.sha256.clear()
+        self.assertTrue(page.apply.isEnabled())
+        fake.report = dict(
+            fake.report,
+            can_upgrade=True,
+            refusals=["live session"],
+        )
+        page.check.click()
+        self.wait_for(lambda: "live session" in page.refusals.toPlainText())
+        self.assertFalse(page.apply.isEnabled())
+
+    def test_upgrade_asks_with_no_as_default_before_apply(self):
+        page, fake = self.page()
+        page.check.click()
+        self.wait_for(lambda: page.apply.isEnabled())
+        with patch.object(page, "confirm_upgrade", return_value=False):
+            page.apply.click()
+        self.assertEqual(fake.applies, [])
+        with patch.object(page, "confirm_upgrade", return_value=True) as ask:
+            page.apply.click()
+        ask.assert_called_once_with("0.13.0")
+        self.assertEqual(fake.applies, [("0.13.0", None)])
+
+    def test_confirmation_defaults_to_no(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        page, _fake = self.page()
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(page.confirm_upgrade("0.13.0"))
+        self.assertIn("No", seen[0])
+
+
 RECORDS = {
     "candidates": [
         {
@@ -1532,6 +1674,46 @@ class MaintenanceApplyDialogTest(QtCase):
         release.set()
         self.wait_for(lambda: '"deleted"' in dialog.output.toPlainText())
         self.assertTrue(dialog.close_button.isEnabled())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class UpgradeDialogTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def test_upgrade_result_enables_restart_and_cannot_close_in_flight(self):
+        from kp_sync.gui.wizards import UpgradeDialog
+
+        release = threading.Event()
+        restarted = []
+
+        def apply():
+            release.wait(5)
+            return Outcome(0, "INFO: upgraded\n")
+
+        dialog = UpgradeDialog("0.13.0", apply, lambda: restarted.append(True))
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.start()
+        self.assertFalse(dialog.close_button.isEnabled())
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        release.set()
+        self.wait_for(lambda: dialog.restart.isEnabled())
+        self.assertIn("upgraded", dialog.output.toPlainText())
+        dialog.restart.click()
+        self.assertEqual(restarted, [True])
+
+    def test_failed_upgrade_does_not_offer_restart(self):
+        from kp_sync.gui.wizards import UpgradeDialog
+
+        dialog = UpgradeDialog(
+            "0.13.0", lambda: Outcome(1, "ERROR: refused"), lambda: None
+        )
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.start()
+        self.wait_for(lambda: "refused" in dialog.output.toPlainText())
+        self.assertFalse(dialog.restart.isEnabled())
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

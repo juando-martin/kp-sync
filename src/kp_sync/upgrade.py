@@ -595,6 +595,49 @@ def _extras_text(config: Config) -> str:
     return ", ".join(_extras(config)) or "none"
 
 
+def _check_report(
+    config: Config,
+    release: Release,
+    current: str,
+    requested: str | None,
+    *,
+    runner,
+) -> dict:
+    """A non-mutating JSON-ready upgrade decision."""
+    report = {
+        "installed": current,
+        "newest": release.version,
+        "action": "upgrade",
+        "can_upgrade": False,
+        "refusals": [],
+        "extras": _extras(config),
+    }
+    if release.version == current:
+        report["action"] = "current"
+        return report
+    if requested is None and (
+        *version_key(release.version),
+        1,
+    ) < installed_key(current):
+        report["action"] = "newer-installed"
+        return report
+    if version_key(release.version) < version_key(FIRST_VERSION):
+        report["action"] = "unsupported"
+        report["refusals"].append(
+            f"{release.version} has no post-install; follow the manual "
+            "update instructions"
+        )
+        return report
+    directory = ensure_run_dir(config.profile)
+    try:
+        _refuse_private_daemon(config, directory, runner)
+        report["refusals"] = refusals(config, directory, runner=runner)
+    except (OSError, RuntimeError, ValueError, ServiceError) as exc:
+        report["refusals"] = [str(exc)]
+    report["can_upgrade"] = not report["refusals"]
+    return report
+
+
 def _install_args(config: Config, wheel: Path) -> list[str]:
     extras = _extras(config)
     suffix = f"[{','.join(extras)}]" if extras else ""
@@ -857,6 +900,7 @@ def upgrade(
     runner: Callable = subprocess.run,
     opener=None,
     ask: Callable[[str], str] = input,
+    json_output: bool = False,
 ) -> int:
     """Install a release and run its ``post-install``.
 
@@ -871,6 +915,7 @@ def upgrade(
         runner: Runs external commands.
         opener: Opens URLs, as ``urllib.request.urlopen``.
         ask: Asks the confirmation.
+        json_output: With ``check``, print one machine-readable report.
 
     Returns:
         The exit status.
@@ -886,6 +931,12 @@ def upgrade(
     command = check_environment(profile=config.profile, runner=runner)
     release = find_release(version, opener=opener)
     current = kp_sync.__version__
+    if check and json_output:
+        report = _check_report(
+            config, release, current, version, runner=runner
+        )
+        print(json.dumps(report, sort_keys=True), flush=True)
+        return 1 if report["refusals"] else 0
     print(f"installed: {current}; PyPI: {release.version}", flush=True)
     if release.version == current:
         print(

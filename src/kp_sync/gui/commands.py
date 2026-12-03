@@ -387,6 +387,30 @@ def repair_history_apply(config, *, runner=None) -> dict:
     return _json(outcome, "repair-history", accept=(0, 1))
 
 
+def upgrade_check(config, *, runner=None) -> dict:
+    """``upgrade --check --json``: versions, extras and refusals."""
+    outcome = run(config, "upgrade", "--check", "--json", **_runner(runner))
+    return _json(outcome, "upgrade --check", accept=(0, 1))
+
+
+def upgrade_apply(
+    config, sha256: str | None = None, *, runner=None
+) -> Outcome:
+    """Install the newest release without a terminal question."""
+    arguments = ["upgrade", "--yes"]
+    if sha256:
+        arguments += ["--sha256", sha256]
+    return run(config, *arguments, **_runner(runner))
+
+
+def restart_window(config, *, execve=None) -> None:
+    """Replace this process with the newly installed GUI."""
+    import os
+
+    command = argv(config, "gui")
+    (execve or os.execve)(command[0], command, os.environ.copy())
+
+
 # New database (the window's "New database" wizard).
 
 

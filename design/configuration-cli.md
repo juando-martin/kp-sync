@@ -195,7 +195,7 @@ source = "runtime"
 | `kp-sync eject` | final sync including the pendrive, then unmount it (the clean way to remove it); with `quit_on_last_drive` and no other drive attached, also does what `down` does |
 | `kp-sync down [--drive-id ID]` | `detach`; when no drive is left and `quit_on_last_drive` is set (default on the main laptop, as today), quit the applications started by `up` (their leases end, which runs the post-sync), then remove the hub and the run-dir files, including kp-sync's private rclone copy (only after that post-sync, since the cloud needs it; the externally provided config is never removed, see Integration points). A persistent hub is never touched. A hub whose content is not on at least one other copy (reachable now or confirmed by the last commit) is never deleted: it, `pending.json` and the copies a pending merge needs are kept (0600, tmpfs) and the user is warned |
 | `kp-sync session [-w] [USER@]HOST[:PATH]` | stage the current local hub DB and key file without a cloud pre-sync, create a per-session key, open ssh (without agent forwarding) with a reverse tunnel, and have the remote mount the staged directory with sshfs through a confined SFTP server (see "Remote hosts"); hold a lease for the session; normal daemon polling continues while it is open; its end runs the post-sync and removes the session key and its `authorized_keys` line |
-| `kp-sync upgrade [VERSION] [--check] [--yes] [--sha256 HEX]`, `kp-sync post-install` | install a release from PyPI, then refresh the units and restart the daemon (see "Upgrading an installation") |
+| `kp-sync upgrade [VERSION] [--check] [--check --json] [--yes] [--sha256 HEX]`, `kp-sync post-install` | install a release from PyPI, then refresh the units and restart the daemon (see "Upgrading an installation") |
 | `kp-sync service start\|stop\|status ssh-session\|access-owner NAME` | manage a named SSH session or configured `kp-access-owner` process as a transient systemd user service; see Configuration |
 | `kp-sync access-op` | `--file-op-cmd` for `kp-access` (see Integration) |
 | `kp-sync sftp-serve ID` | forced command of a session key: `sftp-server` confined to `sessions/<id>/` (see "Remote hosts"); not for direct use |
@@ -273,13 +273,16 @@ Logging in the architecture chapter).
 Two commands, so that everything after the installation runs the new
 release's code. Neither is ever run by the daemon, a timer or a hook.
 
-`kp-sync upgrade [VERSION] [--check] [--yes] [--sha256 HEX]` installs a
+`kp-sync upgrade [VERSION] [--check [--json]] [--yes] [--sha256 HEX]` installs a
 release from PyPI (default: the newest final release whose wheel is
 not yanked; a yanked `VERSION` asked for by number is installed with a
 note saying so). A post-release (`X.Y.Z.postN`) counts as newer than
 its final, so a default upgrade never replaces it with that final.
 `--check` prints the installed and the available version and what would
-refuse the upgrade, and changes nothing. Only `upgrade` contacts PyPI;
+refuse the upgrade, and changes nothing. With `--json` it emits one
+report (`installed`, `newest`, `action`, `can_upgrade`, `refusals`,
+`extras`) and exits 1 only for a refusal. `--json` is refused without
+`--check`. Only `upgrade` contacts PyPI;
 it sends nothing but the requests for its package. Steps:
 
 1. **Environment.** The running kp-sync must be an ordinary installation
@@ -416,6 +419,7 @@ content). `status --json` as above. `history --json`
 (`name`, `sha256`, `entries`); not with `--record-database`.
 `doctor --json`: `ok` and `checks` (`name`, `level`: `ok`, `warning`
 or `error`, `message` without the level prefix), same exit status.
+`upgrade --check --json`: the check report above.
 `drive-setup --dry-run --json` (`drive_setup.preview`): `device`,
 `identity`, `lines`, `steps` (udevmon `apply` steps), `udevmon` (its
 dry-run diff or null), `rclone`; `--json` without `--dry-run` is refused

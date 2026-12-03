@@ -878,6 +878,24 @@ class UpgradeTest(Base):
         self.write_lease()
         self.refused("drive:X", check=True)
 
+    def test_check_json_reports_versions_extras_and_refusals(self):
+        with patch.object(up, "_extras", return_value=["gui"]):
+            self.assertEqual(self.upgrade(check=True, json_output=True), 0)
+        report = json.loads(self.output.getvalue().splitlines()[-1])
+        self.assertEqual(report["installed"], "0.9.0")
+        self.assertEqual(report["newest"], "0.11.0")
+        self.assertEqual(report["extras"], ["gui"])
+        self.assertTrue(report["can_upgrade"])
+        self.assertEqual(report["refusals"], [])
+        self.output.seek(0)
+        self.output.truncate()
+        self.write_lease()
+        with patch.object(up, "_extras", return_value=["gui"]):
+            self.assertEqual(self.upgrade(check=True, json_output=True), 1)
+        report = json.loads(self.output.getvalue().splitlines()[-1])
+        self.assertFalse(report["can_upgrade"])
+        self.assertTrue(any("drive:X" in item for item in report["refusals"]))
+
     def test_custom_configuration_file_is_refused(self):
         path = self.root / "custom.toml"
         path.write_text("")

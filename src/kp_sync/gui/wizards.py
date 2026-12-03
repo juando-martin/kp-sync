@@ -901,6 +901,73 @@ class MaintenanceApplyDialog(QDialog):
         super().reject()
 
 
+class UpgradeDialog(QDialog):
+    """Apply one release upgrade and optionally replace this process."""
+
+    def __init__(self, version: str, apply, restart, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Upgrade to {version}").format(version=version))
+        self._apply = apply
+        self._restart = restart
+        self.applying = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "The daemon is stopped for the installation and its "
+                    "triggers are refreshed. The running window keeps its "
+                    "old code until it is restarted."
+                )
+            )
+        )
+        self.message = _label("")
+        layout.addWidget(self.message)
+        self.output = _text()
+        self.output.setAccessibleName(tr("Upgrade result"))
+        layout.addWidget(self.output)
+        buttons = QDialogButtonBox()
+        self.restart = buttons.addButton(
+            tr("Restart window"), QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self.restart.setEnabled(False)
+        self.restart.clicked.connect(self._restart)
+        self.close_button = buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.applied)
+        self.resize(720, 460)
+
+    def start(self) -> None:
+        if self.applying:
+            return
+        self.applying = True
+        self.close_button.setEnabled(False)
+        self.message.setText(tr("Upgrading..."))
+        apply = self._apply
+        self.task.start(apply)
+
+    def applied(self, outcome, error) -> None:
+        self.applying = False
+        self.close_button.setEnabled(True)
+        self.message.setText(
+            tr("Upgrade finished.")
+            if not error and outcome.returncode == 0
+            else tr("Upgrade did not finish.")
+        )
+        self.output.setPlainText(
+            error if error else (outcome.output or tr("Done."))
+        )
+        self.restart.setEnabled(not error and outcome.returncode == 0)
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class NewProfilePage(QWizardPage):
     """Profile name, cloud folder, folders, key file and hub."""
 
@@ -1596,6 +1663,29 @@ class Wizards:
             lambda: commands.repair_history_apply(config),
             parent,
         )
+
+    def upgrade_check(self):
+        from kp_sync.gui import commands
+
+        return commands.upgrade_check(self.config)
+
+    def upgrade_dialog(
+        self, version: str, sha256: str | None, parent=None
+    ) -> UpgradeDialog:
+        from kp_sync.gui import commands
+
+        config = self.config
+        return UpgradeDialog(
+            version,
+            lambda: commands.upgrade_apply(config, sha256),
+            self.restart_window,
+            parent,
+        )
+
+    def restart_window(self) -> None:
+        from kp_sync.gui import commands
+
+        commands.restart_window(self.config)
 
     def session_defaults(self) -> dict:
         settings = self.current_config().sessions

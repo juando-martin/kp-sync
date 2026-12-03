@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QListWidget,
     QMainWindow,
     QMenu,
@@ -1641,6 +1643,159 @@ class MaintenancePage(Page):
         )
 
 
+class UpgradePage(Page):
+    """Preview a PyPI upgrade and confirm the production deployment."""
+
+    title = "Upgrade"
+
+    def __init__(self, upgrade=None):
+        super().__init__()
+        self.upgrade = upgrade
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "Check contacts PyPI only when pressed. Upgrade stops "
+                    "the daemon, installs the selected release, refreshes "
+                    "the units and restarts the daemon after all kp-sync "
+                    "refusals have cleared."
+                )
+            )
+        )
+        form = QFormLayout()
+        self.installed = _plain("")
+        self.newest = _plain("")
+        self.extras = _plain("")
+        for label, field in (
+            (tr("Installed"), self.installed),
+            (tr("Available"), self.newest),
+            (tr("Optional extras to keep"), self.extras),
+        ):
+            form.addRow(label, field)
+        self.sha256 = QLineEdit()
+        self.sha256.setAccessibleName(tr("Optional expected SHA-256"))
+        self.sha256.setPlaceholderText(tr("optional 64-hex checksum"))
+        self.sha256.textChanged.connect(self.update_buttons)
+        form.addRow(tr("SHA-256 from another source (optional)"), self.sha256)
+        self.layout_.addLayout(form)
+        row = QHBoxLayout()
+        self.check = QPushButton(tr("Check"))
+        self.check.clicked.connect(self.check_now)
+        row.addWidget(self.check)
+        row.addStretch(1)
+        self.apply = QPushButton(tr("Upgrade..."))
+        self.apply.clicked.connect(self.apply_now)
+        row.addWidget(self.apply)
+        self.layout_.addLayout(row)
+        self.refusals = QPlainTextEdit()
+        self.refusals.setReadOnly(True)
+        self.refusals.setAccessibleName(tr("Upgrade refusals"))
+        self.layout_.addWidget(self.refusals, 1)
+        self.message = _plain("")
+        self.layout_.addWidget(self.message)
+        self.report: dict | None = None
+        self.dialogs: list = []
+        self.reading = Task(self)
+        self.reading.done.connect(self.checked)
+        self.update_buttons()
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        pass
+
+    def check_now(self) -> None:
+        if self.upgrade is None or self.reading.running:
+            return
+        upgrade = self.upgrade
+        self.message.setText(tr("Checking PyPI and current use..."))
+        self.reading.start(upgrade.upgrade_check)
+        self.update_buttons()
+
+    def checked(self, report, error) -> None:
+        self.report = None if error else report
+        if error:
+            self.message.setText(error)
+            self.refusals.setPlainText("")
+            self.update_buttons()
+            return
+        self.installed.setText(str(report.get("installed", "?")))
+        self.newest.setText(str(report.get("newest", "?")))
+        self.extras.setText(
+            ", ".join(report.get("extras") or ()) or tr("none")
+        )
+        reasons = list(report.get("refusals") or ())
+        self.refusals.setPlainText(
+            "\n".join(f"- {reason}" for reason in reasons)
+            if reasons
+            else tr("No current refusal.")
+        )
+        action = report.get("action")
+        self.message.setText(
+            {
+                "upgrade": tr("The release can be installed."),
+                "current": tr("This installation is current."),
+                "newer-installed": tr("The installed release is newer."),
+                "unsupported": tr(
+                    "The requested release needs manual update."
+                ),
+            }.get(action, tr("The upgrade decision is available."))
+        )
+        self.update_buttons()
+
+    def valid_hash(self) -> bool:
+        value = self.sha256.text().strip()
+        return not value or re.fullmatch(r"[0-9a-fA-F]{64}", value) is not None
+
+    def confirm_upgrade(self, version: str) -> bool:
+        """Production-deployment confirmation; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("Upgrade"),
+            tr(
+                "Install kp-sync {version} with the current extras? This "
+                "stops and restarts this profile's daemon and refreshes "
+                "its units."
+            ).format(version=version),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def apply_now(self) -> None:
+        report = self.report
+        if (
+            report is None
+            or not report.get("can_upgrade")
+            or report.get("refusals")
+            or not self.valid_hash()
+        ):
+            return
+        version = str(report.get("newest", "?"))
+        if not self.confirm_upgrade(version):
+            return
+        checksum = self.sha256.text().strip() or None
+        dialog = self.upgrade.upgrade_dialog(version, checksum, self)
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+
+        dialog.finished.connect(closed)
+        dialog.show()
+        dialog.start()
+
+    def update_buttons(self) -> None:
+        busy = self.reading.running
+        self.check.setEnabled(self.upgrade is not None and not busy)
+        report = self.report or {}
+        self.apply.setEnabled(
+            self.upgrade is not None
+            and not busy
+            and bool(report.get("can_upgrade"))
+            and not report.get("refusals")
+            and self.valid_hash()
+        )
+
+
 class PasswordPage(Page):
     title = "Password"
 
@@ -2015,6 +2170,7 @@ class MainWindow(QMainWindow):
         self.doctor = DoctorPage(wizards)
         self.history = HistoryPage(wizards)
         self.maintenance = MaintenancePage(wizards)
+        self.upgrade_page = UpgradePage(wizards)
         self.daemon_page = DaemonPage(wizards)
         self._forget = forget
         self.wizards = wizards
@@ -2028,6 +2184,7 @@ class MainWindow(QMainWindow):
             self.history,
             self.maintenance,
             self.drives,
+            self.upgrade_page,
             self.sessions,
             self.daemon_page,
             self.doctor,
@@ -2368,6 +2525,7 @@ class MainWindow(QMainWindow):
             + list(self.doctor.dialogs)
             + list(self.history.dialogs)
             + list(self.maintenance.dialogs)
+            + list(self.upgrade_page.dialogs)
         )
 
     def busy_dialog(self):

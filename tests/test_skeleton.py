@@ -183,6 +183,18 @@ class SkeletonTest(unittest.TestCase):
         load.assert_not_called()
         self.assertIn("--confirm-writers-paused", output.getvalue())
 
+    def test_upgrade_json_requires_check_before_loading_config(self) -> None:
+        from unittest.mock import patch
+
+        output = io.StringIO()
+        with (
+            patch("kp_sync.cli.load_config") as load,
+            contextlib.redirect_stderr(output),
+        ):
+            self.assertEqual(main(["upgrade", "--json"]), 2)
+        load.assert_not_called()
+        self.assertIn("--json requires --check", output.getvalue())
+
     def test_retirement_json_preview_refuses_confirm_first(self) -> None:
         from unittest.mock import patch
 

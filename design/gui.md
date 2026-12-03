@@ -303,6 +303,21 @@ exact result in an applying dialog that cannot close, and read a fresh
 preview afterwards. The commands themselves still recheck history and
 recovery state before every deletion.
 
+## Upgrade page
+
+The page contacts PyPI and the local daemon/use state only on **Check**,
+through `upgrade --check --json`. It shows the installed and newest
+versions, extras that will be kept, and every refusal. **Upgrade...**
+is enabled only when `can_upgrade` is true, there are no refusals and
+an optional checksum is either empty or 64 hexadecimal digits.
+
+Upgrade asks a No-default confirmation that names this as a production
+deployment. It runs `upgrade --yes` (and the user-provided checksum, when
+any) in an applying dialog that cannot close. A successful result offers
+**Restart window**, which replaces the current Python process with the
+same profile and the newly installed code; a failed result does not.
+No checksum is invented or fetched from a second source.
+
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would
