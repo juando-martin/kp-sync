@@ -366,7 +366,9 @@ join this list as one line and wait their turn.
     errors-first table and confirmed safe unit repairs only. G5.2 adds
     on-demand History with version/backup/file previews and confirmed
     Merge/Replace restore through the daemon's GUI interaction path;
-    differences wait for PLAN 2.
+    differences wait for PLAN 2. G5.3 adds scoped cleanup and
+    missing-base repair previews, explicit shared-writer pause and
+    No-default apply confirmations.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released

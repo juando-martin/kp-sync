@@ -502,6 +502,12 @@ KDBX file, offers a dry-run preview and Merge (default) or Replace
 restore. Restore asks again with No as the default; Replace has a
 second warning because current content absent from the selected
 database is dropped. The window never starts a daemon by itself.
+The Maintenance page previews
+.B cleanup
+per shared store and runtime cache, and
+.BR repair\-history ;
+shared-store cleanup and history repair require the other machines'
+pause checkbox, and every apply asks with No as the default.
 The machines page opens a
 wizard for a new database: KeePassXC creates the database, then the
 wizard runs
@@ -939,7 +945,7 @@ by giving it, you confirm that every other kp-sync writing the same history
 The option does not pause them; local locks cannot protect against them on
 cloud storage.
 .TP
-\fBcleanup\fR [\fB\-\-store\fR \fINAME\fR | \fB\-\-runtime\fR] [\fB\-\-apply\fR] [\fB\-\-confirm\-writers\-paused\fR]
+\fBcleanup\fR [\fB\-\-store\fR \fINAME\fR | \fB\-\-runtime\fR] [\fB\-\-apply\fR] [\fB\-\-confirm\-writers\-paused\fR] [\fB\-\-json\fR]
 Preview obsolete base files (stored database versions that no retained
 history refers to) in the attached baseline stores and the runtime cache,
 with their size, protected files, blockers and errors. Retained versions
@@ -969,7 +975,7 @@ also requires
 See above.
 .RE
 .TP
-\fBrepair\-history\fR [\fB\-\-apply\fR \fB\-\-confirm\-writers\-paused\fR]
+\fBrepair\-history\fR [\fB\-\-apply\fR \fB\-\-confirm\-writers\-paused\fR] [\fB\-\-json\fR]
 Preview retained versions whose base file is missing from the available
 history stores, and whether each can be recovered from another store or
 cache.

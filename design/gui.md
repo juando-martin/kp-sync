@@ -287,6 +287,22 @@ single daemon-routed command with `--ui gui`, so passwords and merge
 questions use the existing helper and closing one defers. The applying
 dialog cannot close until the command result is shown.
 
+## Maintenance page
+
+**Preview cleanup** runs `cleanup --json` for every attached baseline
+store and the runtime cache. Its table shows candidates, bytes,
+blockers and errors per scope. A scope can be applied only when it has
+candidates and no blocker or scoped error; a shared store additionally
+requires an unticked-by-default checkbox confirming other kp-sync
+writers are paused. Runtime cleanup has no shared-writer requirement.
+
+**Preview repair** runs `repair-history --json`; Apply is enabled only
+for a nonempty, unblocked report after the shared-writer confirmation is
+ticked. Both Apply actions ask once more with No as the default, show the
+exact result in an applying dialog that cannot close, and read a fresh
+preview afterwards. The commands themselves still recheck history and
+recovery state before every deletion.
+
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would

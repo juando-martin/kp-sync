@@ -47,6 +47,11 @@ hold the details; design decisions live in the `design/` chapters.
 - The window's History page reads versions and runtime backups on
   request, previews a restore and applies Merge or Replace after
   No-default confirmations; content differences remain a CLI feature.
+- The window's Maintenance page previews cleanup per store/runtime and
+  missing-base repair, then requires an explicit shared-writer pause
+  where needed and a No-default confirmation before applying.
+- `cleanup --json` and `repair-history --json` explicitly select their
+  existing JSON reports.
 - Closing the window ends the GUI; **Keep running in the tray when the
   window is closed** (status page, tray menu) keeps the old behavior.
 - `kp-sync end-session ID` ends a running session now and withdraws its

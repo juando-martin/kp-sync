@@ -204,6 +204,11 @@ def _build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="confirm other shared-history writers remain paused",
             )
+            command_parser.add_argument(
+                "--json",
+                action="store_true",
+                help="emit the preview or applied report as JSON (default)",
+            )
         elif name == "repair-history":
             command_parser.add_argument(
                 "--apply",
@@ -214,6 +219,11 @@ def _build_parser() -> argparse.ArgumentParser:
                 "--confirm-writers-paused",
                 action="store_true",
                 help="confirm other shared-history writers remain paused",
+            )
+            command_parser.add_argument(
+                "--json",
+                action="store_true",
+                help="emit the preview or applied report as JSON (default)",
             )
         elif name == "retire-session":
             command_parser.add_argument(

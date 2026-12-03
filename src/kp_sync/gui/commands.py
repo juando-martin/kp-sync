@@ -349,6 +349,44 @@ def _restore_arguments(source: str, value: str, mode: str) -> list[str]:
     return ["restore", f"--{source}", value, f"--{mode}"]
 
 
+def cleanup_preview(config, *, runner=None) -> dict:
+    """``cleanup --json``: every attached store and runtime cache."""
+    outcome = run(config, "cleanup", "--json", **_runner(runner))
+    return _json(outcome, "cleanup", accept=(0, 1))
+
+
+def cleanup_apply(config, scope: str, *, runner=None) -> dict:
+    """Apply cleanup to exactly one explicitly named scope."""
+    arguments = ["cleanup", "--json"]
+    if scope == "runtime":
+        arguments += ["--runtime"]
+    elif scope:
+        arguments += ["--store", scope, "--confirm-writers-paused"]
+    else:
+        raise CommandError("cleanup requires an explicit scope")
+    outcome = run(config, *arguments, "--apply", **_runner(runner))
+    return _json(outcome, "cleanup", accept=(0, 1))
+
+
+def repair_history_preview(config, *, runner=None) -> dict:
+    """``repair-history --json``: missing bases and possible sources."""
+    outcome = run(config, "repair-history", "--json", **_runner(runner))
+    return _json(outcome, "repair-history", accept=(0, 1))
+
+
+def repair_history_apply(config, *, runner=None) -> dict:
+    """Apply repair after shared-writer pause confirmation."""
+    outcome = run(
+        config,
+        "repair-history",
+        "--json",
+        "--apply",
+        "--confirm-writers-paused",
+        **_runner(runner),
+    )
+    return _json(outcome, "repair-history", accept=(0, 1))
+
+
 # New database (the window's "New database" wizard).
 
 

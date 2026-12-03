@@ -1345,6 +1345,302 @@ class HistoryPage(Page):
         self.from_file.setEnabled(self.history is not None and not busy)
 
 
+class MaintenancePage(Page):
+    """Explicit cleanup and history-repair previews and applies."""
+
+    title = "Maintenance"
+
+    def __init__(self, maintenance=None):
+        super().__init__()
+        self.maintenance = maintenance
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "Maintenance contacts the configured history stores "
+                    "only when a Preview button is pressed. Apply is always "
+                    "limited to the selected preview and can refuse if the "
+                    "history changed."
+                )
+            )
+        )
+        row = QHBoxLayout()
+        row.addWidget(_plain(tr("Obsolete base cleanup")))
+        row.addStretch(1)
+        self.cleanup_read = QPushButton(tr("Preview cleanup"))
+        self.cleanup_read.clicked.connect(self.preview_cleanup)
+        row.addWidget(self.cleanup_read)
+        self.layout_.addLayout(row)
+        self.cleanup = Table(
+            [
+                tr("Scope"),
+                tr("Candidates"),
+                tr("Bytes"),
+                tr("Blocked"),
+                tr("Errors"),
+            ]
+        )
+        self.cleanup.setAccessibleName(tr("Cleanup scopes"))
+        self.cleanup.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.cleanup.itemSelectionChanged.connect(self.selection_changed)
+        self.layout_.addWidget(self.cleanup)
+        row = QHBoxLayout()
+        self.writers_paused = QCheckBox(
+            tr("Other machines' kp-sync is paused for this operation")
+        )
+        self.writers_paused.stateChanged.connect(self.update_buttons)
+        row.addWidget(self.writers_paused)
+        row.addStretch(1)
+        self.cleanup_apply = QPushButton(tr("Apply cleanup..."))
+        self.cleanup_apply.clicked.connect(self.apply_cleanup)
+        row.addWidget(self.cleanup_apply)
+        self.layout_.addLayout(row)
+        row = QHBoxLayout()
+        row.addWidget(_plain(tr("Missing-base history repair")))
+        row.addStretch(1)
+        self.repair_read = QPushButton(tr("Preview repair"))
+        self.repair_read.clicked.connect(self.preview_repair)
+        row.addWidget(self.repair_read)
+        self.layout_.addLayout(row)
+        self.repair = Table(
+            [
+                tr("Version"),
+                tr("Missing from"),
+                tr("Available from"),
+                tr("Recoverable"),
+            ]
+        )
+        self.repair.setAccessibleName(tr("Versions needing repair"))
+        self.layout_.addWidget(self.repair)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.repair_apply = QPushButton(tr("Apply repair..."))
+        self.repair_apply.clicked.connect(self.apply_repair)
+        row.addWidget(self.repair_apply)
+        self.layout_.addLayout(row)
+        self.message = _plain("")
+        self.layout_.addWidget(self.message)
+        self.cleanup_rows: list[tuple[str, dict]] = []
+        self.repair_report: dict | None = None
+        self.dialogs: list = []
+        self.cleanup_task = Task(self)
+        self.cleanup_task.done.connect(self.cleanup_previewed)
+        self.repair_task = Task(self)
+        self.repair_task.done.connect(self.repair_previewed)
+        self.update_buttons()
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        pass
+
+    def preview_cleanup(self) -> None:
+        if self.maintenance is None or self.cleanup_task.running:
+            return
+        maintenance = self.maintenance
+        self.message.setText(tr("Previewing cleanup..."))
+        self.cleanup_task.start(maintenance.cleanup_preview)
+        self.update_buttons()
+
+    def cleanup_previewed(self, report, error) -> None:
+        self.cleanup_rows = []
+        self.cleanup.setRowCount(0)
+        if error:
+            self.message.setText(error)
+            self.update_buttons()
+            return
+        errors = list(report.get("errors") or ())
+        stores = report.get("stores") or {}
+        self.cleanup_rows = []
+        for name, item in sorted(stores.items()):
+            row = dict(item)
+            row["_errors"] = [
+                str(reason)
+                for reason in errors
+                if str(reason).startswith(f"{name}:")
+            ]
+            self.cleanup_rows.append((name, row))
+        self.cleanup.fill(
+            [
+                (
+                    [
+                        name,
+                        len(item.get("candidates") or ()),
+                        item.get("candidate_bytes", 0),
+                        "; ".join(
+                            str(reason) for reason in item.get("blocked") or ()
+                        ),
+                        "; ".join(
+                            str(reason) for reason in item.get("_errors") or ()
+                        ),
+                    ],
+                    "; ".join(item.get("candidates") or ()),
+                )
+                for name, item in self.cleanup_rows
+            ]
+        )
+        self.writers_paused.setChecked(False)
+        self.message.setText(
+            tr(
+                "{scopes} cleanup scope(s); {errors} reported error(s)."
+            ).format(scopes=len(self.cleanup_rows), errors=len(errors))
+        )
+        self.update_buttons()
+
+    def preview_repair(self) -> None:
+        if self.maintenance is None or self.repair_task.running:
+            return
+        maintenance = self.maintenance
+        self.message.setText(tr("Previewing history repair..."))
+        self.repair_task.start(maintenance.repair_history_preview)
+        self.update_buttons()
+
+    def repair_previewed(self, report, error) -> None:
+        self.repair_report = None
+        self.repair.setRowCount(0)
+        if error:
+            self.message.setText(error)
+            self.update_buttons()
+            return
+        self.repair_report = report
+        versions = report.get("versions") or {}
+        self.repair.fill(
+            [
+                (
+                    [
+                        _short(sha),
+                        ", ".join(map(str, item.get("missing_from") or ())),
+                        ", ".join(map(str, item.get("available_from") or ())),
+                        tr("yes") if item.get("recoverable") else tr("no"),
+                    ],
+                    str(sha),
+                )
+                for sha, item in sorted(versions.items())
+            ]
+        )
+        self.writers_paused.setChecked(False)
+        self.message.setText(
+            tr(
+                "{versions} version(s) need attention; "
+                "{blocked} blocker(s)."
+            ).format(
+                versions=len(versions),
+                blocked=len(report.get("blocked") or ()),
+            )
+        )
+        self.update_buttons()
+
+    def cleanup_selected(self) -> tuple[str, dict] | None:
+        rows = {index.row() for index in self.cleanup.selectedIndexes()}
+        if len(rows) != 1:
+            return None
+        row = rows.pop()
+        return (
+            self.cleanup_rows[row]
+            if 0 <= row < len(self.cleanup_rows)
+            else None
+        )
+
+    def selection_changed(self) -> None:
+        self.writers_paused.setChecked(False)
+        self.update_buttons()
+
+    def confirm_cleanup(self, scope: str) -> bool:
+        answer = QMessageBox.question(
+            self,
+            tr("Apply cleanup"),
+            tr(
+                "Delete the previewed obsolete bases in {scope}? The "
+                "command rechecks the history immediately before each "
+                "deletion."
+            ).format(scope=scope),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def confirm_repair(self) -> bool:
+        answer = QMessageBox.question(
+            self,
+            tr("Repair history"),
+            tr(
+                "Repair recoverable bases and remove versions whose base "
+                "exists nowhere? Other machines' kp-sync must remain "
+                "paused throughout."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def apply_cleanup(self) -> None:
+        selected = self.cleanup_selected()
+        if (
+            selected is None
+            or not self.maintenance
+            or not self.cleanup_apply.isEnabled()
+            or not self.confirm_cleanup(selected[0])
+        ):
+            return
+        scope, item = selected
+        label = tr("Apply cleanup to {scope} ({count} candidate(s)).").format(
+            scope=scope, count=len(item.get("candidates") or ())
+        )
+        dialog = self.maintenance.cleanup_apply_dialog(scope, label, self)
+        self._show_apply(dialog, self.preview_cleanup)
+
+    def apply_repair(self) -> None:
+        if (
+            not self.maintenance
+            or not self.repair_apply.isEnabled()
+            or not self.confirm_repair()
+        ):
+            return
+        label = tr(
+            "Repair {count} version(s). Other machines' kp-sync is confirmed "
+            "paused."
+        ).format(count=len((self.repair_report or {}).get("versions") or {}))
+        dialog = self.maintenance.repair_history_apply_dialog(label, self)
+        self._show_apply(dialog, self.preview_repair)
+
+    def _show_apply(self, dialog, refresh) -> None:
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            refresh()
+
+        dialog.finished.connect(closed)
+        dialog.show()
+        dialog.start()
+
+    def update_buttons(self) -> None:
+        busy = self.cleanup_task.running or self.repair_task.running
+        self.cleanup_read.setEnabled(self.maintenance is not None and not busy)
+        self.repair_read.setEnabled(self.maintenance is not None and not busy)
+        selected = self.cleanup_selected()
+        cleanup_ready = bool(selected)
+        if selected is not None:
+            scope, item = selected
+            cleanup_ready = (
+                bool(item.get("candidates"))
+                and not item.get("blocked")
+                and not item.get("_errors")
+                and (scope == "runtime" or self.writers_paused.isChecked())
+            )
+        self.cleanup_apply.setEnabled(
+            self.maintenance is not None and not busy and cleanup_ready
+        )
+        repair = self.repair_report or {}
+        self.repair_apply.setEnabled(
+            self.maintenance is not None
+            and not busy
+            and bool(repair.get("versions"))
+            and not repair.get("blocked")
+            and self.writers_paused.isChecked()
+        )
+
+
 class PasswordPage(Page):
     title = "Password"
 
@@ -1718,6 +2014,7 @@ class MainWindow(QMainWindow):
         self.sessions = SessionsPage(wizards)
         self.doctor = DoctorPage(wizards)
         self.history = HistoryPage(wizards)
+        self.maintenance = MaintenancePage(wizards)
         self.daemon_page = DaemonPage(wizards)
         self._forget = forget
         self.wizards = wizards
@@ -1729,6 +2026,7 @@ class MainWindow(QMainWindow):
             CopiesPage(),
             self.machines,
             self.history,
+            self.maintenance,
             self.drives,
             self.sessions,
             self.daemon_page,
@@ -2069,6 +2367,7 @@ class MainWindow(QMainWindow):
             + list(self.sessions.dialogs)
             + list(self.doctor.dialogs)
             + list(self.history.dialogs)
+            + list(self.maintenance.dialogs)
         )
 
     def busy_dialog(self):

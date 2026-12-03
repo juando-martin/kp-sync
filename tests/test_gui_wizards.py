@@ -451,6 +451,81 @@ class HistoryCommandsTest(Base):
             )
 
 
+class MaintenanceCommandsTest(Base):
+    def setUp(self):
+        super().setUp()
+        from kp_sync.config import load_config
+
+        profile = self.home / ".config" / "kp-sync" / "t.toml"
+        profile.write_text("")
+        self.config = load_config(None, profile="t", environ=dict(os.environ))
+
+    def test_previews_and_applies_use_explicit_json_scopes(self):
+        cleanup = {
+            "apply": False,
+            "stores": {"runtime": {"candidates": [], "blocked": []}},
+            "errors": [],
+        }
+        repair = {
+            "apply": False,
+            "versions": {},
+            "blocked": [],
+            "stores": {},
+        }
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            report = cleanup if "cleanup" in argv else repair
+            return completed(
+                argv, 1 if report.get("errors") else 0, json.dumps(report)
+            )
+
+        self.assertEqual(
+            commands.cleanup_preview(self.config, runner=run), cleanup
+        )
+        commands.cleanup_apply(self.config, "cloud", runner=run)
+        commands.cleanup_apply(self.config, "runtime", runner=run)
+        self.assertEqual(calls[0][0][-2:], ["cleanup", "--json"])
+        self.assertEqual(
+            calls[1][0][-6:],
+            [
+                "cleanup",
+                "--json",
+                "--store",
+                "cloud",
+                "--confirm-writers-paused",
+                "--apply",
+            ],
+        )
+        self.assertEqual(
+            calls[2][0][-4:], ["cleanup", "--json", "--runtime", "--apply"]
+        )
+        commands.repair_history_preview(self.config, runner=run)
+        commands.repair_history_apply(self.config, runner=run)
+        self.assertEqual(
+            calls[4][0][-4:],
+            [
+                "repair-history",
+                "--json",
+                "--apply",
+                "--confirm-writers-paused",
+            ],
+        )
+        self.assertTrue(
+            all(kwargs["stdin"] is subprocess.DEVNULL for _, kwargs in calls)
+        )
+
+    def test_cleanup_refuses_an_implicit_scope(self):
+        with self.assertRaisesRegex(CommandError, "explicit scope"):
+            commands.cleanup_apply(self.config, "")
+        from kp_sync.cli import _build_parser
+
+        parser = _build_parser()
+        self.assertTrue(parser.parse_args(["cleanup", "--json"]).json)
+        self.assertTrue(parser.parse_args(["repair-history", "--json"]).json)
+
+
 class FakeSessions:
     def __init__(self, test, data):
         self.test = test
@@ -967,6 +1042,163 @@ class HistoryPageTest(QtCase):
         self.assertEqual(page.versions.rowCount(), 0)
 
 
+class FakeMaintenance:
+    def __init__(self):
+        self.cleanup_reads = 0
+        self.repair_reads = 0
+        self.applies = []
+        self.cleanup_report = {
+            "apply": False,
+            "stores": {
+                "cloud": {
+                    "candidates": ["a" * 64 + ".kdbx"],
+                    "candidate_bytes": 123,
+                    "blocked": [],
+                },
+                "runtime": {
+                    "candidates": ["b" * 64 + ".kdbx"],
+                    "candidate_bytes": 456,
+                    "blocked": [],
+                },
+                "blocked": {
+                    "candidates": ["c" * 64 + ".kdbx"],
+                    "candidate_bytes": 789,
+                    "blocked": ["pending decision"],
+                },
+            },
+            "errors": [],
+        }
+        self.repair_report = {
+            "apply": False,
+            "versions": {
+                "d"
+                * 64: {
+                    "missing_from": ["cloud"],
+                    "available_from": ["runtime cache"],
+                    "recoverable": True,
+                }
+            },
+            "blocked": [],
+        }
+
+    def cleanup_preview(self):
+        self.cleanup_reads += 1
+        return self.cleanup_report
+
+    def repair_history_preview(self):
+        self.repair_reads += 1
+        return self.repair_report
+
+    def cleanup_apply_dialog(self, scope, label, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        fake = self
+
+        class Fake(QDialog):
+            def start(self):
+                fake.applies.append(("cleanup", scope, label))
+
+        return Fake(parent)
+
+    def repair_history_apply_dialog(self, label, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        fake = self
+
+        class Fake(QDialog):
+            def start(self):
+                fake.applies.append(("repair", label))
+
+        return Fake(parent)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class MaintenancePageTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def page(self):
+        from kp_sync.gui.app import MaintenancePage
+
+        fake = FakeMaintenance()
+        page = MaintenancePage(fake)
+        self.addCleanup(page.deleteLater)
+        return page, fake
+
+    def test_previews_run_only_on_buttons_and_scope_fix_is_safe(self):
+        page, fake = self.page()
+        page.show_snapshot(None)
+        self.assertEqual((fake.cleanup_reads, fake.repair_reads), (0, 0))
+        page.cleanup_read.click()
+        self.wait_for(lambda: page.cleanup.rowCount() == 3)
+        page.repair_read.click()
+        self.wait_for(lambda: page.repair.rowCount() == 1)
+        self.assertEqual((fake.cleanup_reads, fake.repair_reads), (1, 1))
+        self.assertFalse(page.cleanup_apply.isEnabled())
+        page.cleanup.selectRow(2)  # runtime is sorted after cloud and blocked
+        self.assertTrue(page.cleanup_apply.isEnabled())
+        self.assertFalse(page.writers_paused.isChecked())
+
+    def test_shared_cleanup_needs_checkbox_and_no_default_confirmation(self):
+        page, fake = self.page()
+        page.preview_cleanup()
+        self.wait_for(lambda: page.cleanup.rowCount() == 3)
+        page.cleanup.selectRow(1)  # cloud: sorted after blocked
+        self.assertFalse(page.cleanup_apply.isEnabled())
+        page.writers_paused.setChecked(True)
+        self.assertTrue(page.cleanup_apply.isEnabled())
+        with patch.object(page, "confirm_cleanup", return_value=False):
+            page.cleanup_apply.click()
+        self.assertEqual(fake.applies, [])
+        with patch.object(page, "confirm_cleanup", return_value=True):
+            page.cleanup_apply.click()
+        self.assertEqual(fake.applies[0][:2], ("cleanup", "cloud"))
+
+    def test_repair_is_blocked_until_other_writers_are_paused(self):
+        page, fake = self.page()
+        page.preview_repair()
+        self.wait_for(lambda: page.repair.rowCount() == 1)
+        self.assertFalse(page.repair_apply.isEnabled())
+        page.writers_paused.setChecked(True)
+        self.assertTrue(page.repair_apply.isEnabled())
+        with patch.object(page, "confirm_repair", return_value=False):
+            page.repair_apply.click()
+        self.assertEqual(fake.applies, [])
+        with patch.object(page, "confirm_repair", return_value=True):
+            page.repair_apply.click()
+        self.assertEqual(fake.applies[0][0], "repair")
+
+    def test_confirmations_default_to_no(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        page, _fake = self.page()
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(page.confirm_cleanup("cloud"))
+        QTimer.singleShot(20, answer)
+        self.assertFalse(page.confirm_repair())
+        self.assertTrue(all("No" in text for text in seen))
+
+    def test_without_provider_it_stays_read_only(self):
+        from kp_sync.gui.app import MaintenancePage
+
+        page = MaintenancePage(None)
+        self.addCleanup(page.deleteLater)
+        page.preview_cleanup()
+        page.preview_repair()
+        self.assertFalse(page.cleanup_read.isEnabled())
+        self.assertFalse(page.repair_read.isEnabled())
+
+
 RECORDS = {
     "candidates": [
         {
@@ -1272,6 +1504,33 @@ class RestoreDialogTest(QtCase):
         self.assertTrue(dialog.isVisible())
         release.set()
         self.wait_for(lambda: "restored" in dialog.output.toPlainText())
+        self.assertTrue(dialog.close_button.isEnabled())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class MaintenanceApplyDialogTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def test_apply_dialog_cannot_close_until_json_result_is_seen(self):
+        from kp_sync.gui.wizards import MaintenanceApplyDialog
+
+        release = threading.Event()
+
+        def apply():
+            release.wait(5)
+            return {"deleted": ["a.kdbx"]}
+
+        dialog = MaintenanceApplyDialog(
+            "Cleanup", "Deleting one previewed file.", apply
+        )
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.start()
+        self.assertFalse(dialog.close_button.isEnabled())
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        release.set()
+        self.wait_for(lambda: '"deleted"' in dialog.output.toPlainText())
         self.assertTrue(dialog.close_button.isEnabled())
 
 

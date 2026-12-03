@@ -849,6 +849,58 @@ class RestoreDialog(QDialog):
         super().reject()
 
 
+class MaintenanceApplyDialog(QDialog):
+    """One maintenance command, held open through its JSON result."""
+
+    def __init__(self, title: str, label: str, apply, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self._apply = apply
+        self.applying = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(_label(label))
+        self.message = _label("")
+        layout.addWidget(self.message)
+        self.output = _text()
+        self.output.setAccessibleName(tr("Maintenance result"))
+        layout.addWidget(self.output)
+        buttons = QDialogButtonBox()
+        self.close_button = buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.applied)
+        self.resize(720, 460)
+
+    def start(self) -> None:
+        if self.applying:
+            return
+        self.applying = True
+        self.close_button.setEnabled(False)
+        self.message.setText(tr("Applying the maintenance command..."))
+        apply = self._apply
+        self.task.start(apply)
+
+    def applied(self, report, error) -> None:
+        import json
+
+        self.applying = False
+        self.close_button.setEnabled(True)
+        if error:
+            self.message.setText(tr("Maintenance failed."))
+            self.output.setPlainText(error)
+            return
+        self.message.setText(tr("Maintenance finished."))
+        self.output.setPlainText(json.dumps(report, indent=2, sort_keys=True))
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class NewProfilePage(QWizardPage):
     """Profile name, cloud folder, folders, key file and hub."""
 
@@ -1506,6 +1558,42 @@ class Wizards:
             source,
             label,
             lambda: commands.restore(config, source, value, mode),
+            parent,
+        )
+
+    def cleanup_preview(self):
+        from kp_sync.gui import commands
+
+        return commands.cleanup_preview(self.config)
+
+    def cleanup_apply_dialog(
+        self, scope: str, label: str, parent=None
+    ) -> MaintenanceApplyDialog:
+        from kp_sync.gui import commands
+
+        config = self.config
+        return MaintenanceApplyDialog(
+            tr("Clean up {scope}").format(scope=scope),
+            label,
+            lambda: commands.cleanup_apply(config, scope),
+            parent,
+        )
+
+    def repair_history_preview(self):
+        from kp_sync.gui import commands
+
+        return commands.repair_history_preview(self.config)
+
+    def repair_history_apply_dialog(
+        self, label: str, parent=None
+    ) -> MaintenanceApplyDialog:
+        from kp_sync.gui import commands
+
+        config = self.config
+        return MaintenanceApplyDialog(
+            tr("Repair history"),
+            label,
+            lambda: commands.repair_history_apply(config),
             parent,
         )
 
