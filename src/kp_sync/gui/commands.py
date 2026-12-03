@@ -809,3 +809,25 @@ def daemon_log(
             or f"journalctl failed ({result.returncode})"
         )
     return result.stdout
+
+
+def keepassxc_status(config) -> dict:
+    """Local pairing state; never contacts KeePassXC."""
+    from kp_sync.keepassxc import pairing_status
+
+    return pairing_status(config)
+
+
+def keepassxc_test(config) -> dict:
+    """Test lookup and hub opening without exposing the password."""
+    from kp_sync.keepassxc import test_lookup
+
+    return test_lookup(config)
+
+
+def keepassxc_disconnect(config, *, runner=None) -> Outcome:
+    """``keepassxc-disconnect``: remove local pairing metadata."""
+    outcome = run(config, "keepassxc-disconnect", **_runner(runner))
+    if not outcome.ok:
+        raise CommandError(outcome.output or "keepassxc-disconnect failed")
+    return outcome

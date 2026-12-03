@@ -296,6 +296,15 @@ send a request to the daemon, and in time-limited contexts return at once
   choosing one. Other actionable connector failures also show a sanitized
   diagnostic before fallback. Prefer a unique hostname such as
   `https://kp-sync-default.invalid`, not paths on a shared hostname.
+  A GUI **Test lookup** is the same optional source, but a result-only
+  diagnostic. It may pair through KeePassXC's normal approval and
+  retrieve one operation-only password, but never caches or returns that
+  password. It reports only whether one entry matched and, when the
+  local hub exists, whether that password plus the configured key file
+  opens it. Pairing state shown in the window is local metadata only:
+  existence and validity of the private association file, with no key
+  or identifier displayed. A missing hub is not treated as a valid
+  database match. Disconnect remains a separate confirmed command.
 - **No browser-password cache.** A returned password must open an actual
   observed database with the configured or selected key file before use.
   It is never written to either main or copy keyring slots and is kept

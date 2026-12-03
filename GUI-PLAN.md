@@ -263,16 +263,7 @@ the kp-access service and its owners (`service ... access-owner`,
 are to be replaced. `session TARGET` (ad hoc, may need typing) stays in
 the terminal. Work items, in this order; each is one branch.
 
-1. **Credentials.** The Password page adds KeePassXC pairing: state
-   (paired or not, from the pairing metadata under
-   `$XDG_STATE_HOME/kp-sync/`, never a secret), **Test lookup** (needs
-   a CLI or in-process entry point that pairs if needed and reports
-   only whether a matching entry was found and whether it opens this
-   database; design it in the interaction chapter first; it must
-   never display or cache the password itself), **Disconnect**
-   (`keepassxc-disconnect`, confirmed). Shown only with
-   `[credentials.keepassxc]` configured.
-2. **Settings.** One form per configuration section with scalar keys
+1. **Settings.** One form per configuration section with scalar keys
    (`ui`, `credentials.cache_timeout`, `daemon`, `sync`, `launch`,
    `verify`, `merge`, `backups`, `baseline`, `drives`, `sessions`),
    field types and allowed values from `config.py`'s tables, unknown
@@ -281,14 +272,14 @@ the terminal. Work items, in this order; each is one branch.
    dialogs after the scalar forms. Never `[access]` or
    `[access_owners]`. The key file is a path chooser; nothing secret
    is stored in a profile.
-3. **Profiles.** A **Profile** menu lists `~/.config/kp-sync/*.toml`;
+2. **Profiles.** A **Profile** menu lists `~/.config/kp-sync/*.toml`;
    choosing one starts `python -m kp_sync --profile NAME gui` detached
    (new session, stdio `DEVNULL`); its own instance lock handles a
    second start. **Join an existing database...**: a wizard for this
    machine with a database that already exists elsewhere (`setup HOST
    --remote ... --dry-run`, then `--yes`; no KeePassXC step), next to
    the new database wizard. Renaming waits for PLAN item 4.
-4. **Large-deletion confirmation listing entries:** waits for an owner
+3. **Large-deletion confirmation listing entries:** waits for an owner
    decision (it needs an engine field); not started without one.
 
 ### G6. Packaging and release

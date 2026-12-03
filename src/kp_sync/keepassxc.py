@@ -27,6 +27,100 @@ class ConnectorError(RuntimeError):
     """Raised for invalid protocol data without secret payloads."""
 
 
+def pairing_status(config: Config) -> dict:
+    """Read local pairing metadata without creating or contacting."""
+    directory = association_directory(config)
+    path = directory / "association.json"
+    if not os.path.lexists(path):
+        return {
+            "configured": bool(config.credentials.get("keepassxc")),
+            "paired": False,
+            "error": None,
+        }
+    try:
+        metadata = path.lstat()
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid != os.getuid()
+            or metadata.st_mode & 0o077
+        ):
+            raise ConnectorError("unsafe pairing file")
+        saved = _read_private_json(path)
+        key = (
+            base64.b64decode(saved.get("key"), validate=True)
+            if isinstance(saved, dict)
+            else b""
+        )
+        valid = (
+            isinstance(saved, dict)
+            and saved.get("version") == 1
+            and isinstance(saved.get("id"), str)
+            and bool(saved["id"])
+            and isinstance(saved.get("key"), str)
+            and len(key) == 32
+            and isinstance(saved.get("database"), str)
+            and bool(saved["database"])
+        )
+        if not valid:
+            raise ConnectorError("invalid pairing state")
+    except (ConnectorError, OSError, ValueError, TypeError, KeyError) as exc:
+        return {
+            "configured": bool(config.credentials.get("keepassxc")),
+            "paired": False,
+            "error": str(exc),
+        }
+    return {
+        "configured": bool(config.credentials.get("keepassxc")),
+        "paired": True,
+        "error": None,
+    }
+
+
+def test_lookup(config: Config, *, retrieve_password=None) -> dict:
+    """Test one match without returning or caching its password."""
+    warnings: list[str] = []
+    retrieve_password = retrieve_password or retrieve
+    password = retrieve_password(config, warnings.append)
+    if password is None:
+        return {
+            "matched": False,
+            "opens_database": None,
+            "message": warnings[-1] if warnings else "No entry was returned.",
+        }
+    hub = Path(config.hub)
+    if not hub.is_file() or hub.is_symlink():
+        return {
+            "matched": True,
+            "opens_database": None,
+            "message": "A matching entry was found; the local hub is absent.",
+        }
+    from pykeepass import PyKeePass
+    from pykeepass.exceptions import CredentialsError
+
+    try:
+        PyKeePass(
+            str(hub),
+            password,
+            keyfile=(
+                str(config.key_file) if config.key_file.is_file() else None
+            ),
+        )
+    except (CredentialsError, OSError, ValueError):
+        return {
+            "matched": True,
+            "opens_database": False,
+            "message": (
+                "A matching entry was found, but it does not open the "
+                "local hub with the configured key file."
+            ),
+        }
+    return {
+        "matched": True,
+        "opens_database": True,
+        "message": "A matching entry opens the local hub.",
+    }
+
+
 def association_directory(config: Config) -> Path:
     """Return the machine/profile-specific pairing directory."""
     root = Path(

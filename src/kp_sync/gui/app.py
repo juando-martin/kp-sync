@@ -1837,8 +1837,11 @@ class UpgradePage(Page):
 class PasswordPage(Page):
     title = "Password"
 
-    def __init__(self):
+    def __init__(self, credentials=None):
         super().__init__()
+        self.credentials = (
+            credentials if hasattr(credentials, "keepassxc_status") else None
+        )
         self.state = _plain("")
         self.layout_.addWidget(self.state)
         self.layout_.addWidget(
@@ -1858,7 +1861,32 @@ class PasswordPage(Page):
         self.forget = QPushButton(tr("Forget cached passwords"))
         row.addWidget(self.forget)
         self.layout_.addLayout(row)
+        self.keepassxc = _plain("")
+        self.layout_.addWidget(self.keepassxc)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.test_lookup = QPushButton(tr("Test lookup"))
+        self.test_lookup.clicked.connect(self.lookup)
+        row.addWidget(self.test_lookup)
+        self.disconnect = QPushButton(tr("Disconnect KeePassXC"))
+        self.disconnect.clicked.connect(self.disconnect_now)
+        row.addWidget(self.disconnect)
+        self.layout_.addLayout(row)
+        self.lookup_message = _plain("")
+        self.layout_.addWidget(self.lookup_message)
+        self.reading = Task(self)
+        self.reading.done.connect(self.status_read)
+        self.testing = Task(self)
+        self.testing.done.connect(self.lookup_tested)
+        self.disconnecting = Task(self)
+        self.disconnecting.done.connect(self.disconnected)
+        self.status: dict = {
+            "configured": False,
+            "paired": False,
+            "error": None,
+        }
         self.layout_.addStretch(1)
+        self.update_buttons()
 
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
         self.state.setText(
@@ -1867,6 +1895,104 @@ class PasswordPage(Page):
                 False: tr("No password is cached for this profile."),
                 None: tr("The keyring could not be checked."),
             }[snapshot.password]
+        )
+        if self.credentials is not None and not self.reading.running:
+            credentials = self.credentials
+            self.reading.start(credentials.keepassxc_status)
+            self.update_buttons()
+
+    def status_read(self, status, error) -> None:
+        if error:
+            self.status = {
+                "configured": True,
+                "paired": False,
+                "error": error,
+            }
+        else:
+            self.status = status
+        error_text = self.status.get("error")
+        if not self.status.get("configured"):
+            text = tr("KeePassXC lookup is not configured.")
+        elif error_text:
+            text = tr("KeePassXC pairing state is unreadable: {error}").format(
+                error=error_text
+            )
+        elif self.status.get("paired"):
+            text = tr("KeePassXC is paired for this profile and database.")
+        else:
+            text = tr("KeePassXC is not paired; Test lookup may ask to pair.")
+        self.keepassxc.setText(text)
+        self.update_buttons()
+
+    def lookup(self) -> None:
+        if self.credentials is None or self.testing.running:
+            return
+        credentials = self.credentials
+        self.lookup_message.setText(tr("Checking KeePassXC..."))
+        self.testing.start(credentials.keepassxc_test)
+        self.update_buttons()
+
+    def lookup_tested(self, report, error) -> None:
+        if error:
+            self.lookup_message.setText(error)
+        else:
+            self.lookup_message.setText(
+                str(report.get("message", tr("Lookup finished.")))
+            )
+        self.update_buttons()
+        if self.credentials is not None and not self.reading.running:
+            self.reading.start(self.credentials.keepassxc_status)
+
+    def confirm_disconnect(self) -> bool:
+        answer = QMessageBox.question(
+            self,
+            tr("Disconnect KeePassXC"),
+            tr(
+                "Remove this profile's local KeePassXC pairing? Its browser "
+                "authorization must still be revoked inside KeePassXC."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def disconnect_now(self) -> None:
+        if (
+            self.credentials is None
+            or self.disconnecting.running
+            or not self.confirm_disconnect()
+        ):
+            return
+        credentials = self.credentials
+        self.lookup_message.setText(tr("Removing local pairing..."))
+        self.disconnecting.start(credentials.keepassxc_disconnect)
+        self.update_buttons()
+
+    def disconnected(self, outcome, error) -> None:
+        self.lookup_message.setText(
+            error
+            if error
+            else (outcome.output or tr("Local pairing removed."))
+        )
+        self.update_buttons()
+        if self.credentials is not None and not self.reading.running:
+            self.reading.start(self.credentials.keepassxc_status)
+
+    def update_buttons(self) -> None:
+        usable = (
+            self.credentials is not None
+            and not self.testing.running
+            and not self.disconnecting.running
+        )
+        configured = bool(self.status.get("configured"))
+        self.test_lookup.setEnabled(usable and configured)
+        self.disconnect.setEnabled(
+            usable
+            and configured
+            and (
+                bool(self.status.get("paired"))
+                or bool(self.status.get("error"))
+            )
         )
 
 
@@ -2257,7 +2383,7 @@ class MainWindow(QMainWindow):
         self.activity = ActivityPage()
         self.decisions = DecisionsPage()
         self.drives = DrivesPage()
-        self.password = PasswordPage()
+        self.password = PasswordPage(wizards)
         self.sessions = SessionsPage(wizards)
         self.doctor = DoctorPage(wizards)
         self.history = HistoryPage(wizards)

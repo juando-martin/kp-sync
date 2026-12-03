@@ -1695,6 +1695,21 @@ class Wizards:
             lambda: commands.debug_sync(config, directory), parent
         )
 
+    def keepassxc_status(self):
+        from kp_sync.gui import commands
+
+        return commands.keepassxc_status(self.current_config())
+
+    def keepassxc_test(self):
+        from kp_sync.gui import commands
+
+        return commands.keepassxc_test(self.current_config())
+
+    def keepassxc_disconnect(self):
+        from kp_sync.gui import commands
+
+        return commands.keepassxc_disconnect(self.current_config())
+
     def doctor_report(self, history=False):
         from kp_sync.gui import commands
 

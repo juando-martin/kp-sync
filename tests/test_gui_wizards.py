@@ -1391,6 +1391,102 @@ class UpgradePageTest(QtCase):
         self.assertIn("No", seen[0])
 
 
+class FakeKeePassXCCredentials:
+    def __init__(self, status=None):
+        self.status = status or {
+            "configured": True,
+            "paired": True,
+            "error": None,
+        }
+        self.lookups = 0
+        self.disconnects = 0
+
+    def keepassxc_status(self):
+        return self.status
+
+    def keepassxc_test(self):
+        self.lookups += 1
+        return {
+            "matched": True,
+            "opens_database": True,
+            "message": "The matching entry opens the local hub.",
+        }
+
+    def keepassxc_disconnect(self):
+        self.disconnects += 1
+        return Outcome(0, "Local pairing removed.")
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class PasswordPageKeePassXCTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def page(self, status=None):
+        from kp_sync.gui.app import PasswordPage
+        from kp_sync.gui.model import Snapshot
+
+        fake = FakeKeePassXCCredentials(status)
+        page = PasswordPage(fake)
+        self.addCleanup(page.deleteLater)
+        page.show_snapshot(Snapshot({}, False, password=False))
+        self.wait_for(lambda: page.keepassxc.text())
+        return page, fake
+
+    def test_pairing_state_and_lookup_never_expose_a_password(self):
+        page, fake = self.page()
+        self.assertEqual(fake.lookups, 0)
+        self.assertIn("paired", page.keepassxc.text())
+        self.assertTrue(page.test_lookup.isEnabled())
+        page.test_lookup.click()
+        self.wait_for(lambda: fake.lookups == 1)
+        self.wait_for(
+            lambda: "opens the local hub" in page.lookup_message.text()
+        )
+        self.assertNotIn("password", page.lookup_message.text())
+
+    def test_disconnect_asks_first_and_defaults_to_no(self):
+        page, fake = self.page()
+        with patch.object(page, "confirm_disconnect", return_value=False):
+            page.disconnect.click()
+        self.assertEqual(fake.disconnects, 0)
+        with patch.object(page, "confirm_disconnect", return_value=True):
+            page.disconnect.click()
+        self.wait_for(lambda: fake.disconnects == 1)
+        self.wait_for(lambda: "pairing removed" in page.lookup_message.text())
+
+        seen = []
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(page.confirm_disconnect())
+        self.assertIn("No", seen[0])
+
+    def test_unconfigured_and_corrupt_pairing_actions(self):
+        page, _fake = self.page(
+            {"configured": False, "paired": False, "error": None}
+        )
+        self.assertFalse(page.test_lookup.isEnabled())
+        self.assertFalse(page.disconnect.isEnabled())
+        page, _fake = self.page(
+            {
+                "configured": True,
+                "paired": False,
+                "error": "invalid pairing state",
+            }
+        )
+        self.assertTrue(page.test_lookup.isEnabled())
+        self.assertTrue(page.disconnect.isEnabled())
+
+
 RECORDS = {
     "candidates": [
         {
@@ -2811,6 +2907,37 @@ class DaemonCommandsTest(Base):
             {key: seen[0][key] for key in ("command", "wait", "ui", "debug")},
             {"command": "sync", "wait": True, "ui": "gui", "debug": True},
         )
+
+    def test_keepassxc_commands_keep_passwords_out_of_results(self):
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv)
+            return completed(argv, 0, "", "INFO: disconnected\n")
+
+        outcome = commands.keepassxc_disconnect(self.config, runner=runner)
+        self.assertIn("disconnected", outcome.output)
+        self.assertEqual(calls[0][-1], "keepassxc-disconnect")
+        with patch("kp_sync.keepassxc.pairing_status") as status:
+            status.return_value = {
+                "configured": True,
+                "paired": True,
+                "error": None,
+            }
+            self.assertEqual(
+                commands.keepassxc_status(self.config), status.return_value
+            )
+        with patch(
+            "kp_sync.keepassxc.test_lookup",
+            return_value={
+                "matched": True,
+                "opens_database": True,
+                "message": "opens",
+            },
+        ) as lookup:
+            result = commands.keepassxc_test(self.config)
+        lookup.assert_called_once_with(self.config)
+        self.assertNotIn("password", result)
 
     def test_the_journal_of_both_units(self):
         seen = []

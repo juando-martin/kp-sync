@@ -367,6 +367,9 @@ join this list as one line and wait their turn.
     checksum, then confirmed and run in an applying dialog.
     G5.5 adds confirmed unit install/removal without desktop entries and
     a detailed per-request daemon sync that captures only DEBUG lines.
+    G5.6 adds private local KeePassXC pairing status, a result-only
+    lookup test and confirmed local disconnect without exposing or
+    caching the returned password.
     G5.1 adds an on-demand Doctor page with opt-in history reads, an
     errors-first table and confirmed safe unit repairs only. G5.2 adds
     on-demand History with version/backup/file previews and confirmed

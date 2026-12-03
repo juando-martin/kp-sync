@@ -339,6 +339,18 @@ same profile and the newly installed code, unless another dialog is
 still applying a change; a failed result does not.
 No checksum is invented or fetched from a second source.
 
+## Credentials
+
+The Password page shows two independent local states: whether the
+manual password is cached (the keyring is searched but never read), and
+whether `[credentials.keepassxc]` has valid private pairing metadata.
+**Test lookup** runs only on a button press. It may pair or lookup
+through KeePassXC, but never starts KeePassXC, asks it to unlock, logs,
+caches, displays or returns the password. It reports only match and
+local-hub-open booleans. **Disconnect** shows its effect and asks with
+No as the default, then runs `keepassxc-disconnect`; KeePassXC's remote
+authorization is still revoked inside KeePassXC.
+
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would

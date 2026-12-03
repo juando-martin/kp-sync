@@ -19,7 +19,9 @@ from kp_sync.config import load_config
 from kp_sync.keepassxc import (
     association_directory,
     disconnect,
+    pairing_status,
     retrieve,
+    test_lookup,
 )
 from kp_sync.keepassxc_client import (
     Client,
@@ -77,6 +79,78 @@ class Base(unittest.TestCase):
 
 
 class RetrieveTest(Base):
+    def test_local_pairing_status_does_not_contact_keepassxc(self):
+        self.assertEqual(
+            pairing_status(self.config),
+            {"configured": True, "paired": False, "error": None},
+        )
+        self.assertEqual(self.retrieve(), "test-secret")
+        self.assertEqual(
+            pairing_status(self.config),
+            {"configured": True, "paired": True, "error": None},
+        )
+        self.assertNotIn("id", pairing_status(self.config))
+        self.state_path().write_text("invalid")
+        status = pairing_status(self.config)
+        self.assertFalse(status["paired"])
+        self.assertIn("Expecting value", status["error"])
+        self.state_path().write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "id": "bad",
+                    "key": base64.b64encode(b"x").decode(),
+                    "database": "database-identity",
+                }
+            )
+        )
+        status = pairing_status(self.config)
+        self.assertFalse(status["paired"])
+        self.assertIn("invalid pairing state", status["error"])
+
+    def test_lookup_result_never_returns_or_caches_the_password(self):
+        from tests.fixtures import create_database
+
+        self.config.hub.parent.mkdir(parents=True, exist_ok=True)
+        create_database(
+            str(self.config.hub), password="test-secret", keyfile=None
+        ).save()
+        self.config = replace(self.config, key_file=self.root / "absent.keyx")
+        result = test_lookup(
+            self.config, retrieve_password=lambda config, warn: "test-secret"
+        )
+        self.assertEqual(
+            result,
+            {
+                "matched": True,
+                "opens_database": True,
+                "message": "A matching entry opens the local hub.",
+            },
+        )
+        self.assertNotIn("test-secret", repr(result))
+        self.config.hub.unlink()
+        result = test_lookup(
+            self.config, retrieve_password=lambda config, warn: "test-secret"
+        )
+        self.assertTrue(result["matched"])
+        self.assertIsNone(result["opens_database"])
+        self.assertNotIn("test-secret", repr(result))
+
+    def test_lookup_does_not_validate_an_unusable_password(self):
+        from tests.fixtures import create_database
+
+        self.config.hub.parent.mkdir(parents=True, exist_ok=True)
+        create_database(
+            str(self.config.hub), password="correct", keyfile=None
+        ).save()
+        self.config = replace(self.config, key_file=self.root / "absent.keyx")
+        result = test_lookup(
+            self.config, retrieve_password=lambda config, warn: "wrong"
+        )
+        self.assertTrue(result["matched"])
+        self.assertFalse(result["opens_database"])
+        self.assertNotIn("wrong", repr(result))
+
     def test_pair_reconnect_profile_isolation_and_local_disconnect(self):
         self.assertEqual(self.retrieve(), "test-secret")
         directory = association_directory(self.config)
