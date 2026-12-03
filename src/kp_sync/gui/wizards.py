@@ -968,6 +968,69 @@ class UpgradeDialog(QDialog):
         super().reject()
 
 
+class DebugSyncDialog(QDialog):
+    """One daemon sync and its relayed DEBUG lines."""
+
+    def __init__(self, run, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Sync now with details"))
+        self._run = run
+        self.applying = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "The daemon runs one synchronization with per-request "
+                    "debugging. Existing decisions still use kp-sync's "
+                    "normal UI and safe answers."
+                )
+            )
+        )
+        self.output = _text()
+        self.output.setAccessibleName(tr("Debug sync details"))
+        layout.addWidget(self.output)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        buttons = QDialogButtonBox()
+        self.close_button = buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.finished_sync)
+        self.resize(760, 520)
+
+    def start(self) -> None:
+        if self.applying:
+            return
+        self.applying = True
+        self.close_button.setEnabled(False)
+        self.message.setText(tr("Synchronizing with details..."))
+        run = self._run
+        self.task.start(run)
+
+    def finished_sync(self, report, error) -> None:
+        self.applying = False
+        self.close_button.setEnabled(True)
+        if error:
+            self.message.setText(tr("Detailed sync failed."))
+            self.output.setPlainText(error)
+            return
+        result = report.get("result") or {}
+        lines = list(report.get("lines") or ())
+        lines.append(
+            tr("Result: {action}").format(action=result.get("action", "?"))
+        )
+        self.message.setText(tr("Detailed sync finished."))
+        self.output.setPlainText("\n".join(lines))
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class NewProfilePage(QWizardPage):
     """Profile name, cloud folder, folders, key file and hub."""
 
@@ -1583,6 +1646,15 @@ class Wizards:
         from kp_sync.gui import commands
 
         return commands.daemon_log(self.config)
+
+    def debug_sync_dialog(self, parent=None) -> DebugSyncDialog:
+        from kp_sync.gui import commands
+
+        config = self.config
+        directory = self.run_directory
+        return DebugSyncDialog(
+            lambda: commands.debug_sync(config, directory), parent
+        )
 
     def doctor_report(self, history=False):
         from kp_sync.gui import commands

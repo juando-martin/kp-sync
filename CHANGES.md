@@ -53,6 +53,9 @@ hold the details; design decisions live in the `design/` chapters.
 - The window's Upgrade page shows `upgrade --check --json`, offers the
   release only without refusals and, after a No-default confirmation,
   can restart the window on the newly installed code.
+- The Daemon page can install or remove this profile's unit files
+  without changing desktop entries, and **Sync now with details**
+  shows the daemon's per-request DEBUG lines and result.
 - `upgrade --check --json` reports installed/newest versions, extras,
   the decision and every refusal without changing the installation.
 - `cleanup --json` and `repair-history --json` explicitly select their

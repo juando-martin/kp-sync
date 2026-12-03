@@ -365,6 +365,8 @@ join this list as one line and wait their turn.
     G5.4 adds `upgrade --check --json` and an on-demand Upgrade page;
     deployment is enabled only without refusals and with a valid optional
     checksum, then confirmed and run in an applying dialog.
+    G5.5 adds confirmed unit install/removal without desktop entries and
+    a detailed per-request daemon sync that captures only DEBUG lines.
     G5.1 adds an on-demand Doctor page with opt-in history reads, an
     errors-first table and confirmed safe unit repairs only. G5.2 adds
     on-demand History with version/backup/file previews and confirmed

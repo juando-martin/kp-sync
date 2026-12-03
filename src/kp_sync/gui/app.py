@@ -1932,18 +1932,25 @@ class DaemonPage(Page):
         )
         self.turn_off = QPushButton(tr("Turn off"))
         self.turn_off.setToolTip(tr("Disable its triggers and stop it"))
+        self.install = QPushButton(tr("Install units"))
+        self.remove = QPushButton(tr("Remove units"))
         for button, action in (
             (self.start, "start"),
             (self.stop, "stop"),
             (self.restart, "restart"),
             (self.turn_on, "enable"),
             (self.turn_off, "disable"),
+            (self.install, "install"),
+            (self.remove, "uninstall"),
         ):
             button.setEnabled(False)
             button.clicked.connect(lambda _=False, a=action: self.act(a))
             row.addWidget(button)
         row.addStretch(1)
         self.layout_.addLayout(row)
+        self.debug = QPushButton(tr("Sync now with details"))
+        self.debug.clicked.connect(self.debug_sync)
+        self.layout_.addWidget(self.debug)
         self.message = _plain("")
         self.message.setWordWrap(True)
         self.layout_.addWidget(self.message)
@@ -1972,6 +1979,7 @@ class DaemonPage(Page):
         self.acting = Task(self)
         self.acting.done.connect(self.acted)
         self.pending: str | None = None
+        self.dialogs: list = []
         self.update_buttons()
 
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
@@ -2056,6 +2064,13 @@ class DaemonPage(Page):
         enabled = info.get("activation") == "enabled"
         self.turn_on.setEnabled(usable and not enabled)
         self.turn_off.setEnabled(usable and (enabled or managed))
+        self.install.setEnabled(
+            usable and self.info.get("service") is not None
+        )
+        self.remove.setEnabled(usable and self.info.get("service") is not None)
+        self.debug.setEnabled(
+            self.daemon is not None and bool(info.get("running"))
+        )
 
     def act(self, action: str) -> None:
         if self.daemon is None or self.acting.running or self.asking.running:
@@ -2083,11 +2098,28 @@ class DaemonPage(Page):
     def confirm(self, action: str, reasons: list) -> bool:
         """Last question; No is the default."""
         text = {
+            "install": tr("Install the daemon unit files?"),
+            "uninstall": tr("Remove the daemon unit files?"),
             "stop": tr("Stop the daemon?"),
             "restart": tr("Restart the daemon?"),
             "disable": tr("Turn the daemon off?"),
         }[action]
-        text += " " + tr("It first finishes with a short final sync.")
+        text += (
+            " " + tr("This writes only this profile's unit files.")
+            if action == "install"
+            else ""
+        )
+        text += (
+            " "
+            + tr(
+                "This removes only this profile's unit files and leaves "
+                "desktop entries, configuration and data alone."
+            )
+            if action == "uninstall"
+            else ""
+        )
+        if action not in {"install", "uninstall"}:
+            text += " " + tr("It first finishes with a short final sync.")
         text += " " + (
             tr(
                 "Saving the database and the timer no longer start a sync; "
@@ -2095,7 +2127,13 @@ class DaemonPage(Page):
                 "it when they need it. Turn on undoes this."
             )
             if action == "disable"
-            else tr("Its triggers stay on, so a request can start it again.")
+            else (
+                ""
+                if action in {"install", "uninstall"}
+                else tr(
+                    "Its triggers stay on, so a request can start it again."
+                )
+            )
         )
         if reasons:
             text += "\n\n" + tr("In use now:") + "\n- " + "\n- ".join(reasons)
@@ -2117,6 +2155,8 @@ class DaemonPage(Page):
                 "restart": tr("Restarting the daemon..."),
                 "enable": tr("Turning the daemon's triggers on..."),
                 "disable": tr("Turning the daemon off..."),
+                "install": tr("Installing the daemon units..."),
+                "uninstall": tr("Removing the daemon units..."),
             }[action]
         )
         self.acting.start(lambda: daemon.daemon_service(action))
@@ -2130,6 +2170,20 @@ class DaemonPage(Page):
         self.update_buttons()
         self.load()
         self.load_log()
+
+    def debug_sync(self) -> None:
+        if self.daemon is None or self.acting.running:
+            return
+        dialog = self.daemon.debug_sync_dialog(self)
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+
+        dialog.finished.connect(closed)
+        dialog.show()
+        dialog.start()
 
 
 #: The service states in which systemd runs the daemon.
@@ -2526,6 +2580,7 @@ class MainWindow(QMainWindow):
             + list(self.history.dialogs)
             + list(self.maintenance.dialogs)
             + list(self.upgrade_page.dialogs)
+            + list(self.daemon_page.dialogs)
         )
 
     def busy_dialog(self):

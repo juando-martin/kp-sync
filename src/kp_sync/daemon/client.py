@@ -183,7 +183,14 @@ class Client:
                 raise
 
     def request(
-        self, command, *, wait=True, ui="none", activate=True, **fields
+        self,
+        command,
+        *,
+        wait=True,
+        ui="none",
+        activate=True,
+        relay=None,
+        **fields,
     ):
         """Send a request and return its result or accepted response.
 
@@ -192,6 +199,7 @@ class Client:
             wait: Wait for completion rather than return on acceptance.
             ui: Requested interaction mode.
             activate: Activate the daemon if no socket is available.
+            relay: Optional sink for the daemon's DEBUG messages.
             **fields: Command-specific protocol fields.
 
         Returns:
@@ -213,6 +221,7 @@ class Client:
                     wait=wait,
                     ui=ui,
                     activate=activate,
+                    relay=relay,
                     **fields,
                 )
             except ClientError as exc:
@@ -247,7 +256,9 @@ class Client:
                 self.sleep(0.05)
         raise AssertionError("unreachable")
 
-    def _request_once(self, command, *, wait, ui, activate, **fields):
+    def _request_once(
+        self, command, *, wait, ui, activate, relay=None, **fields
+    ):
         selected_ui = ui
         if ui == "auto":
             selected_ui = "tty" if wait and sys.stdin.isatty() else "auto"
@@ -282,7 +293,7 @@ class Client:
                     line = reply.get("message")
                     if not fields.get("debug") or not isinstance(line, str):
                         raise ProtocolError("unexpected daemon log line")
-                    log.relayed(line)
+                    (relay or log.relayed)(line)
                 elif reply.get("type") == "error":
                     raise ClientError(
                         reply.get("message", "daemon request failed")

@@ -263,14 +263,7 @@ the kp-access service and its owners (`service ... access-owner`,
 are to be replaced. `session TARGET` (ad hoc, may need typing) stays in
 the terminal. Work items, in this order; each is one branch.
 
-1. **Services and debug.** The Daemon page gains **Install units** /
-   **Remove units** (`service install|uninstall daemon`, without
-   `--desktop`; the desktop entries are a separate, explained box
-   because they replace KeePassXC's entries). **Sync now with
-   details** sends the daemon `sync` with `"debug": true` and shows
-   the DEBUG lines it streams back (as `kp-sync --debug sync` prints
-   them) in a closable window.
-2. **Credentials.** The Password page adds KeePassXC pairing: state
+1. **Credentials.** The Password page adds KeePassXC pairing: state
    (paired or not, from the pairing metadata under
    `$XDG_STATE_HOME/kp-sync/`, never a secret), **Test lookup** (needs
    a CLI or in-process entry point that pairs if needed and reports
@@ -279,7 +272,7 @@ the terminal. Work items, in this order; each is one branch.
    never display or cache the password itself), **Disconnect**
    (`keepassxc-disconnect`, confirmed). Shown only with
    `[credentials.keepassxc]` configured.
-3. **Settings.** One form per configuration section with scalar keys
+2. **Settings.** One form per configuration section with scalar keys
    (`ui`, `credentials.cache_timeout`, `daemon`, `sync`, `launch`,
    `verify`, `merge`, `backups`, `baseline`, `drives`, `sessions`),
    field types and allowed values from `config.py`'s tables, unknown
@@ -288,14 +281,14 @@ the terminal. Work items, in this order; each is one branch.
    dialogs after the scalar forms. Never `[access]` or
    `[access_owners]`. The key file is a path chooser; nothing secret
    is stored in a profile.
-4. **Profiles.** A **Profile** menu lists `~/.config/kp-sync/*.toml`;
+3. **Profiles.** A **Profile** menu lists `~/.config/kp-sync/*.toml`;
    choosing one starts `python -m kp_sync --profile NAME gui` detached
    (new session, stdio `DEVNULL`); its own instance lock handles a
    second start. **Join an existing database...**: a wizard for this
    machine with a database that already exists elsewhere (`setup HOST
    --remote ... --dry-run`, then `--yes`; no KeePassXC step), next to
    the new database wizard. Renaming waits for PLAN item 4.
-5. **Large-deletion confirmation listing entries:** waits for an owner
+4. **Large-deletion confirmation listing entries:** waits for an owner
    decision (it needs an engine field); not started without one.
 
 ### G6. Packaging and release

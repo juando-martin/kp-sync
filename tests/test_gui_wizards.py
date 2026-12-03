@@ -1717,6 +1717,50 @@ class UpgradeDialogTest(QtCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class DebugSyncDialogTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def test_debug_lines_and_result_are_shown_before_close(self):
+        from kp_sync.gui.wizards import DebugSyncDialog
+
+        release = threading.Event()
+
+        def run():
+            release.wait(5)
+            return {
+                "result": {"action": "unchanged"},
+                "lines": ["DEBUG: classified", "DEBUG: verified"],
+            }
+
+        dialog = DebugSyncDialog(run)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.start()
+        self.assertFalse(dialog.close_button.isEnabled())
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        release.set()
+        self.wait_for(
+            lambda: "Result: unchanged" in dialog.output.toPlainText()
+        )
+        self.assertIn("DEBUG: verified", dialog.output.toPlainText())
+        self.assertTrue(dialog.close_button.isEnabled())
+
+    def test_failed_sync_never_reports_success(self):
+        from kp_sync.gui.wizards import DebugSyncDialog
+
+        def run():
+            raise CommandError("daemon refused")
+
+        dialog = DebugSyncDialog(run)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.start()
+        self.wait_for(lambda: "refused" in dialog.output.toPlainText())
+        self.assertIn("failed", dialog.message.text())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
 class SessionSelfTestDialogTest(QtCase):
     wait_for = SessionsPageTest.wait_for
 
@@ -2588,7 +2632,15 @@ class DaemonCommandsTest(Base):
             seen.append(argv[argv.index("service") :])
             return subprocess.CompletedProcess(argv, 0, "", "")
 
-        for action in ("start", "stop", "restart", "enable", "disable"):
+        for action in (
+            "start",
+            "stop",
+            "restart",
+            "enable",
+            "disable",
+            "install",
+            "uninstall",
+        ):
             commands.daemon_service(self.config, action, runner=runner)
         self.assertEqual(
             seen,
@@ -2598,10 +2650,43 @@ class DaemonCommandsTest(Base):
                 ["service", "restart", "daemon"],
                 ["service", "enable", "daemon", "--now"],
                 ["service", "disable", "daemon", "--now"],
+                ["service", "install", "daemon"],
+                ["service", "uninstall", "daemon"],
             ],
         )
         with self.assertRaises(ValueError):
-            commands.daemon_service(self.config, "uninstall", runner=runner)
+            commands.daemon_service(self.config, "unknown", runner=runner)
+        with self.assertRaisesRegex(CommandError, "refused"):
+            commands.daemon_service(
+                self.config,
+                "install",
+                runner=lambda argv, **kwargs: subprocess.CompletedProcess(
+                    argv, 1, "", "refused"
+                ),
+            )
+
+    def test_debug_sync_captures_each_relayed_line(self):
+        class Fake:
+            def request(self, command, **kwargs):
+                self.command = command
+                self.fields = kwargs
+                kwargs["relay"]("DEBUG: first")
+                kwargs["relay"]("DEBUG: second")
+                return {"action": "unchanged"}
+
+        fake = Fake()
+        self.assertEqual(
+            commands.debug_sync(self.config, self.run, client=fake),
+            {
+                "result": {"action": "unchanged"},
+                "lines": ["DEBUG: first", "DEBUG: second"],
+            },
+        )
+        self.assertEqual(fake.command, "sync")
+        self.assertEqual(
+            {key: fake.fields[key] for key in ("wait", "ui", "debug")},
+            {"wait": True, "ui": "gui", "debug": True},
+        )
 
     def test_the_journal_of_both_units(self):
         seen = []
@@ -2642,6 +2727,17 @@ class FakeDaemon:
 
     def daemon_log(self):
         return "INFO: line one\nERROR: line two\n"
+
+    def debug_sync_dialog(self, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        fake = self
+
+        class Fake(QDialog):
+            def start(self):
+                fake.actions.append("debug")
+
+        return Fake(parent)
 
 
 RUNNING = {
@@ -2685,8 +2781,12 @@ class DaemonPageTest(QtCase):
     def test_buttons_follow_the_state(self):
         page = self.page(RUNNING)
         self.assertEqual(page.state.text(), "Running")
+        self.assertTrue(page.install.isEnabled())
+        self.assertTrue(page.remove.isEnabled())
+        self.assertTrue(page.debug.isEnabled())
         self.assertEqual(self.buttons(page), [False, True, True, False, True])
         stopped = self.page(dict(RUNNING, running=False, state="inactive"))
+        self.assertFalse(stopped.debug.isEnabled())
         self.assertEqual(stopped.state.text(), "Not running")
         self.assertIn("A request starts it", stopped.details.text())
         self.assertEqual(
@@ -2739,6 +2839,20 @@ class DaemonPageTest(QtCase):
             self.wait_for(lambda: "did start" in page.message.text())
         confirm.assert_not_called()
         self.assertEqual(self.fake.actions, ["start"])
+
+    def test_install_remove_and_debug_are_explicit_actions(self):
+        page = self.page(RUNNING, refusals=["application KeePassXC"])
+        with patch.object(page, "confirm", return_value=False):
+            page.install.click()
+            page.remove.click()
+            self.wait_for(lambda: not page.asking.running)
+        self.assertEqual(self.fake.actions, [])
+        with patch.object(page, "confirm", return_value=True):
+            page.remove.click()
+            self.wait_for(lambda: self.fake.actions)
+        self.assertEqual(self.fake.actions, ["uninstall"])
+        page.debug.click()
+        self.assertEqual(self.fake.actions[-1], "debug")
 
     def test_the_question_defaults_to_no(self):
         from PySide6.QtCore import QTimer

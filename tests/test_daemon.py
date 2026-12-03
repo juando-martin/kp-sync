@@ -791,6 +791,22 @@ class DaemonTest(unittest.TestCase):
                 )
             self.assertTrue(new_seen[0]["debug"])
             self.assertIn("DEBUG: from the daemon", stderr.getvalue())
+            explicit, explicit_seen = daemon(
+                [{"type": "log", "message": "DEBUG: captured"}, result]
+            )
+            captured = []
+            with patch.object(client, "connect", side_effect=[explicit]):
+                self.assertEqual(
+                    client.request(
+                        "sync",
+                        ui="none",
+                        debug=True,
+                        relay=captured.append,
+                    ),
+                    {"action": "unchanged"},
+                )
+            self.assertTrue(explicit_seen[0]["debug"])
+            self.assertEqual(captured, ["DEBUG: captured"])
             stderr = io.StringIO()
             with (
                 patch.object(client, "connect", side_effect=[old, retry]),

@@ -244,6 +244,15 @@ Restart and Turn off ask first, listing what is in use
 held, service inactive) is shown as such, without Stop. Profiles read
 with `--config` have no units: the page says so and offers nothing.
 The access service is left out (to be replaced).
+**Install units** runs `service install daemon` without `--desktop`;
+**Remove units** runs `service uninstall daemon` and also leaves
+desktop entries, configuration and data alone. Both show what will
+happen and default to No. **Sync now with details** is available only
+while the daemon holds its lock: it sends one `sync` with the
+per-request `debug` field, captures only that request's DEBUG lines and
+shows them with the result in a dialog that cannot close in flight.
+An older daemon that does not understand `debug` refuses the request;
+the user restarts it rather than silently running a non-detailed sync.
 
 ## Doctor page
 

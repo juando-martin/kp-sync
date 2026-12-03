@@ -720,10 +720,34 @@ def daemon_service(config, action: str, *, runner=subprocess.run) -> Outcome:
     also stops it and turning on starts the triggers.
     """
     if action in {"start", "stop", "restart"}:
-        return run(config, "service", action, "daemon", runner=runner)
-    if action in {"enable", "disable"}:
-        return run(config, "service", action, "daemon", "--now", runner=runner)
-    raise ValueError(f"not a daemon action: {action}")
+        outcome = run(config, "service", action, "daemon", runner=runner)
+    elif action in {"enable", "disable"}:
+        outcome = run(
+            config, "service", action, "daemon", "--now", runner=runner
+        )
+    elif action in {"install", "uninstall"}:
+        outcome = run(config, "service", action, "daemon", runner=runner)
+    else:
+        raise ValueError(f"not a daemon action: {action}")
+    if not outcome.ok:
+        raise CommandError(outcome.output or f"service {action} failed")
+    return outcome
+
+
+def debug_sync(config, run_directory, *, client=None) -> dict:
+    """Run one daemon sync with its relayed DEBUG lines captured."""
+    from kp_sync.daemon.client import Client
+
+    lines: list[str] = []
+    asked = client or Client(config, directory=run_directory)
+    result = asked.request(
+        "sync",
+        wait=True,
+        ui="gui",
+        debug=True,
+        relay=lines.append,
+    )
+    return {"result": result, "lines": lines}
 
 
 def daemon_log(
