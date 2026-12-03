@@ -93,3 +93,6 @@ Module reference
 
 .. automodule:: kp_sync.gui.session_setup
    :members:
+
+.. automodule:: kp_sync.gui.settings
+   :members:

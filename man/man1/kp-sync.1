@@ -526,6 +526,13 @@ may pair through KeePassXC and verifies only whether one entry matches
 and opens the local hub; it never displays or caches the password.
 .B Disconnect KeePassXC
 asks with No as the default and removes only the local pairing.
+The Settings page edits scalar configuration, endpoints, applications
+and drive aliases with full
+.B load_config
+validation before an atomic replacement. Comments and unknown keys stay;
+.BR [access] " and " [access_owners]
+are not edited. A change restarts an idle daemon only after
+Restart now is chosen (Later is the default).
 The machines page opens a
 wizard for a new database: KeePassXC creates the database, then the
 wizard runs

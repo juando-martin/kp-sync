@@ -1487,6 +1487,152 @@ class PasswordPageKeePassXCTest(QtCase):
         self.assertTrue(page.disconnect.isEnabled())
 
 
+class FakeSettings:
+    def __init__(self):
+        from kp_sync.gui.settings import SCALARS
+
+        self.values = {
+            section: {
+                setting.key: (
+                    30
+                    if setting.kind == "int"
+                    else (
+                        0.1
+                        if setting.kind == "float"
+                        else (
+                            True
+                            if setting.kind == "bool"
+                            else (
+                                setting.choices[0]
+                                if setting.choices
+                                else "value"
+                            )
+                        )
+                    )
+                )
+                for setting in settings
+            }
+            for section, settings in SCALARS.items()
+        }
+        self.values["profile"]["key_file"] = "~/data/key.keyx"
+        self.values["ui"]["gui"] = "auto"
+        self.values["verify"]["max_entry_drop"] = 0.1
+        self.tables = {
+            "endpoints": [
+                {"name": "cloud", "type": "rclone", "remote": "Drive:kp"}
+            ],
+            "apps": {"keepassxc": {"command": ["keepassxc"]}},
+            "aliases": {"SERIAL:0000-0001": "Daily"},
+        }
+        self.saved = []
+        self.table_saves = []
+        self.restarts = 0
+
+    def settings_values(self):
+        return self.values, self.tables
+
+    def save_settings_scalars(self, values):
+        self.saved.append(values)
+        return "The daemon is not running."
+
+    def save_settings_table(self, kind, rows):
+        self.table_saves.append((kind, rows))
+        return "The daemon is not running."
+
+    def restart_settings_daemon(self):
+        self.restarts += 1
+        return "The daemon restarted."
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class SettingsPageTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def page(self):
+        from kp_sync.gui.app import SettingsPage
+
+        fake = FakeSettings()
+        page = SettingsPage(fake)
+        self.addCleanup(page.deleteLater)
+        page.load()
+        self.wait_for(lambda: page.loaded)
+        return page, fake
+
+    def test_loads_scalars_and_tables_but_saves_only_changes(self):
+        page, fake = self.page()
+        self.assertEqual(page.endpoint_table.rowCount(), 1)
+        self.assertEqual(page.app_table.rowCount(), 1)
+        self.assertEqual(page.alias_table.rowCount(), 1)
+        page.controls[("ui", "dialog_timeout")].setValue(42)
+        page.save.click()
+        self.wait_for(lambda: fake.saved)
+        self.assertEqual(fake.saved[0]["ui"], {"dialog_timeout": 42})
+        self.assertEqual(fake.saved[0]["profile"], {})
+        self.wait_for(lambda: not page.applying)
+
+    def test_save_with_no_changes_does_not_write(self):
+        page, fake = self.page()
+        page.save.click()
+        self.assertEqual(fake.saved, [])
+        self.assertIn("No settings changed", page.message.text())
+
+    def test_table_edit_uses_json_and_preserves_the_rest(self):
+        page, fake = self.page()
+        page.endpoint_table.selectRow(0)
+        release = threading.Event()
+
+        def save_record(*args):
+            release.wait(5)
+            return "The daemon is not running."
+
+        with patch.object(
+            page, "save_record", side_effect=save_record
+        ) as save:
+            page.endpoints_edit.click()
+            dialog = page.dialogs[0]
+            self.assertTrue(dialog.close_button.isDefault())
+            dialog.value.setPlainText(
+                '{"name":"cloud","type":"rclone","remote":"Drive:new"}'
+            )
+            dialog.save_button.click()
+            self.wait_for(lambda: save.called)
+            self.assertFalse(dialog.close_button.isEnabled())
+            dialog.reject()
+            self.assertTrue(dialog.isVisible())
+            release.set()
+            self.wait_for(lambda: dialog.close_button.isEnabled())
+        self.assertEqual(save.call_args.args[0], "endpoints")
+        self.assertEqual(save.call_args.args[3]["remote"], "Drive:new")
+
+    def test_removing_a_row_asks_with_no_as_default(self):
+        page, fake = self.page()
+        page.alias_table.selectRow(0)
+        from PySide6.QtWidgets import QMessageBox
+
+        with patch.object(
+            QMessageBox, "question", return_value=QMessageBox.StandardButton.No
+        ):
+            page.aliases_remove.click()
+        self.assertEqual(fake.table_saves, [])
+        with patch.object(
+            QMessageBox,
+            "question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            page.aliases_remove.click()
+        self.wait_for(lambda: fake.table_saves)
+        self.assertEqual(fake.table_saves[0][0], "aliases")
+
+    def test_without_provider_does_not_load_or_save(self):
+        from kp_sync.gui.app import SettingsPage
+
+        page = SettingsPage(None)
+        self.addCleanup(page.deleteLater)
+        page.load()
+        page.save_now()
+        self.assertFalse(page.save.isEnabled())
+
+
 RECORDS = {
     "candidates": [
         {

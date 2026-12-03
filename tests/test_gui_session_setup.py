@@ -17,6 +17,103 @@ PROFILE = """\
 mount_dir = "~/kp"   # and this one
 """
 
+SETTINGS_PROFILE = """\
+# Keep this comment.
+hub = "/runtime/example/pass.kdbx"
+key_file = "~/data/example.keyx"
+
+[ui]
+gui = "zenity"
+dialog_timeout = 600
+
+[access]
+db_path = "/vault/pass.kdbx"
+
+[[endpoints]]
+name = "cloud"
+type = "rclone"
+remote = "Drive:example"
+
+[apps.keepassxc]
+command = ["keepassxc"]
+
+[drives.aliases]
+"SERIAL:0000-0001" = "Daily"
+"""
+
+
+@unittest.skipUnless(
+    __import__("importlib").util.find_spec("tomlkit") is not None,
+    "tomlkit is not installed",
+)
+class SettingsEditTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.path = self.home / ".config" / "kp-sync" / "t.toml"
+        self.path.write_text(SETTINGS_PROFILE)
+        self.path.chmod(0o600)
+        self.config = load_config(None, profile="t")
+
+    def reload(self):
+        return load_config(None, profile="t")
+
+    def test_scalar_edit_keeps_comments_other_sections_and_mode(self):
+        from kp_sync.gui import settings
+
+        config = settings.save_scalars(
+            self.config,
+            {"ui": {"gui": "qt", "dialog_timeout": 30}},
+        )
+        self.assertEqual(config.ui["gui"], "qt")
+        self.assertEqual(config.ui["dialog_timeout"], 30)
+        text = self.path.read_text()
+        self.assertIn("# Keep this comment.", text)
+        self.assertIn("[access]", text)
+        self.assertIn('db_path = "/vault/pass.kdbx"', text)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_invalid_scalar_is_refused_without_writing(self):
+        from kp_sync.gui import settings
+
+        before = self.path.read_bytes()
+        with self.assertRaises(Exception):
+            settings.save_scalars(self.config, {"ui": {"dialog_timeout": -1}})
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_endpoint_app_and_alias_edits_are_fully_validated(self):
+        from kp_sync.gui import settings
+
+        data = settings.table_data(self.config)
+        self.assertEqual(data["aliases"], {"SERIAL:0000-0001": "Daily"})
+        endpoint = dict(data["endpoints"][0], enabled=False)
+        settings.save_table(self.config, "endpoints", [endpoint])
+        self.assertFalse(self.reload().endpoints[0].enabled)
+        settings.save_table(
+            self.config,
+            "apps",
+            {"terminal": {"command": ["xterm", "-e"]}},
+        )
+        self.assertEqual(
+            self.reload().apps["terminal"]["command"], ["xterm", "-e"]
+        )
+        settings.save_table(
+            self.config,
+            "aliases",
+            {"SERIAL:0000-0002": "Weekly"},
+        )
+        self.assertEqual(
+            self.reload().drives["aliases"],
+            {"SERIAL:0000-0002": "Weekly"},
+        )
+        before = self.path.read_bytes()
+        with self.assertRaises(Exception):
+            settings.save_table(
+                self.config,
+                "aliases",
+                {"bad identity": "Not valid"},
+            )
+        self.assertEqual(self.path.read_bytes(), before)
+
 
 class SessionSetupTest(Base):
     def setUp(self):

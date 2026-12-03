@@ -1070,6 +1070,122 @@ class DebugSyncDialog(QDialog):
         super().reject()
 
 
+class SettingsRecordDialog(QDialog):
+    """One endpoint/application/drive-alias edit, validated on save."""
+
+    def __init__(
+        self,
+        title: str,
+        initial: dict,
+        save,
+        *,
+        name: str | None = None,
+        restart=None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self._save = save
+        self._restart = restart
+        self.applying = False
+        layout = QVBoxLayout(self)
+        if name is not None:
+            layout.addWidget(_label(tr("Name")))
+            self.name = QLineEdit(name)
+            self.name.setAccessibleName(tr("Name"))
+            layout.addWidget(self.name)
+        else:
+            self.name = None
+        import json
+
+        self.value = _text(read_only=False)
+        self.value.setAccessibleName(tr("TOML table as JSON"))
+        self.value.setPlainText(json.dumps(initial, indent=2, sort_keys=True))
+        layout.addWidget(self.value)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        buttons = QDialogButtonBox()
+        self.save_button = buttons.addButton(
+            QDialogButtonBox.StandardButton.Save
+        )
+        self.save_button.setAutoDefault(False)
+        self.save_button.clicked.connect(self.save_now)
+        self.close_button = buttons.addButton(
+            QDialogButtonBox.StandardButton.Cancel
+        )
+        self.close_button.setDefault(True)
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.saved)
+        self.restarting = Task(self)
+        self.restarting.done.connect(self.restarted)
+        self.resize(720, 500)
+
+    def save_now(self) -> None:
+        if self.applying:
+            return
+        from kp_sync.gui.settings import decode_record
+
+        try:
+            value = decode_record(self.value.toPlainText())
+        except Exception as exc:
+            self.message.setText(str(exc))
+            return
+        name = self.name.text().strip() if self.name is not None else None
+        self.applying = True
+        self.save_button.setEnabled(False)
+        self.close_button.setEnabled(False)
+        self.message.setText(tr("Saving..."))
+        save = self._save
+        self.task.start(lambda: save(name, value))
+
+    def saved(self, sentence, error) -> None:
+        if error:
+            self.applying = False
+            self.save_button.setEnabled(True)
+            self.close_button.setEnabled(True)
+            self.message.setText(tr("Not saved:") + " " + error)
+            return
+        if sentence is not None:
+            self._finish(tr("Saved.") + " " + str(sentence))
+            return
+        if self._restart is None or not self.confirm_restart():
+            from kp_sync.gui.session_setup import LATER
+
+            self._finish(tr("Saved.") + " " + LATER)
+            return
+        self.message.setText(tr("Saved. Restarting the daemon..."))
+        self.restarting.start(self._restart)
+
+    def restarted(self, sentence, error) -> None:
+        self._finish(tr("Saved.") + " " + (error or sentence))
+
+    def confirm_restart(self) -> bool:
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("Settings"))
+        box.setText(
+            tr("The daemon is idle. Restart it now with the changed table?")
+        )
+        now = box.addButton(
+            tr("Restart now"), QMessageBox.ButtonRole.AcceptRole
+        )
+        later = box.addButton(tr("Later"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(later)
+        box.exec()
+        return box.clickedButton() is now
+
+    def _finish(self, text: str) -> None:
+        self.applying = False
+        self.close_button.setEnabled(True)
+        self.message.setText(text)
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class NewProfilePage(QWizardPage):
     """Profile name, cloud folder, folders, key file and hub."""
 
@@ -1709,6 +1825,31 @@ class Wizards:
         from kp_sync.gui import commands
 
         return commands.keepassxc_disconnect(self.current_config())
+
+    def settings_values(self):
+        from kp_sync.gui import settings
+
+        config = self.current_config()
+        return settings.scalar_values(config), settings.table_data(config)
+
+    def save_settings_scalars(self, values):
+        from kp_sync.gui import settings
+
+        config = self.current_config()
+        settings.save_scalars(config, values)
+        return settings.after_change(config, self.run_directory)
+
+    def save_settings_table(self, kind, rows):
+        from kp_sync.gui import settings
+
+        config = self.current_config()
+        settings.save_table(config, kind, rows)
+        return settings.after_change(config, self.run_directory)
+
+    def restart_settings_daemon(self):
+        from kp_sync.gui import settings
+
+        return settings.restart(self.current_config(), self.run_directory)
 
     def doctor_report(self, history=False):
         from kp_sync.gui import commands

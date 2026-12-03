@@ -370,6 +370,9 @@ join this list as one line and wait their turn.
     G5.6 adds private local KeePassXC pairing status, a result-only
     lookup test and confirmed local disconnect without exposing or
     caching the returned password.
+    G5.7 adds validated Settings forms and endpoint/application/alias
+    table editing while preserving comments and excluded access keys;
+    daemon restart remains explicit and idle-only.
     G5.1 adds an on-demand Doctor page with opt-in history reads, an
     errors-first table and confirmed safe unit repairs only. G5.2 adds
     on-demand History with version/backup/file previews and confirmed

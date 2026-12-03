@@ -351,6 +351,24 @@ local-hub-open booleans. **Disconnect** shows its effect and asks with
 No as the default, then runs `keepassxc-disconnect`; KeePassXC's remote
 authorization is still revoked inside KeePassXC.
 
+## Settings
+
+The Settings page edits only the current profile file through
+`config_edit.edit_config`: comments, unknown keys and file mode survive;
+symbolic links and files changed during the edit are refused. Scalar
+forms cover UI, credentials cache, daemon, sync, launch, verification,
+merge, backups, baseline, drives and sessions, plus the key-file path.
+Types and allowed ranges are from `config.py` and the final document is
+validated before replacement.
+
+Endpoint, application and drive-alias tables have Add, Edit and Remove
+flows. Their record is entered as JSON and converted to the exact TOML
+table/list shape before the whole profile is validated. `[access]`,
+`[access_owners]` and other excluded sections are never rendered or
+rewritten. Writes contact no endpoint. Each completed change uses the
+same idle-daemon rule: Restart now is offered with Later as the default,
+and a busy or stopped daemon reads it at its next start.
+
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would

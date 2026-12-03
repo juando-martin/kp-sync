@@ -13,6 +13,7 @@ The window's size and last page go to
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import re
 import threading
@@ -47,11 +48,14 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QDoubleSpinBox,
+    QSpinBox,
     QStackedWidget,
     QStyle,
     QSystemTrayIcon,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -1834,6 +1838,446 @@ class UpgradePage(Page):
         )
 
 
+class SettingsPage(Page):
+    """Validated scalar and table configuration editing."""
+
+    title = "Settings"
+
+    def __init__(self, settings=None):
+        super().__init__()
+        self.settings = (
+            settings if hasattr(settings, "settings_values") else None
+        )
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "Unknown TOML keys and comments stay as they are. "
+                    "Changes are validated as a whole before the profile "
+                    "file is replaced. [access] and [access_owners] are not "
+                    "editable here."
+                )
+            )
+        )
+        self.tabs = QTabWidget()
+        self.layout_.addWidget(self.tabs, 1)
+        self.controls: dict[tuple[str, str], QWidget] = {}
+        from kp_sync.gui.settings import SCALARS
+
+        for section, fields in SCALARS.items():
+            page = QWidget()
+            form = QFormLayout(page)
+            for setting in fields:
+                control = self._control(setting)
+                self.controls[(section, setting.key)] = control
+                form.addRow(setting.label, control)
+            self.tabs.addTab(page, section.capitalize())
+        table_page = QWidget()
+        table_layout = QVBoxLayout(table_page)
+        self.endpoint_table = self._add_table(
+            table_layout,
+            "Endpoints",
+            ("Name", "Type", "Enabled", "Destination"),
+            "endpoints",
+        )
+        self.app_table = self._add_table(
+            table_layout, "Applications", ("Name", "Command"), "apps"
+        )
+        self.alias_table = self._add_table(
+            table_layout, "Drive aliases", ("Identity", "Name"), "aliases"
+        )
+        self.tabs.addTab(table_page, tr("Tables"))
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.save = QPushButton(tr("Save settings"))
+        self.save.clicked.connect(self.save_now)
+        row.addWidget(self.save)
+        self.layout_.addLayout(row)
+        self.message = _plain("")
+        self.layout_.addWidget(self.message)
+        self.values: dict = {}
+        self.tables: dict = {}
+        self.dialogs: list = []
+        self.applying = False
+        self.loaded = False
+        self.reading = Task(self)
+        self.reading.done.connect(self.loaded_now)
+        self.saving = Task(self)
+        self.saving.done.connect(self.saved)
+        self.after = Task(self)
+        self.after.done.connect(self.after_saved)
+        self.restarting = Task(self)
+        self.restarting.done.connect(self.restarted)
+        self.update_buttons()
+
+    def _control(self, setting):
+        if setting.kind == "bool":
+            control = QCheckBox()
+        elif setting.kind == "choice":
+            control = QComboBox()
+            for value in setting.choices:
+                control.addItem(value, value)
+        elif setting.kind == "int":
+            control = QSpinBox()
+            control.setRange(
+                int(setting.minimum or 0),
+                int(setting.maximum or 2_147_483_647),
+            )
+        elif setting.kind == "float":
+            control = QDoubleSpinBox()
+            control.setDecimals(4)
+            control.setRange(
+                float(setting.minimum or 0),
+                float(setting.maximum or 1_000_000_000),
+            )
+        else:
+            control = QLineEdit()
+        control.setAccessibleName(setting.label)
+        return control
+
+    def _add_table(self, layout, title, columns, kind):
+        row = QHBoxLayout()
+        row.addWidget(_plain(tr(title)))
+        row.addStretch(1)
+        add = QPushButton(tr("Add..."))
+        edit = QPushButton(tr("Edit..."))
+        remove = QPushButton(tr("Remove"))
+        add.clicked.connect(lambda: self.edit_record(kind))
+        edit.clicked.connect(lambda: self.edit_record(kind, selected=True))
+        remove.clicked.connect(lambda: self.remove_record(kind))
+        row.addWidget(add)
+        row.addWidget(edit)
+        row.addWidget(remove)
+        layout.addLayout(row)
+        table = Table([tr(column) for column in columns])
+        table.setAccessibleName(tr(title))
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.itemSelectionChanged.connect(self.update_buttons)
+        layout.addWidget(table)
+        setattr(self, f"{kind}_add", add)
+        setattr(self, f"{kind}_edit", edit)
+        setattr(self, f"{kind}_remove", remove)
+        return table
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        if not self.loaded and self.settings is not None:
+            self.load()
+
+    def load(self) -> None:
+        if self.settings is None or self.reading.running:
+            return
+        settings = self.settings
+        self.reading.start(settings.settings_values)
+        self.update_buttons()
+
+    def loaded_now(self, data, error) -> None:
+        if error:
+            self.message.setText(error)
+            self.update_buttons()
+            return
+        self.values, self.tables = data
+        self.loaded = True
+        from kp_sync.gui.settings import SCALARS
+
+        for section, fields in SCALARS.items():
+            for setting in fields:
+                control = self.controls[(section, setting.key)]
+                value = self.values[section][setting.key]
+                if setting.kind == "bool":
+                    control.setChecked(bool(value))
+                elif setting.kind == "choice":
+                    control.setCurrentText(str(value))
+                elif setting.kind in {"int", "float"}:
+                    control.setValue(value)
+                elif setting.kind == "text_or_json" and isinstance(
+                    value, list
+                ):
+                    control.setText(json.dumps(value))
+                else:
+                    control.setText(str(value))
+        self.fill_tables()
+        self.message.setText(tr("Settings loaded."))
+        self.update_buttons()
+
+    def fill_tables(self) -> None:
+        endpoints = self.tables.get("endpoints") or []
+        self.endpoint_table.fill(
+            [
+                (
+                    [
+                        item.get("name", ""),
+                        item.get("type", ""),
+                        item.get("enabled", True),
+                        item.get("remote")
+                        or item.get("path")
+                        or item.get("source")
+                        or "",
+                    ],
+                    json.dumps(item, sort_keys=True),
+                )
+                for item in endpoints
+            ]
+        )
+        apps = self.tables.get("apps") or {}
+        self.app_table.fill(
+            [
+                (
+                    [name, " ".join(value.get("command") or ())],
+                    json.dumps(value),
+                )
+                for name, value in sorted(apps.items())
+            ]
+        )
+        aliases = self.tables.get("aliases") or {}
+        self.alias_table.fill(
+            [
+                ([identity, name], identity)
+                for identity, name in sorted(aliases.items())
+            ]
+        )
+
+    def scalar_updates(self) -> dict:
+        from kp_sync.gui.settings import SCALARS
+
+        result: dict[str, dict] = {}
+        for section, fields in SCALARS.items():
+            result[section] = {}
+            for setting in fields:
+                control = self.controls[(section, setting.key)]
+                if setting.kind == "bool":
+                    value = control.isChecked()
+                elif setting.kind == "choice":
+                    value = control.currentData()
+                elif setting.kind == "int":
+                    value = int(control.value())
+                elif setting.kind == "float":
+                    value = float(control.value())
+                elif setting.kind == "text_or_json":
+                    text = control.text()
+                    if text.lstrip().startswith("["):
+                        try:
+                            value = json.loads(text)
+                        except ValueError as exc:
+                            self.message.setText(
+                                tr("Invalid GUI command JSON: {error}").format(
+                                    error=exc
+                                )
+                            )
+                            return None
+                    else:
+                        value = text
+                else:
+                    value = control.text()
+                if value != self.values.get(section, {}).get(setting.key):
+                    result[section][setting.key] = value
+        return result
+
+    def save_now(self) -> None:
+        if self.settings is None or self.applying:
+            return
+        self.applying = True
+        self.message.setText(tr("Validating and saving..."))
+        settings = self.settings
+        values = self.scalar_updates()
+        if values is None:
+            self.applying = False
+            self.update_buttons()
+            return
+        if not any(values.values()):
+            self.applying = False
+            self.message.setText(tr("No settings changed."))
+            self.update_buttons()
+            return
+        self.saving.start(lambda: settings.save_settings_scalars(values))
+        self.update_buttons()
+
+    def saved(self, sentence, error) -> None:
+        if error:
+            self.applying = False
+            self.message.setText(tr("Not saved:") + " " + error)
+            self.update_buttons()
+            return
+        self.message.setText(tr("Saved."))
+        self.after.start(lambda: sentence)
+
+    def after_saved(self, sentence, error) -> None:
+        if error:
+            self._finish_saved(tr("Saved.") + " " + error)
+            return
+        if sentence is not None:
+            self._finish_saved(tr("Saved.") + " " + sentence)
+            return
+        if not self.confirm_restart():
+            from kp_sync.gui.session_setup import LATER
+
+            self._finish_saved(tr("Saved.") + " " + LATER)
+            return
+        self.message.setText(tr("Saved. Restarting the daemon..."))
+        self.restarting.start(self.settings.restart_settings_daemon)
+
+    def restarted(self, sentence, error) -> None:
+        self._finish_saved(tr("Saved.") + " " + (error or sentence))
+
+    def _finish_saved(self, text: str) -> None:
+        self.applying = False
+        self.message.setText(text)
+        self.loaded = False
+        self.update_buttons()
+
+    def confirm_restart(self) -> bool:
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("Settings"))
+        box.setText(
+            tr("The daemon is idle. Restart it now with the new settings?")
+        )
+        now = box.addButton(
+            tr("Restart now"), QMessageBox.ButtonRole.AcceptRole
+        )
+        later = box.addButton(tr("Later"), QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(later)
+        box.exec()
+        return box.clickedButton() is now
+
+    def edit_record(self, kind: str, selected=False) -> None:
+        if self.settings is None:
+            return
+        from kp_sync.gui.wizards import SettingsRecordDialog
+
+        rows = list(self.tables.get(kind) or ())
+        name = None
+        initial = {}
+        index = None
+        if selected:
+            selected_rows = self._table_selected(kind)
+            if len(selected_rows) != 1:
+                return
+            index = selected_rows[0]
+            if kind == "endpoints":
+                initial = dict(rows[index])
+            elif kind == "apps":
+                name = sorted(self.tables["apps"])[index]
+                initial = dict(self.tables["apps"][name])
+            else:
+                identity = sorted(self.tables["aliases"])[index]
+                name = identity
+                initial = {"name": self.tables["aliases"][identity]}
+        if kind in {"apps", "aliases"}:
+            name = name or ""
+        dialog = SettingsRecordDialog(
+            tr("Edit {kind}").format(kind=kind),
+            initial,
+            lambda new_name, value: self.save_record(
+                kind, index, new_name, value
+            ),
+            restart=self.settings.restart_settings_daemon,
+            name=name,
+            parent=self,
+        )
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            self.loaded = False
+
+        dialog.finished.connect(closed)
+        dialog.show()
+
+    def _table_selected(self, kind: str) -> list[int]:
+        table = {
+            "endpoints": self.endpoint_table,
+            "apps": self.app_table,
+            "aliases": self.alias_table,
+        }[kind]
+        return sorted({index.row() for index in table.selectedIndexes()})
+
+    def save_record(self, kind, index, name, value) -> str:
+        if kind == "endpoints":
+            rows = list(self.tables.get("endpoints") or ())
+            if index is None:
+                rows.append(value)
+            else:
+                rows[index] = value
+        elif kind == "apps":
+            rows = dict(self.tables.get("apps") or {})
+            if not name:
+                raise ValueError("an application name is required")
+            old = sorted(rows)[index] if index is not None else None
+            if old is not None and old != name:
+                del rows[old]
+            rows[name] = value
+        elif kind == "aliases":
+            rows = dict(self.tables.get("aliases") or {})
+            if not name:
+                raise ValueError("a drive identity is required")
+            old = sorted(rows)[index] if index is not None else None
+            if old is not None and old != name:
+                del rows[old]
+            rows[name] = str(value.get("name", ""))
+        else:
+            raise ValueError("unknown settings table")
+        sentence = self.settings.save_settings_table(kind, rows)
+        self.tables[kind] = rows
+        self.fill_tables()
+        return sentence
+
+    def remove_record(self, kind: str) -> None:
+        selected = self._table_selected(kind)
+        if len(selected) != 1:
+            return
+        index = selected[0]
+        answer = QMessageBox.question(
+            self,
+            tr("Remove setting"),
+            tr("Remove the selected {kind} row?").format(kind=kind),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if kind == "endpoints":
+            rows = list(self.tables.get("endpoints") or ())
+            del rows[index]
+        else:
+            rows = dict(self.tables.get(kind) or {})
+            del rows[sorted(rows)[index]]
+        self.applying = True
+        self.tables[kind] = rows
+        self.fill_tables()
+        self.message.setText(tr("Removing..."))
+        self.saving.start(
+            lambda: self.settings.save_settings_table(kind, rows)
+        )
+
+    def update_buttons(self) -> None:
+        busy = (
+            self.reading.running
+            or self.saving.running
+            or self.applying
+            or self.after.running
+            or self.restarting.running
+        )
+        self.save.setEnabled(
+            self.settings is not None and self.loaded and not busy
+        )
+        for kind in ("endpoints", "apps", "aliases"):
+            selected = bool(self._table_selected(kind))
+            getattr(self, f"{kind}_add").setEnabled(
+                self.settings is not None and self.loaded and not busy
+            )
+            getattr(self, f"{kind}_edit").setEnabled(
+                self.settings is not None
+                and self.loaded
+                and not busy
+                and selected
+            )
+            getattr(self, f"{kind}_remove").setEnabled(
+                self.settings is not None
+                and self.loaded
+                and not busy
+                and selected
+            )
+
+
 class PasswordPage(Page):
     title = "Password"
 
@@ -2389,6 +2833,7 @@ class MainWindow(QMainWindow):
         self.history = HistoryPage(wizards)
         self.maintenance = MaintenancePage(wizards)
         self.upgrade_page = UpgradePage(wizards)
+        self.settings_page = SettingsPage(wizards)
         self.daemon_page = DaemonPage(wizards)
         self._forget = forget
         self.wizards = wizards
@@ -2403,6 +2848,7 @@ class MainWindow(QMainWindow):
             self.maintenance,
             self.drives,
             self.upgrade_page,
+            self.settings_page,
             self.sessions,
             self.daemon_page,
             self.doctor,
@@ -2745,6 +3191,8 @@ class MainWindow(QMainWindow):
             + list(self.maintenance.dialogs)
             + list(self.upgrade_page.dialogs)
             + list(self.daemon_page.dialogs)
+            + list(self.settings_page.dialogs)
+            + [self.settings_page]
         )
 
     def busy_dialog(self):
