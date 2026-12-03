@@ -610,6 +610,22 @@ class UpgradeTest(Base):
             {"app:work-keepassxc"},
         )
 
+    def test_a_stale_daemon_app_lease_is_replaced_by_fresh_discovery(self):
+        stale = {
+            "leases": {
+                "app:keepassxc": {
+                    "name": "app:keepassxc",
+                    "kind": "app",
+                    "expires": None,
+                }
+            }
+        }
+        with self.daemon(stale):
+            self.assertEqual(self.upgrade(), 0)
+        self.processes = {123}
+        reasons = up.use_refusals(self.config, stale, runner=self.system)
+        self.assertIn("app:keepassxc", " ".join(reasons))
+
     def test_an_application_started_at_the_question_refuses(self):
         def ask(_):
             self.processes = {123}

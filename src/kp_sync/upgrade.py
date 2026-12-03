@@ -342,10 +342,13 @@ def use_refusals(
     ones: ``post-install`` must work while a release that fixes a stuck
     decision or unfinished session is being installed.
     """
+    known_apps = {f"app:{name}" for name in app_specs(config)}
     kinds = {
         name: lease.get("kind")
         for name, lease in status.get("leases", {}).items()
-        if lease.get("kind") != "pending" and name not in ignored
+        if lease.get("kind") != "pending"
+        and name not in ignored
+        and not (lease.get("kind") == "app" and name in known_apps)
     }
     kinds.update(dict.fromkeys(running_apps(config, runner=runner), "app"))
     hints = {

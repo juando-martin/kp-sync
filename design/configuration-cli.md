@@ -302,7 +302,10 @@ it sends nothing but the requests for its package. Steps:
    Otherwise the cached status and the unexpired leases on disk are used,
    with a lease per session record. Applications are looked for directly
    (this profile's application units, and processes): their leases exist
-   only in the daemon's memory. A running unit of an application the
+   only in the daemon's memory and a daemon may retain an exited one
+   until its next discovery poll, so the cached daemon app lease is
+   deliberately not a refusal by itself. The direct scan replaces it.
+   A running unit of an application the
    profile no longer configures counts too; a unit name that starts with
    another existing profile's prefix is that profile's. There is no `--force`: the user closes
    KeePassXC and unplugs the drives. One upgrade or `post-install` runs

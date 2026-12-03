@@ -96,6 +96,10 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- `kp-sync upgrade` no longer refuses on an application lease retained
+  by a daemon after that application has exited. Drive, session and
+  access leases remain authoritative; application use is checked
+  afresh from current units and processes, including again after stop.
 - `kp-sync gui` no longer starts a stopped daemon: it connected to the
   control socket whenever it existed, and with socket activation that
   started the daemon (every ten seconds). It now connects only when the
