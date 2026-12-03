@@ -3,6 +3,7 @@
 """Setting up named SSH sessions from the window (no Qt here)."""
 
 import subprocess
+import importlib.util
 import unittest
 from unittest.mock import Mock
 
@@ -115,6 +116,10 @@ class SettingsEditTest(Base):
         self.assertEqual(self.path.read_bytes(), before)
 
 
+@unittest.skipUnless(
+    importlib.util.find_spec("tomlkit") is not None,
+    "tomlkit (gui extra) is not installed",
+)
 class SessionSetupTest(Base):
     def setUp(self):
         super().setUp()
