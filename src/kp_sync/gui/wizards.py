@@ -797,6 +797,58 @@ class DoctorFixDialog(QDialog):
         super().reject()
 
 
+class RestoreDialog(QDialog):
+    """One restore command, kept open until its result is shown."""
+
+    def __init__(self, source: str, label: str, apply, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Restore {source}").format(source=source))
+        self._apply = apply
+        self.applying = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(_label(label))
+        self.message = _label("")
+        layout.addWidget(self.message)
+        self.output = _text()
+        self.output.setAccessibleName(tr("Restore result"))
+        layout.addWidget(self.output)
+        buttons = QDialogButtonBox()
+        self.close_button = buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.applied)
+        self.resize(700, 420)
+
+    def start(self) -> None:
+        if self.applying:
+            return
+        self.applying = True
+        self.close_button.setEnabled(False)
+        self.message.setText(tr("Restoring through the daemon..."))
+        apply = self._apply
+        self.task.start(apply)
+
+    def applied(self, outcome, error) -> None:
+        self.applying = False
+        self.close_button.setEnabled(True)
+        self.message.setText(
+            tr("Restore finished.")
+            if not error
+            else tr("Restore could not finish.")
+        )
+        self.output.setPlainText(
+            error if error else (outcome.output or tr("Done."))
+        )
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class NewProfilePage(QWizardPage):
     """Profile name, cloud folder, folders, key file and hub."""
 
@@ -1432,6 +1484,29 @@ class Wizards:
         config = self.config
         return DoctorFixDialog(
             check, command, lambda: commands.doctor_fix(config, name), parent
+        )
+
+    def read_history(self):
+        from kp_sync.gui import commands
+
+        return commands.history(self.config)
+
+    def preview_restore(self, source: str, value: str, mode: str = "merge"):
+        from kp_sync.gui import commands
+
+        return commands.restore_preview(self.config, source, value, mode)
+
+    def restore_dialog(
+        self, source: str, value: str, mode: str, label: str, parent=None
+    ) -> RestoreDialog:
+        from kp_sync.gui import commands
+
+        config = self.config
+        return RestoreDialog(
+            source,
+            label,
+            lambda: commands.restore(config, source, value, mode),
+            parent,
         )
 
     def session_defaults(self) -> dict:

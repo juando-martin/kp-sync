@@ -493,7 +493,15 @@ Errors and warnings come first. A
 .B Fix...
 button appears only for a safe local unit repair, and shows the exact
 command in a No-default dialog that cannot close while it runs. The
-window never starts a daemon by itself.
+History page reads
+.B history \-\-json
+only on
+.BR "Read history" .
+It lists retained versions and runtime backups; selecting one, or a
+KDBX file, offers a dry-run preview and Merge (default) or Replace
+restore. Restore asks again with No as the default; Replace has a
+second warning because current content absent from the selected
+database is dropped. The window never starts a daemon by itself.
 The machines page opens a
 wizard for a new database: KeePassXC creates the database, then the
 wizard runs

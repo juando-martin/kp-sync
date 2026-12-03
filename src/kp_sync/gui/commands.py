@@ -316,6 +316,39 @@ def doctor_fix(config, name: str, *, runner=None) -> Outcome:
     return outcome
 
 
+def history(config, *, runner=None) -> dict:
+    """``history --json``: retained versions and runtime backups."""
+    outcome = run(config, "history", "--json", **_runner(runner))
+    return _json(outcome, "history")
+
+
+def restore_preview(
+    config, source: str, value: str, mode: str = "merge", *, runner=None
+) -> Outcome:
+    """Preview restoring one version, backup or file."""
+    arguments = _restore_arguments(source, value, mode)
+    outcome = run(config, *arguments, "--dry-run", **_runner(runner))
+    if not outcome.ok:
+        raise CommandError(outcome.output or "restore preview failed")
+    return outcome
+
+
+def restore(
+    config, source: str, value: str, mode: str = "merge", *, runner=None
+) -> Outcome:
+    """Restore through the daemon's GUI interaction path."""
+    arguments = _restore_arguments(source, value, mode)
+    return run(config, "--ui", "gui", *arguments, **_runner(runner))
+
+
+def _restore_arguments(source: str, value: str, mode: str) -> list[str]:
+    if source not in {"version", "backup", "file"}:
+        raise CommandError(f"unknown restore source {source}")
+    if mode not in {"merge", "replace"}:
+        raise CommandError(f"unknown restore mode {mode}")
+    return ["restore", f"--{source}", value, f"--{mode}"]
+
+
 # New database (the window's "New database" wizard).
 
 

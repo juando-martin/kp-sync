@@ -269,6 +269,24 @@ check is read again.
 doctor check identifies a missing completion file, so no Doctor-page
 button is offered for it.
 
+## History page
+
+**Read history** is the only control that runs `history --json`:
+opening or refreshing the window never contacts history stores. The
+page shows retained versions newest first with a simple lane marker,
+short hashes and full-hash tooltips, plus runtime backups. PLAN 2
+(`kp-sync diff`) is not part of this page, so no difference column is
+shown.
+
+Selecting a version, backup or **Restore from a file...** enables
+**Preview** and **Restore...**. Preview runs the matching
+`restore --dry-run` and shows nothing secret. Restore asks once with No
+as the default; Replace asks a second No-default question that says
+content absent from the selected database is dropped. Applying is a
+single daemon-routed command with `--ui gui`, so passwords and merge
+questions use the existing helper and closing one defers. The applying
+dialog cannot close until the command result is shown.
+
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would

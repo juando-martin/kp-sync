@@ -383,6 +383,74 @@ class DoctorCommandsTest(Base):
             commands.doctor_fix(self.config, "key-file", runner=run)
 
 
+class HistoryCommandsTest(Base):
+    def setUp(self):
+        super().setUp()
+        from kp_sync.config import load_config
+
+        profile = self.home / ".config" / "kp-sync" / "t.toml"
+        profile.write_text("")
+        self.config = load_config(None, profile="t", environ=dict(os.environ))
+
+    def test_history_and_restore_use_exact_arguments_and_gui_ui(self):
+        calls = []
+        report = {
+            "versions": [],
+            "backups": [],
+            "foreign": [],
+            "database": None,
+        }
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            if "history" in argv:
+                return completed(argv, 0, json.dumps(report))
+            return completed(argv, 0, "", "INFO: restore preview\n")
+
+        self.assertEqual(commands.history(self.config, runner=run), report)
+        preview = commands.restore_preview(
+            self.config, "version", "a" * 64, "merge", runner=run
+        )
+        self.assertIn("restore preview", preview.output)
+        self.assertEqual(calls[0][0][-2:], ["history", "--json"])
+        self.assertEqual(
+            calls[1][0][-5:],
+            ["restore", "--version", "a" * 64, "--merge", "--dry-run"],
+        )
+        commands.restore(
+            self.config, "backup", "pass-backup.kdbx", "replace", runner=run
+        )
+        self.assertEqual(
+            calls[2][0][-6:],
+            [
+                "--ui",
+                "gui",
+                "restore",
+                "--backup",
+                "pass-backup.kdbx",
+                "--replace",
+            ],
+        )
+        self.assertTrue(
+            all(kwargs["stdin"] is subprocess.DEVNULL for _, kwargs in calls)
+        )
+
+    def test_restore_rejects_unknown_sources_modes_and_failed_previews(self):
+        with self.assertRaisesRegex(CommandError, "unknown restore source"):
+            commands.restore_preview(self.config, "unknown", "x")
+        with self.assertRaisesRegex(CommandError, "unknown restore mode"):
+            commands.restore_preview(self.config, "version", "x", "all")
+        with self.assertRaisesRegex(CommandError, "refused"):
+            commands.restore_preview(
+                self.config,
+                "version",
+                "x",
+                runner=lambda argv, **kwargs: completed(
+                    argv, 1, "", "refused"
+                ),
+            )
+
+
 class FakeSessions:
     def __init__(self, test, data):
         self.test = test
@@ -747,6 +815,158 @@ class DoctorPageTest(QtCase):
         self.assertEqual(page.table.rowCount(), 0)
 
 
+class FakeHistory:
+    def __init__(self, report):
+        self.report = report
+        self.reads = 0
+        self.previews = []
+        self.restores = []
+
+    def read_history(self):
+        self.reads += 1
+        return self.report
+
+    def preview_restore(self, source, value, mode):
+        self.previews.append((source, value, mode))
+        return Outcome(0, f"preview {source} {value} {mode}")
+
+    def restore_dialog(self, source, value, mode, label, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        fake = self
+
+        class Fake(QDialog):
+            def start(self):
+                fake.restores.append((source, value, mode, label))
+
+        return Fake(parent)
+
+
+HISTORY = {
+    "database": None,
+    "foreign": [{"store": "other", "root_uuid": "x"}],
+    "versions": [
+        {
+            "sha": "a" * 64,
+            "time": "2026-12-03 02:00",
+            "host": "alpha",
+            "parents": ["b" * 64, "c" * 64],
+            "entries": 12,
+        },
+        {
+            "sha": "b" * 64,
+            "time": "2026-12-03 01:00",
+            "host": "beta",
+            "parents": [],
+            "entries": 10,
+        },
+    ],
+    "backups": [
+        {
+            "name": "20261203-pass.kdbx",
+            "sha256": "d" * 64,
+            "entries": None,
+        }
+    ],
+}
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class HistoryPageTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def page(self, history=None):
+        from kp_sync.gui.app import HistoryPage
+
+        fake = history or FakeHistory(HISTORY)
+        page = HistoryPage(fake)
+        self.addCleanup(page.deleteLater)
+        return page, fake
+
+    def test_history_is_read_only_on_button_and_shows_both_lists(self):
+        page, fake = self.page()
+        page.show_snapshot(None)
+        self.assertEqual(fake.reads, 0)
+        page.read_button.click()
+        self.wait_for(lambda: page.versions.rowCount() == 2)
+        self.assertEqual(fake.reads, 1)
+        self.assertEqual(page.versions.item(0, 0).text(), "|*<")
+        self.assertEqual(page.versions.item(1, 0).text(), "*")
+        self.assertEqual(page.backups.rowCount(), 1)
+        self.assertIn("other database", page.message.text())
+        page.versions.selectRow(0)
+        page.preview.click()
+        self.wait_for(lambda: "preview version" in page.output.toPlainText())
+        self.assertEqual(fake.previews[0][2], "merge")
+        self.assertIn("preview version", page.output.toPlainText())
+
+    def test_file_selection_and_replace_need_both_confirmations(self):
+        page, fake = self.page()
+        with patch(
+            "kp_sync.gui.app.QFileDialog.getOpenFileName",
+            return_value=("/tmp/synthetic.kdbx", "kdbx"),
+        ):
+            page.from_file.click()
+        page.mode.setCurrentIndex(1)
+        with (
+            patch.object(page, "confirm_restore", return_value=False),
+            patch.object(page, "confirm_replace") as second,
+        ):
+            page.restore.click()
+        second.assert_not_called()
+        self.assertEqual(fake.restores, [])
+        with (
+            patch.object(page, "confirm_restore", return_value=True),
+            patch.object(page, "confirm_replace", return_value=False),
+        ):
+            page.restore.click()
+        self.assertEqual(fake.restores, [])
+        with (
+            patch.object(page, "confirm_restore", return_value=True) as first,
+            patch.object(page, "confirm_replace", return_value=True) as second,
+        ):
+            page.restore.click()
+        first.assert_called_once_with("file", "/tmp/synthetic.kdbx", "replace")
+        second.assert_called_once_with()
+        self.assertEqual(
+            fake.restores[0][:3], ("file", "/tmp/synthetic.kdbx", "replace")
+        )
+        self.assertIn("credential or merge", fake.restores[0][3])
+
+    def test_restore_confirmations_default_to_no(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        page, _fake = self.page()
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(
+            page.confirm_restore("version", "aaaaaaaaaaaa", "merge")
+        )
+        QTimer.singleShot(20, answer)
+        self.assertFalse(page.confirm_replace())
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all("No" in text for text in seen), seen)
+
+    def test_without_provider_it_never_reads(self):
+        from kp_sync.gui.app import HistoryPage
+
+        page = HistoryPage(None)
+        self.addCleanup(page.deleteLater)
+        page.load()
+        self.assertFalse(page.read_button.isEnabled())
+        self.assertEqual(page.versions.rowCount(), 0)
+
+
 RECORDS = {
     "candidates": [
         {
@@ -1027,6 +1247,31 @@ class DoctorFixDialogTest(QtCase):
         self.assertTrue(dialog.isVisible())
         release.set()
         self.wait_for(lambda: "repaired" in dialog.message.text())
+        self.assertTrue(dialog.close_button.isEnabled())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class RestoreDialogTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def test_restore_dialog_cannot_close_until_result_is_seen(self):
+        from kp_sync.gui.wizards import RestoreDialog
+
+        release = threading.Event()
+
+        def apply():
+            release.wait(5)
+            return Outcome(0, "INFO: restored\n")
+
+        dialog = RestoreDialog("version", "Restore aaaa using merge.", apply)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.start()
+        self.assertFalse(dialog.close_button.isEnabled())
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        release.set()
+        self.wait_for(lambda: "restored" in dialog.output.toPlainText())
         self.assertTrue(dialog.close_button.isEnabled())
 
 

@@ -33,6 +33,8 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QCheckBox,
+    QComboBox,
+    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
@@ -1046,6 +1048,303 @@ class DoctorPage(Page):
         )
 
 
+class HistoryPage(Page):
+    """Read history and restore only after explicit confirmation."""
+
+    title = "History"
+
+    def __init__(self, history=None):
+        super().__init__()
+        self.history = history
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "Read the shared version history and this boot's backups "
+                    "only when requested. There is no difference column; "
+                    "the command line remains the reference for inspecting "
+                    "content changes."
+                )
+            )
+        )
+        row = QHBoxLayout()
+        row.addWidget(
+            _plain(
+                tr("Versions (newest first: * root, |* one parent, |*< merge)")
+            )
+        )
+        row.addStretch(1)
+        self.read_button = QPushButton(tr("Read history"))
+        self.read_button.clicked.connect(self.load)
+        row.addWidget(self.read_button)
+        self.layout_.addLayout(row)
+        self.versions = Table(
+            [tr("Lane"), tr("Version"), tr("Time"), tr("Host"), tr("Parents")]
+        )
+        self.versions.setAccessibleName(tr("Retained versions"))
+        self.versions.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.versions.itemSelectionChanged.connect(self.version_chosen)
+        self.layout_.addWidget(self.versions, 1)
+        self.layout_.addWidget(_plain(tr("Runtime backups from this boot")))
+        self.backups = Table([tr("Backup"), tr("Hash"), tr("Entries")])
+        self.backups.setAccessibleName(tr("Runtime backups"))
+        self.backups.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.backups.itemSelectionChanged.connect(self.backup_chosen)
+        self.layout_.addWidget(self.backups)
+        row = QHBoxLayout()
+        self.mode = QComboBox()
+        self.mode.addItem(tr("Merge into the current database"), "merge")
+        self.mode.addItem(tr("Replace current content"), "replace")
+        self.mode.currentIndexChanged.connect(self.update_buttons)
+        row.addWidget(self.mode)
+        self.preview = QPushButton(tr("Preview"))
+        self.preview.clicked.connect(self.preview_selected)
+        row.addWidget(self.preview)
+        self.restore = QPushButton(tr("Restore..."))
+        self.restore.clicked.connect(self.restore_selected)
+        row.addWidget(self.restore)
+        self.from_file = QPushButton(tr("Restore from a file..."))
+        self.from_file.clicked.connect(self.choose_file)
+        row.addWidget(self.from_file)
+        self.layout_.addLayout(row)
+        self.message = _plain("")
+        self.layout_.addWidget(self.message)
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        self.output.setAccessibleName(tr("Restore preview"))
+        self.output.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.layout_.addWidget(self.output)
+        self.version_rows: list[dict] = []
+        self.backup_rows: list[dict] = []
+        self.file_source: str | None = None
+        self.dialogs: list = []
+        self.reading = Task(self)
+        self.reading.done.connect(self.filled)
+        self.previewing = Task(self)
+        self.previewing.done.connect(self.previewed)
+        self.update_buttons()
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        pass
+
+    def load(self) -> None:
+        if self.history is None or self.reading.running:
+            return
+        history = self.history
+        self.message.setText(tr("Reading history..."))
+        self.reading.start(lambda: history.read_history())
+        self.update_buttons()
+
+    def filled(self, report, error) -> None:
+        self.version_rows = []
+        self.backup_rows = []
+        self.versions.setRowCount(0)
+        self.backups.setRowCount(0)
+        if error:
+            self.message.setText(error)
+            self.update_buttons()
+            return
+        self.version_rows = list(report.get("versions") or ())
+        self.backup_rows = list(report.get("backups") or ())
+        self.versions.fill(
+            [
+                (
+                    [
+                        (
+                            "*"
+                            if not row.get("parents")
+                            else (
+                                "|*<"
+                                if len(row.get("parents") or ()) > 1
+                                else "|*"
+                            )
+                        ),
+                        _short(row.get("sha")),
+                        row.get("time", ""),
+                        row.get("host", ""),
+                        ", ".join(
+                            _short(parent)
+                            for parent in row.get("parents") or ()
+                        ),
+                    ],
+                    str(row.get("sha", "")),
+                )
+                for row in self.version_rows
+            ]
+        )
+        self.backups.fill(
+            [
+                (
+                    [
+                        row.get("name", ""),
+                        _short(row.get("sha256")),
+                        (
+                            row.get("entries")
+                            if row.get("entries") is not None
+                            else tr("unavailable")
+                        ),
+                    ],
+                    str(row.get("name", "")),
+                )
+                for row in self.backup_rows
+            ]
+        )
+        foreign = list(report.get("foreign") or ())
+        self.message.setText(
+            tr(
+                "{versions} version(s), {backups} backup(s). "
+                "{foreign} other database store(s) left out."
+            ).format(
+                versions=len(self.version_rows),
+                backups=len(self.backup_rows),
+                foreign=len(foreign),
+            )
+        )
+        self.update_buttons()
+
+    def version_chosen(self) -> None:
+        if self.versions.selectedIndexes():
+            self.backups.blockSignals(True)
+            self.backups.clearSelection()
+            self.backups.blockSignals(False)
+            self.file_source = None
+        self.update_buttons()
+
+    def backup_chosen(self) -> None:
+        if self.backups.selectedIndexes():
+            self.versions.blockSignals(True)
+            self.versions.clearSelection()
+            self.versions.blockSignals(False)
+            self.file_source = None
+        self.update_buttons()
+
+    def selected(self) -> tuple[str, str, str] | None:
+        if self.file_source is not None:
+            return ("file", self.file_source, self.file_source)
+        rows = {index.row() for index in self.versions.selectedIndexes()}
+        if len(rows) == 1:
+            row = rows.pop()
+            if 0 <= row < len(self.version_rows):
+                value = str(self.version_rows[row]["sha"])
+                return ("version", value, _short(value))
+        rows = {index.row() for index in self.backups.selectedIndexes()}
+        if len(rows) == 1:
+            row = rows.pop()
+            if 0 <= row < len(self.backup_rows):
+                value = str(self.backup_rows[row]["name"])
+                return ("backup", value, value)
+        return None
+
+    def choose_file(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self,
+            tr("Restore from a file"),
+            "",
+            tr("KeePass databases (*.kdbx)"),
+        )
+        if not path:
+            return
+        self.versions.clearSelection()
+        self.backups.clearSelection()
+        self.file_source = path
+        self.message.setText(tr("Selected file: {path}").format(path=path))
+        self.output.clear()
+        self.update_buttons()
+
+    def preview_selected(self) -> None:
+        selected = self.selected()
+        if selected is None or self.history is None or self.previewing.running:
+            return
+        source, value, _label = selected
+        mode = str(self.mode.currentData())
+        history = self.history
+        self.message.setText(tr("Building the restore preview..."))
+        self.previewing.start(
+            lambda: history.preview_restore(source, value, mode)
+        )
+        self.update_buttons()
+
+    def previewed(self, outcome, error) -> None:
+        self.output.setPlainText(
+            error if error else (outcome.output or tr("Nothing to change."))
+        )
+        self.message.setText(
+            tr("Preview failed.")
+            if error
+            else tr("Preview ready. Nothing has been restored.")
+        )
+        self.update_buttons()
+
+    def confirm_restore(self, source: str, label: str, mode: str) -> bool:
+        """First restore question; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("Restore"),
+            tr(
+                "Restore {label} from {source} using {mode}? The command "
+                "rechecks its inputs and may ask for a safe decision."
+            ).format(label=label, source=source, mode=mode),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def confirm_replace(self) -> bool:
+        """Second confirmation for replacement; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("Replace current content"),
+            tr(
+                "Replacement drops current entries and groups that are not "
+                "present in the selected old version or file. Continue?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def restore_selected(self) -> None:
+        selected = self.selected()
+        if selected is None or self.history is None:
+            return
+        source, value, label = selected
+        mode = str(self.mode.currentData())
+        if not self.confirm_restore(source, label, mode):
+            return
+        if mode == "replace" and not self.confirm_replace():
+            return
+        text = tr(
+            "Restore {label} from {source} using {mode}. Any credential or "
+            "merge question is shown by kp-sync and closing it defers."
+        ).format(label=label, source=source, mode=mode)
+        dialog = self.history.restore_dialog(source, value, mode, text, self)
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            self.load()
+
+        dialog.finished.connect(closed)
+        dialog.show()
+        dialog.start()
+
+    def update_buttons(self) -> None:
+        busy = self.reading.running or self.previewing.running
+        self.read_button.setEnabled(self.history is not None and not busy)
+        usable = (
+            self.history is not None
+            and not busy
+            and self.selected() is not None
+        )
+        self.preview.setEnabled(usable)
+        self.restore.setEnabled(usable)
+        self.from_file.setEnabled(self.history is not None and not busy)
+
+
 class PasswordPage(Page):
     title = "Password"
 
@@ -1418,6 +1717,7 @@ class MainWindow(QMainWindow):
         self.password = PasswordPage()
         self.sessions = SessionsPage(wizards)
         self.doctor = DoctorPage(wizards)
+        self.history = HistoryPage(wizards)
         self.daemon_page = DaemonPage(wizards)
         self._forget = forget
         self.wizards = wizards
@@ -1428,6 +1728,7 @@ class MainWindow(QMainWindow):
             self.status_page,
             CopiesPage(),
             self.machines,
+            self.history,
             self.drives,
             self.sessions,
             self.daemon_page,
@@ -1767,6 +2068,7 @@ class MainWindow(QMainWindow):
             list(self.dialogs)
             + list(self.sessions.dialogs)
             + list(self.doctor.dialogs)
+            + list(self.history.dialogs)
         )
 
     def busy_dialog(self):
