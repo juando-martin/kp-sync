@@ -648,6 +648,26 @@ def new_database_plan(answers) -> str:
     return folder + "\n\n" + outcome.output
 
 
+def join_database_plan(answers: NewDatabase) -> str:
+    """Preview `setup` for a database that already exists elsewhere."""
+    if profile_exists(answers.profile):
+        raise CommandError(f"profile {answers.profile!r} exists already")
+    outcome = run_kp_sync(*answers.setup_arguments(dry_run=True))
+    if not outcome.ok:
+        raise CommandError(outcome.output or "kp-sync setup refused")
+    return outcome.output
+
+
+def join_database_apply(answers: NewDatabase) -> Outcome:
+    """Set up this machine to join the existing database."""
+    if profile_exists(answers.profile):
+        raise CommandError(f"profile {answers.profile!r} exists already")
+    outcome = run_kp_sync(*answers.setup_arguments(dry_run=False))
+    if not outcome.ok:
+        raise CommandError(outcome.output or "kp-sync setup failed")
+    return outcome
+
+
 def new_database_apply(answers, saved, *, cleanup=True) -> tuple[bool, str]:
     """Place it, ``setup --yes``, then ``history --record-database``."""
     lines = place_database(answers, Path(saved))
@@ -831,3 +851,41 @@ def keepassxc_disconnect(config, *, runner=None) -> Outcome:
     if not outcome.ok:
         raise CommandError(outcome.output or "keepassxc-disconnect failed")
     return outcome
+
+
+def profiles(*, home: Path | None = None) -> list[str]:
+    """Profile files available in ``~/.config/kp-sync``."""
+    from kp_sync.config import _PROFILE_RE
+
+    base = (home or Path.home()) / ".config" / "kp-sync"
+    return sorted(
+        path.stem
+        for path in base.glob("*.toml")
+        if _PROFILE_RE.fullmatch(path.stem)
+    )
+
+
+def open_profile(
+    profile: str, *, popen=subprocess.Popen, environment=None
+) -> None:
+    """Start another profile's GUI detached, in this installation."""
+    from kp_sync.config import _PROFILE_RE
+
+    if not _PROFILE_RE.fullmatch(profile):
+        raise CommandError(f"invalid profile name {profile!r}")
+    try:
+        popen(
+            argv_for_profile(profile, "gui"),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            env=environment,
+        )
+    except OSError as exc:
+        raise CommandError(f"cannot start profile {profile}: {exc}") from exc
+
+
+def argv_for_profile(profile: str, *arguments: str) -> list[str]:
+    """This installation's kp-sync for a selected profile."""
+    return [sys.executable, "-m", "kp_sync", "--profile", profile, *arguments]

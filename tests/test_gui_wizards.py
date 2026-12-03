@@ -1633,6 +1633,159 @@ class SettingsPageTest(QtCase):
         self.assertFalse(page.save.isEnabled())
 
 
+class ProfileCommandsTest(Base):
+    def setUp(self):
+        super().setUp()
+        profiles = self.home / ".config" / "kp-sync"
+        profiles.mkdir(parents=True, exist_ok=True)
+        for name in ("work.toml", "lab.toml", "config.toml"):
+            (profiles / name).write_text("")
+
+    def test_profiles_are_names_and_start_detached_without_a_shell(self):
+        self.assertTrue(
+            {"config", "lab", "work"}.issubset(
+                commands.profiles(home=self.home)
+            )
+        )
+        calls = []
+
+        def popen(argv, **kwargs):
+            calls.append((argv, kwargs))
+
+        commands.open_profile("lab", popen=popen, environment={"X": "Y"})
+        self.assertEqual(calls[0][0][-3:], ["--profile", "lab", "gui"])
+        self.assertTrue(calls[0][1]["start_new_session"])
+        self.assertNotIn("shell", calls[0][1])
+        self.assertIs(calls[0][1]["stdin"], subprocess.DEVNULL)
+        self.assertEqual(calls[0][1]["env"], {"X": "Y"})
+        with self.assertRaisesRegex(CommandError, "invalid profile"):
+            commands.open_profile("-bad", popen=popen)
+
+    def test_join_previews_and_applies_without_creating_a_database(self):
+        from kp_sync.gui.commands import NewDatabase
+
+        answers = NewDatabase(
+            profile="work",
+            remote="Drive:kp",
+            key_file="~/key.keyx",
+            drive_dir="kp",
+            desktop=False,
+        )
+        calls = []
+
+        def run(*args):
+            calls.append(args)
+            return Outcome(0, "planned")
+
+        with (
+            patch.object(commands, "profile_exists", return_value=False),
+            patch.object(commands, "run_kp_sync", side_effect=run),
+        ):
+            self.assertEqual(commands.join_database_plan(answers), "planned")
+            self.assertEqual(
+                commands.join_database_apply(answers).output, "planned"
+            )
+        self.assertIn("--dry-run", calls[0])
+        self.assertIn("--yes", calls[1])
+        self.assertIn("--no-desktop", calls[0])
+        self.assertNotIn("history", calls[0])
+        self.assertNotIn("KeePassXC", " ".join(calls[0]))
+
+    def test_join_refuses_an_existing_profile_before_setup(self):
+        with patch.object(commands, "profile_exists", return_value=True):
+            with self.assertRaisesRegex(CommandError, "exists already"):
+                commands.join_database_plan(
+                    commands.NewDatabase(
+                        profile="work",
+                        remote="Drive:kp",
+                        key_file="~/key.keyx",
+                        drive_dir="kp",
+                    )
+                )
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class JoinDatabaseDialogTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def dialog(self):
+        from kp_sync.gui.wizards import JoinDatabaseDialog
+
+        self.plans = []
+        self.applies = []
+        release = threading.Event()
+        release.set()
+
+        def plan(answers):
+            self.plans.append(answers)
+            return "write profile\ninstall units\nfirst sync"
+
+        def apply(answers):
+            self.applies.append(answers)
+            release.wait(5)
+            return Outcome(0, "INFO: joined\n")
+
+        dialog = JoinDatabaseDialog(plan, apply)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.profile.setText("work")
+        dialog.remote.setText("Drive:kp")
+        dialog.key_file.setText("~/key.keyx")
+        self.wait_for(lambda: dialog.preview.isEnabled())
+        return dialog, release
+
+    def test_preview_is_required_and_apply_defaults_to_no(self):
+        dialog, _release = self.dialog()
+        self.assertFalse(dialog.apply_button.isEnabled())
+        with patch.object(dialog, "confirm", return_value=True):
+            dialog.confirm_and_apply()
+        self.assertEqual(self.applies, [])
+        dialog.preview.click()
+        self.wait_for(lambda: dialog.apply_button.isEnabled())
+        self.assertEqual(len(self.plans), 1)
+        self.assertFalse(self.plans[0].desktop)
+        with patch.object(dialog, "confirm", return_value=False):
+            dialog.apply_button.click()
+        self.assertEqual(self.applies, [])
+        with patch.object(dialog, "confirm", return_value=True):
+            dialog.apply_button.click()
+        self.wait_for(lambda: self.applies)
+        self.wait_for(lambda: "joined" in dialog.output.toPlainText())
+
+    def test_apply_cannot_close_in_flight(self):
+        dialog, release = self.dialog()
+        release.clear()
+        dialog.preview.click()
+        self.wait_for(lambda: dialog.apply_button.isEnabled())
+        with patch.object(dialog, "confirm", return_value=True):
+            dialog.apply_button.click()
+        self.wait_for(lambda: self.applies)
+        self.assertFalse(dialog.close_button.isEnabled())
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        release.set()
+        self.wait_for(lambda: dialog.close_button.isEnabled())
+
+    def test_confirmation_defaults_to_no(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+
+        dialog, _release = self.dialog()
+        seen = []
+
+        def answer():
+            box = QApplication.activeModalWidget()
+            if box is None:
+                QTimer.singleShot(20, answer)
+                return
+            seen.append(box.defaultButton().text())
+            box.defaultButton().click()
+
+        QTimer.singleShot(20, answer)
+        self.assertFalse(dialog.confirm())
+        self.assertIn("No", seen[0])
+
+
 RECORDS = {
     "candidates": [
         {
@@ -2515,6 +2668,68 @@ class WizardScreenshotTest(QtCase):
         wizard.grab().save(str(directory / "wizard-drive-4-done.png"))
         retire = RetireDialogTest.dialog(case)
         retire.grab().save(str(directory / "retire-preview.png"))
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class ProfileWindowTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def window(self):
+        import tempfile
+        from pathlib import Path
+
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QDialog
+
+        from kp_sync.gui import model
+        from kp_sync.gui.app import MainWindow
+        from tests.test_gui_app import status
+
+        test = self
+
+        class Wizards:
+            def profile_names(self):
+                return ["lab", "work"]
+
+            def open_profile(self, profile):
+                test.opened = profile
+
+            def join_database_dialog(self, parent=None):
+                return QDialog(parent)
+
+        self.opened = None
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        window = MainWindow(
+            lambda: model.Snapshot(status(), False),
+            profile="work",
+            settings=QSettings(
+                str(Path(temp.name) / "gui.ini"), QSettings.Format.IniFormat
+            ),
+            wizards=Wizards(),
+        )
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window._shutdown)
+        return window
+
+    def test_profile_menu_starts_the_selected_profile(self):
+        window = self.window()
+        window.fill_profiles()
+        actions = window.profile_menu.actions()
+        self.assertEqual(
+            [action.text() for action in actions], ["lab", "work"]
+        )
+        self.assertTrue(actions[1].isChecked())
+        actions[0].trigger()
+        self.assertEqual(self.opened, "lab")
+
+    def test_machines_page_opens_join_without_new_database_flow(self):
+        window = self.window()
+        self.wait_for(lambda: window.machines.join_database.isEnabled())
+        window.machines.join_database.click()
+        self.assertTrue(window.dialogs)
+        window.dialogs[0].reject()
+        self.assertEqual(window.dialogs, [])
 
 
 class AnotherMachineTextTest(unittest.TestCase):

@@ -533,6 +533,15 @@ validation before an atomic replacement. Comments and unknown keys stay;
 .BR [access] " and " [access_owners]
 are not edited. A change restarts an idle daemon only after
 Restart now is chosen (Later is the default).
+The Profile menu starts another named profile with this installation.
+The machines page's
+.B Join existing database...
+previews
+.B "setup HOST \-\-dry\-run"
+and, after a No-default confirmation, runs it with
+.B \-\-yes .
+It installs this profile with desktop entries left alone and never
+opens KeePassXC or creates a database.
 The machines page opens a
 wizard for a new database: KeePassXC creates the database, then the
 wizard runs

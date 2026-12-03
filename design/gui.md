@@ -369,6 +369,22 @@ rewritten. Writes contact no endpoint. Each completed change uses the
 same idle-daemon rule: Restart now is offered with Later as the default,
 and a busy or stopped daemon reads it at its next start.
 
+## Profiles
+
+The **Profile** menu reads `~/.config/kp-sync/*.toml` only when opened.
+Selecting one starts this same Python installation as
+`python -m kp_sync --profile NAME gui` detached with stdio closed; no
+shell is used. The per-profile GUI lock and private socket decide whether
+an already-running window is shown or a new one starts.
+
+**Join existing database...** is next to **New database...** on Machines.
+It requires a profile name, an existing `rclone REMOTE:PATH`, key file,
+drive/history folders and a RAM or persistent hub choice. It previews
+`setup HOST --dry-run` and then applies the same arguments with `--yes`;
+`--no-desktop` keeps KeePassXC desktop entries outside this wizard. It
+never opens KeePassXC, creates or moves a database, and never replaces
+an existing profile. The window cannot close while setup runs.
+
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would

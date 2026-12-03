@@ -62,6 +62,9 @@ hold the details; design decisions live in the `design/` chapters.
 - The Settings page edits validated scalar values, endpoints,
   applications and drive aliases while preserving comments and unknown
   keys; access-owner configuration remains terminal-only.
+- The Profile menu opens another named profile's GUI, and **Join
+  existing database...** previews and applies `setup` without opening
+  KeePassXC or replacing desktop entries.
 - `upgrade --check --json` reports installed/newest versions, extras,
   the decision and every refusal without changing the installation.
 - `cleanup --json` and `repair-history --json` explicitly select their

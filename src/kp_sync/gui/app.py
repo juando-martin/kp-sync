@@ -458,6 +458,9 @@ class MachinesPage(Page):
         self.new_database = QPushButton(tr("New database..."))
         self.new_database.setEnabled(False)
         row.addWidget(self.new_database)
+        self.join_database = QPushButton(tr("Join existing database..."))
+        self.join_database.setEnabled(False)
+        row.addWidget(self.join_database)
         row.addStretch(1)
         self.another = QPushButton(tr("Set up another machine..."))
         row.addWidget(self.another)
@@ -2839,6 +2842,8 @@ class MainWindow(QMainWindow):
         self.wizards = wizards
         self.dialogs: list = []
         self.machines = MachinesPage()
+        self.profile_menu = self.menuBar().addMenu(tr("Profile"))
+        self.profile_menu.aboutToShow.connect(self.fill_profiles)
         self.status_page = StatusPage()
         self.pages: list[Page] = [
             self.status_page,
@@ -2926,6 +2931,7 @@ class MainWindow(QMainWindow):
         self.drives.new_drive.clicked.connect(self.open_drive_wizard)
         self.machines.another.clicked.connect(self.open_another_machine)
         self.machines.new_database.clicked.connect(self.open_new_database)
+        self.machines.join_database.clicked.connect(self.open_join_database)
         self.drives.retire.clicked.connect(
             lambda: self.open_retire(self.drives.selected())
         )
@@ -3019,6 +3025,7 @@ class MainWindow(QMainWindow):
         self.remove_action.setEnabled(idle and bool(self.drives.attached()))
         self.drives.new_drive.setEnabled(self.wizards is not None)
         self.machines.new_database.setEnabled(self.wizards is not None)
+        self.machines.join_database.setEnabled(self.wizards is not None)
         self.drives.retire.setEnabled(
             self.wizards is not None and selected is not None
         )
@@ -3097,6 +3104,50 @@ class MainWindow(QMainWindow):
         if self.wizards is None:
             return
         self._keep(self.wizards.new_database_wizard(self))
+
+    def open_join_database(self) -> None:
+        if self.wizards is None:
+            return
+        dialog = self.wizards.join_database_dialog(self)
+        self._keep(dialog)
+
+    def fill_profiles(self) -> None:
+        self.profile_menu.clear()
+        if self.wizards is None or not hasattr(self.wizards, "profile_names"):
+            self.profile_menu.setEnabled(False)
+            return
+        self.profile_menu.setEnabled(True)
+        try:
+            profiles = self.wizards.profile_names()
+        except Exception as exc:  # shown in Activity, menu remains usable
+            self.activity.add(
+                tr("Cannot list profiles: {error}").format(error=exc)
+            )
+            return
+        for name in profiles:
+            action = self.profile_menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(name == self.profile)
+            action.triggered.connect(
+                lambda _=False, profile=name: self.open_profile(profile)
+            )
+        if not profiles:
+            self.profile_menu.addAction(tr("No profiles found")).setEnabled(
+                False
+            )
+
+    def open_profile(self, profile: str) -> None:
+        try:
+            self.wizards.open_profile(profile)
+        except Exception as exc:
+            self.activity.add(
+                tr("Cannot open profile: {error}").format(error=exc)
+            )
+            self.statusBar().showMessage(
+                tr("Cannot open profile {profile}: {error}").format(
+                    profile=profile, error=exc
+                )
+            )
 
     def open_drive_wizard(self) -> None:
         if self.wizards is None:

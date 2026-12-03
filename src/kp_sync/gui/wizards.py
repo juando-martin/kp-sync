@@ -2015,6 +2015,23 @@ class Wizards:
             parent,
         )
 
+    def join_database_dialog(self, parent=None) -> JoinDatabaseDialog:
+        from kp_sync.gui import commands
+
+        return JoinDatabaseDialog(
+            commands.join_database_plan, commands.join_database_apply, parent
+        )
+
+    def profile_names(self) -> list[str]:
+        from kp_sync.gui import commands
+
+        return commands.profiles()
+
+    def open_profile(self, profile: str) -> None:
+        from kp_sync.gui import commands
+
+        commands.open_profile(profile)
+
     def retire_sessions_dialog(self, parent=None) -> RetireSessionsDialog:
         from kp_sync.gui import commands
 
@@ -2082,3 +2099,166 @@ class AnotherMachineDialog(QDialog):
         from PySide6.QtWidgets import QApplication
 
         QApplication.clipboard().setText(self.view.toPlainText())
+
+
+class JoinDatabaseDialog(QDialog):
+    """Set up a profile for a database that already exists elsewhere."""
+
+    def __init__(self, plan, apply, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Join an existing database"))
+        self._plan = plan
+        self._apply = apply
+        self.applying = False
+        self.ready = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "Create this machine's profile and run its first sync. "
+                    "The database and cloud folder must already exist; "
+                    "KeePassXC is not opened and no database is created."
+                )
+            )
+        )
+        from PySide6.QtWidgets import QFormLayout
+
+        form = QFormLayout()
+        self.profile = QLineEdit()
+        self.remote = QLineEdit()
+        self.remote.setPlaceholderText("GoogleDrive:kp")
+        self.key_file = QLineEdit()
+        self.key_file.setPlaceholderText("~/data/Personal/pass.keyx")
+        self.drive_dir = QLineEdit("kp")
+        self.history_dir = QLineEdit("kp-sync")
+        self.hub = QLineEdit()
+        self.hub.setPlaceholderText(tr("blank: keep the hub in RAM"))
+        self.rclone_config = QLineEdit()
+        self.rclone_config.setPlaceholderText(tr("rclone's own (optional)"))
+        for label, field in (
+            (tr("Profile name"), self.profile),
+            (tr("Existing cloud folder"), self.remote),
+            (tr("Key file"), self.key_file),
+            (tr("Persistent hub (.kdbx, optional)"), self.hub),
+            (tr("Folder on key drives"), self.drive_dir),
+            (tr("History folder"), self.history_dir),
+            (tr("rclone configuration"), self.rclone_config),
+        ):
+            field.setAccessibleName(label)
+            field.textChanged.connect(self.changed)
+            form.addRow(label, field)
+        layout.addLayout(form)
+        self.output = _text()
+        self.output.setAccessibleName(tr("Join setup plan"))
+        layout.addWidget(self.output)
+        buttons = QDialogButtonBox()
+        self.preview = buttons.addButton(
+            tr("Preview"), QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self.preview.clicked.connect(self.preview_now)
+        self.apply_button = buttons.addButton(
+            tr("Set up"), QDialogButtonBox.ButtonRole.AcceptRole
+        )
+        self.apply_button.setAutoDefault(False)
+        self.apply_button.clicked.connect(self.confirm_and_apply)
+        self.close_button = buttons.addButton(
+            QDialogButtonBox.StandardButton.Cancel
+        )
+        self.close_button.setDefault(True)
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(buttons)
+        self.planning = Task(self)
+        self.planning.done.connect(self.previewed)
+        self.acting = Task(self)
+        self.acting.done.connect(self.applied)
+        self.changed()
+        self.resize(720, 620)
+
+    def answers(self):
+        from kp_sync.gui.commands import NewDatabase
+
+        return NewDatabase(
+            profile=self.profile.text().strip(),
+            remote=self.remote.text().strip(),
+            key_file=self.key_file.text().strip(),
+            drive_dir=self.drive_dir.text().strip(),
+            history_dir=self.history_dir.text().strip(),
+            hub=self.hub.text().strip() or None,
+            rclone_config=self.rclone_config.text().strip() or None,
+            desktop=False,
+        )
+
+    def changed(self) -> None:
+        self.ready = False
+        self.output.clear()
+        self.preview.setEnabled(
+            not self.applying
+            and bool(self.profile.text().strip())
+            and bool(self.remote.text().strip())
+            and bool(self.key_file.text().strip())
+            and bool(self.drive_dir.text().strip())
+            and bool(self.history_dir.text().strip())
+        )
+        self.apply_button.setEnabled(False)
+
+    def preview_now(self) -> None:
+        if self.applying or self.planning.running:
+            return
+        plan = self._plan
+        answers = self.answers()
+        self.output.setPlainText(tr("Building the setup preview..."))
+        self.planning.start(lambda: plan(answers))
+        self.preview.setEnabled(False)
+
+    def previewed(self, text, error) -> None:
+        self.output.setPlainText(error if error else str(text))
+        self.ready = error is None
+        self.preview.setEnabled(True)
+        self.apply_button.setEnabled(self.ready)
+
+    def confirm(self) -> bool:
+        answer = QMessageBox.question(
+            self,
+            tr("Join an existing database"),
+            tr(
+                "Create this profile, install and start its daemon units, "
+                "and run the first sync? Desktop entries are left alone."
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def confirm_and_apply(self) -> None:
+        if not self.ready or self.applying or not self.confirm():
+            return
+        self.applying = True
+        for widget in (
+            self.preview,
+            self.apply_button,
+            self.close_button,
+            self.profile,
+            self.remote,
+            self.key_file,
+            self.drive_dir,
+            self.history_dir,
+            self.hub,
+            self.rclone_config,
+        ):
+            widget.setEnabled(False)
+        apply = self._apply
+        answers = self.answers()
+        self.output.setPlainText(tr("Setting up the profile..."))
+        self.acting.start(lambda: apply(answers))
+
+    def applied(self, outcome, error) -> None:
+        self.applying = False
+        self.close_button.setEnabled(True)
+        self.output.setPlainText(
+            error if error else (outcome.output or tr("Done."))
+        )
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()

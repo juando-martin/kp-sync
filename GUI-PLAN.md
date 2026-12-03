@@ -263,14 +263,7 @@ the kp-access service and its owners (`service ... access-owner`,
 are to be replaced. `session TARGET` (ad hoc, may need typing) stays in
 the terminal. Work items, in this order; each is one branch.
 
-1. **Profiles.** A **Profile** menu lists `~/.config/kp-sync/*.toml`;
-   choosing one starts `python -m kp_sync --profile NAME gui` detached
-   (new session, stdio `DEVNULL`); its own instance lock handles a
-   second start. **Join an existing database...**: a wizard for this
-   machine with a database that already exists elsewhere (`setup HOST
-   --remote ... --dry-run`, then `--yes`; no KeePassXC step), next to
-   the new database wizard. Renaming waits for PLAN item 4.
-2. **Large-deletion confirmation listing entries:** waits for an owner
+1. **Large-deletion confirmation listing entries:** waits for an owner
    decision (it needs an engine field); not started without one.
 
 ### G6. Packaging and release
