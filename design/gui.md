@@ -245,6 +245,30 @@ held, service inactive) is shown as such, without Stop. Profiles read
 with `--config` have no units: the page says so and offers nothing.
 The access service is left out (to be replaced).
 
+## Doctor page
+
+**Check** runs `doctor --json` in a `Task`; **Also read the history
+stores** adds `--history`. The table is read only, sorted by `error`,
+`warning`, then `ok`, and is never refreshed on the ten-second cached
+snapshot timer because doctor can contact configured stores and system
+services.
+
+Only a check whose exact safe local fix is known gets a **Fix...**
+button. Its dialog shows the complete argv as plain text, defaults to
+No, and cannot close while the command runs. The result is shown and the
+check is read again.
+
+| Doctor check | Local fix shown | Other cases |
+|---|---|---|
+| `unit:*`, except `unit-enabled:*` | `service install daemon` | A unit can also be repaired by the terminal; no desktop entries are added |
+| `unit-enabled:*` | `service enable daemon` | The fix enables configured triggers without starting them |
+| `udevmon:*` | none | `drive-setup` needs an owner-selected mounted drive and name, so use the Drives page |
+| all other checks | none | Keys, pairing, encryption, pending state and overrides need their own investigation or owner choice |
+
+`completion install` is another safe local command, but no current
+doctor check identifies a missing completion file, so no Doctor-page
+button is offered for it.
+
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would

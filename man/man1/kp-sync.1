@@ -483,7 +483,17 @@ whether the daemon runs and its journal messages, and runs
 .B service start|stop|restart daemon
 and
 .B service enable|disable daemon \-\-now
-(asking before stopping). The window never starts a daemon by itself.
+(asking before stopping). The Doctor page runs
+.B doctor \-\-json
+only on
+.BR Check ;
+an opt-in box adds
+.BR \-\-history .
+Errors and warnings come first. A
+.B Fix...
+button appears only for a safe local unit repair, and shows the exact
+command in a No-default dialog that cannot close while it runs. The
+window never starts a daemon by itself.
 The machines page opens a
 wizard for a new database: KeePassXC creates the database, then the
 wizard runs

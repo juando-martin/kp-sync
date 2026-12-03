@@ -263,20 +263,7 @@ the kp-access service and its owners (`service ... access-owner`,
 are to be replaced. `session TARGET` (ad hoc, may need typing) stays in
 the terminal. Work items, in this order; each is one branch.
 
-1. **Doctor page.** **Check** runs `doctor --json`; a **Also read the
-   history stores** box adds `--history` (contacts the cloud and
-   drives; off by default). Table: check, level, message; errors first.
-   Fixes: a per-check button only where the fix is a local kp-sync
-   command the user could run (`service install daemon` for missing or
-   stale units, `completion install`, `drive-setup` for the udevmon
-   check), each confirmed with the exact command shown. Write the
-   check-to-fix table into the GUI chapter first; checks are named in
-   `integration.doctor` (`host`, `integrations`, `pending-state`,
-   `rclone`, `udevmon`, `key-file`, `keyring-possession`,
-   `socket-protocol`, `encrypted-hub`, `encrypted-swap`,
-   `autostart-entry`, `desktop-override`, `keepassxc-reload`). Checks
-   with no safe fix show their message only.
-2. **History and restore.** A History page with **Read history**
+1. **History and restore.** A History page with **Read history**
    (`history --json`; contacts stores): versions (time, host, short
    hash, parents; a simple lane drawing of the DAG, newest on top) and
    the runtime backups. Selecting a version or a backup offers
@@ -291,28 +278,28 @@ the terminal. Work items, in this order; each is one branch.
    between versions need PLAN item 2 (`kp-sync diff --json`, masked):
    ask the owner to schedule PLAN 2 before this item, or ship the page
    without a diff column and add it when PLAN 2 lands.
-3. **Maintenance.** `cleanup` and `repair-history` previews first need
+2. **Maintenance.** `cleanup` and `repair-history` previews first need
    `--json` (CLI change: the preview's items, store, sizes, and why
    each is obsolete or missing; document in the commands chapter).
    The page shows the preview per scope (each store, `--runtime`);
    **Apply** needs a ticked, unticked-by-default box "Other machines'
    kp-sync is paused" when the preview says shared writers matter
    (`--confirm-writers-paused`), then a No-default confirmation.
-4. **Upgrade.** `upgrade --check` needs `--json` (current version,
+3. **Upgrade.** `upgrade --check` needs `--json` (current version,
    newest, the refusal reasons; CLI change). The page shows them;
    **Upgrade...** is enabled only with no refusals, asks (No default;
    this is a production deployment: units refreshed, daemon
    restarted), runs `upgrade --yes`, then offers to restart the window
    (the running process still has the old code). Never `--sha256`
    guessing; an optional field takes one from the user.
-5. **Services and debug.** The Daemon page gains **Install units** /
+4. **Services and debug.** The Daemon page gains **Install units** /
    **Remove units** (`service install|uninstall daemon`, without
    `--desktop`; the desktop entries are a separate, explained box
    because they replace KeePassXC's entries). **Sync now with
    details** sends the daemon `sync` with `"debug": true` and shows
    the DEBUG lines it streams back (as `kp-sync --debug sync` prints
    them) in a closable window.
-6. **Credentials.** The Password page adds KeePassXC pairing: state
+5. **Credentials.** The Password page adds KeePassXC pairing: state
    (paired or not, from the pairing metadata under
    `$XDG_STATE_HOME/kp-sync/`, never a secret), **Test lookup** (needs
    a CLI or in-process entry point that pairs if needed and reports
@@ -321,7 +308,7 @@ the terminal. Work items, in this order; each is one branch.
    never display or cache the password itself), **Disconnect**
    (`keepassxc-disconnect`, confirmed). Shown only with
    `[credentials.keepassxc]` configured.
-7. **Settings.** One form per configuration section with scalar keys
+6. **Settings.** One form per configuration section with scalar keys
    (`ui`, `credentials.cache_timeout`, `daemon`, `sync`, `launch`,
    `verify`, `merge`, `backups`, `baseline`, `drives`, `sessions`),
    field types and allowed values from `config.py`'s tables, unknown
@@ -330,14 +317,14 @@ the terminal. Work items, in this order; each is one branch.
    dialogs after the scalar forms. Never `[access]` or
    `[access_owners]`. The key file is a path chooser; nothing secret
    is stored in a profile.
-8. **Profiles.** A **Profile** menu lists `~/.config/kp-sync/*.toml`;
+7. **Profiles.** A **Profile** menu lists `~/.config/kp-sync/*.toml`;
    choosing one starts `python -m kp_sync --profile NAME gui` detached
    (new session, stdio `DEVNULL`); its own instance lock handles a
    second start. **Join an existing database...**: a wizard for this
    machine with a database that already exists elsewhere (`setup HOST
    --remote ... --dry-run`, then `--yes`; no KeePassXC step), next to
    the new database wizard. Renaming waits for PLAN item 4.
-9. **Large-deletion confirmation listing entries:** waits for an owner
+8. **Large-deletion confirmation listing entries:** waits for an owner
    decision (it needs an engine field); not started without one.
 
 ### G6. Packaging and release

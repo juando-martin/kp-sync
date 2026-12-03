@@ -287,6 +287,35 @@ def retire_session(config, identity: str, *, runner=None) -> Outcome:
     )
 
 
+def doctor(config, *, history=False, runner=None) -> dict:
+    """``doctor --json``: diagnostics, optionally reading stores."""
+    arguments = ["doctor", "--json"]
+    if history:
+        arguments.append("--history")
+    outcome = run(config, *arguments, **_runner(runner))
+    return _json(outcome, "doctor", accept=(0, 1))
+
+
+def doctor_fix_arguments(name: str) -> list[str] | None:
+    """The exact local command for a doctor check, when it is known."""
+    if name.startswith("unit-enabled:"):
+        return ["service", "enable", "daemon"]
+    if name.startswith("unit:"):
+        return ["service", "install", "daemon"]
+    return None
+
+
+def doctor_fix(config, name: str, *, runner=None) -> Outcome:
+    """Run one known, local doctor fix."""
+    arguments = doctor_fix_arguments(name)
+    if arguments is None:
+        raise CommandError(f"no automatic fix is available for {name}")
+    outcome = run(config, *arguments, **_runner(runner))
+    if not outcome.ok:
+        raise CommandError(outcome.output or f"kp-sync {arguments[0]} failed")
+    return outcome
+
+
 # New database (the window's "New database" wizard).
 
 

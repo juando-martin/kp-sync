@@ -725,6 +725,78 @@ class SessionSelfTestDialog(QDialog):
         super().reject()
 
 
+class DoctorFixDialog(QDialog):
+    """One exact local doctor fix, confirmed and applied in a Task."""
+
+    def __init__(self, check: dict, command: str, apply, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Fix a doctor check"))
+        self._apply = apply
+        self.applying = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "Run this command to repair the check? No other "
+                    "command or configuration is changed."
+                )
+            )
+        )
+        self.check = _text()
+        self.check.setPlainText(
+            f"{check.get('name', '?')}: {check.get('message', '')}"
+        )
+        self.check.setAccessibleName(tr("Doctor check"))
+        self.check.setMaximumHeight(100)
+        layout.addWidget(self.check)
+        self.command = _text()
+        self.command.setPlainText(command)
+        self.command.setAccessibleName(tr("Command to run"))
+        self.command.setMaximumHeight(80)
+        layout.addWidget(self.command)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        self.buttons = QDialogButtonBox()
+        self.apply = self.buttons.addButton(
+            tr("Fix"), QDialogButtonBox.ButtonRole.DestructiveRole
+        )
+        self.apply.setAutoDefault(False)
+        self.apply.clicked.connect(self.apply_now)
+        self.close_button = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Cancel
+        )
+        self.close_button.setDefault(True)
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.applied)
+        self.resize(680, 360)
+
+    def apply_now(self) -> None:
+        if self.applying:
+            return
+        self.applying = True
+        self.apply.setEnabled(False)
+        self.close_button.setEnabled(False)
+        self.message.setText(tr("Repairing..."))
+        apply = self._apply
+        self.task.start(apply)
+
+    def applied(self, outcome, error) -> None:
+        self.applying = False
+        self.close_button.setEnabled(True)
+        self.message.setText(
+            error
+            if error
+            else (outcome.output or tr("The command succeeded."))
+        )
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class NewProfilePage(QWizardPage):
     """Profile name, cloud folder, folders, key file and hub."""
 
@@ -1340,6 +1412,27 @@ class Wizards:
         from kp_sync.gui import commands
 
         return commands.daemon_log(self.config)
+
+    def doctor_report(self, history=False):
+        from kp_sync.gui import commands
+
+        return commands.doctor(self.config, history=history)
+
+    def doctor_fix_dialog(self, check: dict, parent=None):
+        import shlex
+
+        from kp_sync.gui import commands
+        from kp_sync.gui.commands import doctor_fix_arguments
+
+        name = str(check.get("name", ""))
+        arguments = doctor_fix_arguments(name)
+        if arguments is None:
+            raise CommandError(f"no automatic fix is available for {name}")
+        command = shlex.join(commands.argv(self.config, *arguments))
+        config = self.config
+        return DoctorFixDialog(
+            check, command, lambda: commands.doctor_fix(config, name), parent
+        )
 
     def session_defaults(self) -> dict:
         settings = self.current_config().sessions

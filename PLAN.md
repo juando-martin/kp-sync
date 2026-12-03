@@ -362,6 +362,8 @@ join this list as one line and wait their turn.
     module, run them offscreen and report the tested extras. The window
     is documented as a preview in CHANGES, the man page, README and
     the examples; the CLI remains the reference for missing features.
+    G5.1 adds an on-demand Doctor page with opt-in history reads, an
+    errors-first table and confirmed safe unit repairs only.
 
 24. **Release tool: an idle daemon exit is not a test failure.**
     Approved and implemented 2026-12-02, not released

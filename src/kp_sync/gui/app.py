@@ -918,6 +918,134 @@ class SessionsPage(Page):
         self.load()
 
 
+class DoctorPage(Page):
+    """On-demand diagnostics and confirmed local repairs."""
+
+    title = "Doctor"
+
+    def __init__(self, doctor=None):
+        super().__init__()
+        self.doctor = doctor
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "Run the same diagnostics as kp-sync doctor. Nothing "
+                    "is contacted by this page until Check is pressed; "
+                    "reading the shared history stores is a separate opt-in."
+                )
+            )
+        )
+        row = QHBoxLayout()
+        self.history = QCheckBox(tr("Also read the history stores"))
+        row.addWidget(self.history)
+        row.addStretch(1)
+        self.check = QPushButton(tr("Check"))
+        self.check.clicked.connect(self.run)
+        row.addWidget(self.check)
+        self.layout_.addLayout(row)
+        self.table = Table(
+            [tr("Check"), tr("Level"), tr("Message"), tr("Fix")]
+        )
+        self.table.setAccessibleName(tr("Doctor checks"))
+        self.layout_.addWidget(self.table, 1)
+        self.message = _plain("")
+        self.layout_.addWidget(self.message)
+        self.rows: list[dict] = []
+        self.dialogs: list = []
+        self.reading = Task(self)
+        self.reading.done.connect(self.filled)
+        self.update_buttons()
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        pass
+
+    def run(self) -> None:
+        if self.doctor is None or self.reading.running:
+            return
+        doctor = self.doctor
+        history = self.history.isChecked()
+        self.message.setText(tr("Checking..."))
+        self.reading.start(lambda: doctor.doctor_report(history))
+        self.update_buttons()
+
+    def filled(self, report, error) -> None:
+        self.rows = []
+        self.table.setRowCount(0)
+        if error:
+            self.message.setText(error)
+            self.update_buttons()
+            return
+        order = {"error": 0, "warning": 1, "ok": 2}
+        self.rows = sorted(
+            (
+                dict(check)
+                for check in report.get("checks") or ()
+                if isinstance(check, dict)
+            ),
+            key=lambda check: (
+                order.get(str(check.get("level")), 3),
+                str(check.get("name", "")),
+            ),
+        )
+        self.table.fill(
+            [
+                (
+                    [
+                        check.get("name", "?"),
+                        check.get("level", "error"),
+                        check.get("message", ""),
+                        "",
+                    ],
+                    str(check.get("message", "")),
+                )
+                for check in self.rows
+            ]
+        )
+        for index, check in enumerate(self.rows):
+            if check.get("level") == "ok":
+                continue
+            arguments = None
+            if self.doctor is not None:
+                from kp_sync.gui.commands import doctor_fix_arguments
+
+                arguments = doctor_fix_arguments(str(check.get("name", "")))
+            if arguments is None:
+                continue
+            fix = QPushButton(tr("Fix..."))
+            fix.clicked.connect(
+                lambda _=False, row=dict(check): self.open_fix(row)
+            )
+            self.table.setCellWidget(index, 3, fix)
+        self.message.setText(
+            tr("All checks passed.")
+            if report.get("ok")
+            else tr("Some checks need attention.")
+        )
+        self.update_buttons()
+
+    def open_fix(self, check: dict) -> None:
+        if self.doctor is None:
+            return
+        dialog = self.doctor.doctor_fix_dialog(check, self)
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            self.run()
+
+        dialog.finished.connect(closed)
+        dialog.show()
+
+    def update_buttons(self) -> None:
+        self.check.setEnabled(
+            self.doctor is not None and not self.reading.running
+        )
+        self.history.setEnabled(
+            self.doctor is not None and not self.reading.running
+        )
+
+
 class PasswordPage(Page):
     title = "Password"
 
@@ -1289,6 +1417,7 @@ class MainWindow(QMainWindow):
         self.drives = DrivesPage()
         self.password = PasswordPage()
         self.sessions = SessionsPage(wizards)
+        self.doctor = DoctorPage(wizards)
         self.daemon_page = DaemonPage(wizards)
         self._forget = forget
         self.wizards = wizards
@@ -1302,6 +1431,7 @@ class MainWindow(QMainWindow):
             self.drives,
             self.sessions,
             self.daemon_page,
+            self.doctor,
             self.decisions,
             self.password,
             self.activity,
@@ -1633,7 +1763,11 @@ class MainWindow(QMainWindow):
         self.settings.sync()
 
     def all_dialogs(self) -> list:
-        return list(self.dialogs) + list(self.sessions.dialogs)
+        return (
+            list(self.dialogs)
+            + list(self.sessions.dialogs)
+            + list(self.doctor.dialogs)
+        )
 
     def busy_dialog(self):
         """A dialog still applying a change; its result must be seen."""

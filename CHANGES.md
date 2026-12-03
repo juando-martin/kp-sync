@@ -41,6 +41,9 @@ hold the details; design decisions live in the `design/` chapters.
 - The window's Daemon page shows whether the daemon runs, starts,
   stops, restarts, turns it off (`service disable daemon --now`) or
   on, and shows its journal messages.
+- The window's Doctor page runs diagnostics only on **Check**, can
+  optionally read history stores, sorts problems first and offers
+  confirmed local repairs for unit installation or enablement.
 - Closing the window ends the GUI; **Keep running in the tray when the
   window is closed** (status page, tray menu) keeps the old behavior.
 - `kp-sync end-session ID` ends a running session now and withdraws its

@@ -321,6 +321,68 @@ class SessionCommandsTest(Base):
             self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
 
 
+class DoctorCommandsTest(Base):
+    def setUp(self):
+        super().setUp()
+        from kp_sync.config import load_config
+
+        profile = self.home / ".config" / "kp-sync" / "t.toml"
+        profile.write_text("")
+        self.config = load_config(None, profile="t", environ=dict(os.environ))
+
+    def test_doctor_json_accepts_a_failed_report_and_history(self):
+        report = {
+            "ok": False,
+            "checks": [
+                {
+                    "name": "unit:socket unit",
+                    "level": "error",
+                    "message": "missing",
+                }
+            ],
+        }
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append((argv, kwargs))
+            return completed(argv, 1, json.dumps(report))
+
+        self.assertEqual(
+            commands.doctor(self.config, history=True, runner=run), report
+        )
+        self.assertEqual(calls[0][0][-3:], ["doctor", "--json", "--history"])
+        self.assertIs(calls[0][1]["stdin"], subprocess.DEVNULL)
+
+    def test_only_known_unit_fixes_get_exact_commands(self):
+        self.assertEqual(
+            commands.doctor_fix_arguments("unit:daemon service"),
+            ["service", "install", "daemon"],
+        )
+        self.assertEqual(
+            commands.doctor_fix_arguments("unit-enabled:kp-sync.socket"),
+            ["service", "enable", "daemon"],
+        )
+        self.assertIsNone(commands.doctor_fix_arguments("udevmon:config"))
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            return completed(argv, 0, "", "INFO: installed\n")
+
+        commands.doctor_fix(self.config, "unit:socket unit", runner=run)
+        self.assertEqual(calls[0][-3:], ["service", "install", "daemon"])
+        with self.assertRaisesRegex(CommandError, "refused"):
+            commands.doctor_fix(
+                self.config,
+                "unit:socket unit",
+                runner=lambda argv, **kwargs: completed(
+                    argv, 1, "", "refused"
+                ),
+            )
+        with self.assertRaisesRegex(CommandError, "no automatic fix"):
+            commands.doctor_fix(self.config, "key-file", runner=run)
+
+
 class FakeSessions:
     def __init__(self, test, data):
         self.test = test
@@ -587,6 +649,104 @@ class SessionsPageTest(QtCase):
         self.assertFalse(page.end.isEnabled())
 
 
+class FakeDoctor:
+    def __init__(self, report):
+        self.report = report
+        self.reads = []
+        self.dialog_checks = []
+
+    def doctor_report(self, history=False):
+        self.reads.append(history)
+        return self.report
+
+    def doctor_fix_dialog(self, check, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        self.dialog_checks.append(check["name"])
+        return QDialog(parent)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class DoctorPageTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def test_on_demand_check_sorts_and_offers_only_known_fixes(self):
+        from kp_sync.gui.app import DoctorPage
+
+        report = {
+            "ok": False,
+            "checks": [
+                {
+                    "name": "host",
+                    "level": "ok",
+                    "message": "identity ok",
+                },
+                {
+                    "name": "unit:daemon service",
+                    "level": "ok",
+                    "message": "installed",
+                },
+                {
+                    "name": "udevmon:config",
+                    "level": "warning",
+                    "message": "no actions",
+                },
+                {
+                    "name": "unit:socket unit",
+                    "level": "error",
+                    "message": "missing",
+                },
+            ],
+        }
+        fake = FakeDoctor(report)
+        page = DoctorPage(fake)
+        self.addCleanup(page.deleteLater)
+        page.show_snapshot(None)
+        self.assertEqual(fake.reads, [])
+        page.history.setChecked(True)
+        page.check.click()
+        self.wait_for(lambda: page.table.rowCount() == 4)
+        self.assertEqual(fake.reads, [True])
+        self.assertEqual(page.table.item(0, 0).text(), "unit:socket unit")
+        self.assertEqual(page.table.item(1, 0).text(), "udevmon:config")
+        self.assertEqual(page.table.item(2, 0).text(), "host")
+        self.assertEqual(page.table.item(3, 0).text(), "unit:daemon service")
+        self.assertIsInstance(
+            page.table.cellWidget(0, 3),
+            __import__(
+                "PySide6.QtWidgets", fromlist=["QPushButton"]
+            ).QPushButton,
+        )
+        self.assertIsNone(page.table.cellWidget(1, 3))
+        self.assertIsNone(page.table.cellWidget(3, 3))
+        page.table.cellWidget(0, 3).click()
+        self.assertEqual(fake.dialog_checks, ["unit:socket unit"])
+        page.dialogs[0].reject()
+        self.assertEqual(page.dialogs, [])
+
+    def test_without_provider_it_stays_read_only(self):
+        from kp_sync.gui.app import DoctorPage
+
+        page = DoctorPage(None)
+        self.addCleanup(page.deleteLater)
+        page.run()
+        self.assertEqual(page.table.rowCount(), 0)
+        self.assertFalse(page.check.isEnabled())
+
+    def test_errors_from_doctor_are_shown(self):
+        from kp_sync.gui.app import DoctorPage
+
+        class Broken(FakeDoctor):
+            def doctor_report(self, history=False):
+                raise CommandError("cannot inspect system")
+
+        page = DoctorPage(Broken({}))
+        self.addCleanup(page.deleteLater)
+        page.run()
+        self.wait_for(lambda: "cannot inspect" in page.message.text())
+        self.assertEqual(page.table.rowCount(), 0)
+
+
 RECORDS = {
     "candidates": [
         {
@@ -834,6 +994,40 @@ class RetireSessionsDialogTest(QtCase):
         QTimer.singleShot(20, answer)
         self.assertFalse(dialog.confirm("session:old:aabbccdd"))
         self.assertIn("No", seen[0])
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class DoctorFixDialogTest(QtCase):
+    wait_for = SessionsPageTest.wait_for
+
+    def test_exact_command_defaults_to_cancel_and_cannot_close_in_flight(self):
+        from kp_sync.gui.wizards import DoctorFixDialog
+
+        release = threading.Event()
+        applied = []
+
+        def apply():
+            applied.append(True)
+            release.wait(5)
+            return Outcome(0, "INFO: repaired\n")
+
+        dialog = DoctorFixDialog(
+            {"name": "unit:socket unit", "message": "missing"},
+            "python -m kp_sync service install daemon",
+            apply,
+        )
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        self.assertTrue(dialog.close_button.isDefault())
+        self.assertFalse(dialog.apply.isDefault())
+        dialog.apply.click()
+        self.wait_for(lambda: applied)
+        self.assertFalse(dialog.close_button.isEnabled())
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        release.set()
+        self.wait_for(lambda: "repaired" in dialog.message.text())
+        self.assertTrue(dialog.close_button.isEnabled())
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
