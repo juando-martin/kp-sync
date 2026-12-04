@@ -834,10 +834,18 @@ class RestoreDialog(QDialog):
     def applied(self, outcome, error) -> None:
         self.applying = False
         self.close_button.setEnabled(True)
+        # Quiet output is not success: the exit status says (as sync).
+        code = None if error else outcome.returncode
+        self.succeeded = code == 0
         self.message.setText(
-            tr("Restore finished.")
-            if not error
-            else tr("Restore could not finish.")
+            {
+                0: tr("Restore finished."),
+                3: tr(
+                    "Restore is waiting for a decision; kp-sync resolve "
+                    "(or the daemon's dialog) continues it."
+                ),
+                4: tr("Restore did not reach every copy; see what it said."),
+            }.get(code, tr("Restore could not finish."))
         )
         self.output.setPlainText(
             error if error else (outcome.output or tr("Done."))
@@ -892,7 +900,21 @@ class MaintenanceApplyDialog(QDialog):
             self.message.setText(tr("Maintenance failed."))
             self.output.setPlainText(error)
             return
-        self.message.setText(tr("Maintenance finished."))
+        # Refusals come back in the report with exit status 1: cleanup's
+        # errors and per-store blockers, repair's blockers.
+        errors = list(report.get("errors") or ()) + list(
+            report.get("blocked") or ()
+        )
+        for entry in (report.get("stores") or {}).values():
+            if isinstance(entry, dict):
+                errors += entry.get("blocked") or ()
+        self.message.setText(
+            tr("Maintenance did not finish: {count} error(s).").format(
+                count=len(errors)
+            )
+            if errors
+            else tr("Maintenance finished.")
+        )
         self.output.setPlainText(json.dumps(report, indent=2, sort_keys=True))
 
     def reject(self):
@@ -930,7 +952,7 @@ class UpgradeDialog(QDialog):
             tr("Restart window"), QDialogButtonBox.ButtonRole.ActionRole
         )
         self.restart.setEnabled(False)
-        self.restart.clicked.connect(self._restart)
+        self.restart.clicked.connect(self.restart_window)
         self.close_button = buttons.addButton(
             QDialogButtonBox.StandardButton.Close
         )
@@ -961,6 +983,23 @@ class UpgradeDialog(QDialog):
             error if error else (outcome.output or tr("Done."))
         )
         self.restart.setEnabled(not error and outcome.returncode == 0)
+
+    def restart_window(self) -> None:
+        """Replace the process, unless another change is still applying:
+        its result must be seen (as when closing the window)."""
+        parent = self.parentWidget()
+        window = parent.window() if parent is not None else None
+        busy = getattr(window, "busy_dialog", None)
+        other = busy() if busy is not None else None
+        if other is not None and other is not self:
+            self.message.setText(
+                tr(
+                    "Another window is still applying a change ({title}); "
+                    "restart when it has finished."
+                ).format(title=other.windowTitle())
+            )
+            return
+        self._restart()
 
     def reject(self):
         if self.applying:
@@ -1749,7 +1788,7 @@ class Wizards:
         config = self.config
         return UpgradeDialog(
             version,
-            lambda: commands.upgrade_apply(config, sha256),
+            lambda: commands.upgrade_apply(config, version, sha256),
             self.restart_window,
             parent,
         )

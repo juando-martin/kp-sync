@@ -33,7 +33,8 @@ class CleanupTest(unittest.TestCase):
             },
         )
         self.cloud = FakeStore(self.root / "cloud")
-        self.cloud.endpoint = SimpleNamespace(name="cloud")
+        # Selected by its configured name; reported under its identity.
+        self.cloud.endpoint = SimpleNamespace(name="main-cloud")
         self.cloud.base_sizes = lambda: {
             path.name: path.stat().st_size
             for path in (self.cloud.root / "bases").iterdir()
@@ -82,13 +83,15 @@ class CleanupTest(unittest.TestCase):
             self.assertEqual(entry["deleted"], [])
         self.assertTrue((self.cloud.root / "bases" / self.orphan).exists())
         result = self.run_cleanup(
-            store_name="cloud", apply=True, writers_paused=True
+            store_name="main-cloud", apply=True, writers_paused=True
         )
         self.assertEqual(result["errors"], [])
         self.assertEqual(result["stores"]["cloud"]["deleted"], [self.orphan])
+        self.assertEqual(result["stores"]["cloud"]["endpoint"], "main-cloud")
+        self.assertIsNone(preview["stores"]["runtime"]["endpoint"])
         self.assertTrue((self.cloud.root / "bases" / "unrelated.txt").exists())
         again = self.run_cleanup(
-            store_name="cloud", apply=True, writers_paused=True
+            store_name="main-cloud", apply=True, writers_paused=True
         )
         self.assertEqual(again["stores"]["cloud"]["candidates"], [])
         self.assertEqual((self.runtime / "state.json").read_bytes(), before)
@@ -121,7 +124,7 @@ class CleanupTest(unittest.TestCase):
                 (self.runtime / marker).unlink()
         PendingStore(self.runtime).save("merge", "needs review")
         report = self.run_cleanup(
-            store_name="cloud", apply=True, writers_paused=True
+            store_name="main-cloud", apply=True, writers_paused=True
         )
         self.assertTrue(report["errors"])
         self.assertTrue((self.cloud.root / "bases" / self.orphan).exists())
@@ -144,7 +147,7 @@ class CleanupTest(unittest.TestCase):
 
         self.cloud.fetch = changing
         report = self.run_cleanup(
-            store_name="cloud", apply=True, writers_paused=True
+            store_name="main-cloud", apply=True, writers_paused=True
         )
         self.assertTrue(report["errors"])
         self.assertTrue((self.cloud.root / "bases" / self.orphan).exists())
@@ -160,7 +163,7 @@ class CleanupTest(unittest.TestCase):
 
         self.cloud.delete_base = fail_second
         report = self.run_cleanup(
-            store_name="cloud", apply=True, writers_paused=True
+            store_name="main-cloud", apply=True, writers_paused=True
         )
         self.assertIn("synthetic delete failure", report["errors"][0])
         self.assertEqual(report["stores"]["cloud"]["deleted"], [self.orphan])
@@ -179,7 +182,7 @@ class CleanupTest(unittest.TestCase):
                 self.assertEqual(main(args), 2)
                 load.assert_not_called()
         with self.assertRaisesRegex(ValueError, "paused"):
-            self.run_cleanup(store_name="cloud", apply=True)
+            self.run_cleanup(store_name="main-cloud", apply=True)
         with self.assertRaisesRegex(ValueError, "explicit"):
             self.run_cleanup(apply=True)
         with self.assertRaisesRegex(ValueError, "no attached"):
@@ -194,7 +197,7 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue((self.runtime / "bases" / self.orphan).exists())
         (self.cloud.root / "state.json").unlink()
         report = self.run_cleanup(
-            store_name="cloud", apply=True, writers_paused=True
+            store_name="main-cloud", apply=True, writers_paused=True
         )
         self.assertIn("store history is absent", report["errors"][0])
         self.assertTrue((self.cloud.root / "bases" / self.orphan).exists())

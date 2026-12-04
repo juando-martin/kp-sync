@@ -431,6 +431,8 @@ class HistoryCommandsTest(Base):
                 "--replace",
             ],
         )
+        # It may wait on a question: no time limit.
+        self.assertIsNone(calls[2][1]["timeout"])
         self.assertTrue(
             all(kwargs["stdin"] is subprocess.DEVNULL for _, kwargs in calls)
         )
@@ -516,6 +518,21 @@ class MaintenanceCommandsTest(Base):
             all(kwargs["stdin"] is subprocess.DEVNULL for _, kwargs in calls)
         )
 
+    def test_an_error_before_the_report_is_shown(self):
+        def run(argv, **kwargs):
+            return completed(argv, 1, "", "ERROR: cannot reach PyPI\n")
+
+        for call in (
+            commands.upgrade_check,
+            commands.cleanup_preview,
+            commands.repair_history_preview,
+        ):
+            with (
+                self.subTest(call=call.__name__),
+                self.assertRaisesRegex(CommandError, "cannot reach PyPI"),
+            ):
+                call(self.config, runner=run)
+
     def test_cleanup_refuses_an_implicit_scope(self):
         with self.assertRaisesRegex(CommandError, "explicit scope"):
             commands.cleanup_apply(self.config, "")
@@ -555,12 +572,14 @@ class UpgradeCommandsTest(Base):
         self.assertEqual(
             commands.upgrade_check(self.config, runner=run), report
         )
-        commands.upgrade_apply(self.config, "a" * 64, runner=run)
+        commands.upgrade_apply(self.config, "0.13.0", "a" * 64, runner=run)
         self.assertEqual(calls[0][0][-3:], ["upgrade", "--check", "--json"])
+        # Exactly the confirmed release, never killed halfway.
         self.assertEqual(
-            calls[1][0][-4:],
-            ["upgrade", "--yes", "--sha256", "a" * 64],
+            calls[1][0][-5:],
+            ["upgrade", "--yes", "0.13.0", "--sha256", "a" * 64],
         )
+        self.assertIsNone(calls[1][1]["timeout"])
         self.assertTrue(
             all(kwargs["stdin"] is subprocess.DEVNULL for _, kwargs in calls)
         )
@@ -1024,6 +1043,25 @@ class HistoryPageTest(QtCase):
         self.assertEqual(fake.previews[0][2], "merge")
         self.assertIn("preview version", page.output.toPlainText())
 
+    def test_a_preview_shown_is_always_the_current_choice(self):
+        page, fake = self.page()
+        page.read_button.click()
+        self.wait_for(lambda: page.versions.rowCount() == 2)
+        page.versions.selectRow(0)
+        page.preview.click()
+        self.wait_for(lambda: "preview version" in page.output.toPlainText())
+        page.versions.selectRow(1)
+        self.assertEqual(page.output.toPlainText(), "")
+        page.preview.click()
+        self.wait_for(lambda: "preview version" in page.output.toPlainText())
+        page.mode.setCurrentIndex(1)
+        self.assertEqual(page.output.toPlainText(), "")
+        # A preview finishing after the choice changed is dropped.
+        page.preview_choice = ("version", "a" * 64, "merge")
+        page.previewed(Outcome(0, "stale preview"), None)
+        self.assertEqual(page.output.toPlainText(), "")
+        self.assertIn("preview again", page.message.text())
+
     def test_file_selection_and_replace_need_both_confirmations(self):
         page, fake = self.page()
         with patch(
@@ -1098,18 +1136,22 @@ class FakeMaintenance:
         self.applies = []
         self.cleanup_report = {
             "apply": False,
+            # The real shape: keyed by identity, with the endpoint name.
             "stores": {
                 "cloud": {
+                    "endpoint": "main-cloud",
                     "candidates": ["a" * 64 + ".kdbx"],
                     "candidate_bytes": 123,
                     "blocked": [],
                 },
                 "runtime": {
+                    "endpoint": None,
                     "candidates": ["b" * 64 + ".kdbx"],
                     "candidate_bytes": 456,
                     "blocked": [],
                 },
                 "blocked": {
+                    "endpoint": "blocked",
                     "candidates": ["c" * 64 + ".kdbx"],
                     "candidate_bytes": 789,
                     "blocked": ["pending decision"],
@@ -1200,15 +1242,23 @@ class MaintenancePageTest(QtCase):
         self.assertEqual(fake.applies, [])
         with patch.object(page, "confirm_cleanup", return_value=True):
             page.cleanup_apply.click()
-        self.assertEqual(fake.applies[0][:2], ("cleanup", "cloud"))
+        self.assertEqual(fake.applies[0][:2], ("cleanup", "main-cloud"))
 
     def test_repair_is_blocked_until_other_writers_are_paused(self):
         page, fake = self.page()
         page.preview_repair()
         self.wait_for(lambda: page.repair.rowCount() == 1)
         self.assertFalse(page.repair_apply.isEnabled())
+        # The cleanup's confirmation is not the repair's.
         page.writers_paused.setChecked(True)
+        self.assertFalse(page.repair_apply.isEnabled())
+        page.repair_paused.setChecked(True)
         self.assertTrue(page.repair_apply.isEnabled())
+        # Choosing a cleanup row leaves the repair's confirmation.
+        page.preview_cleanup()
+        self.wait_for(lambda: page.cleanup.rowCount() == 3)
+        page.cleanup.selectRow(1)
+        self.assertTrue(page.repair_paused.isChecked())
         with patch.object(page, "confirm_repair", return_value=False):
             page.repair_apply.click()
         self.assertEqual(fake.applies, [])
@@ -1674,11 +1724,73 @@ class MaintenanceApplyDialogTest(QtCase):
         release.set()
         self.wait_for(lambda: '"deleted"' in dialog.output.toPlainText())
         self.assertTrue(dialog.close_button.isEnabled())
+        self.assertEqual(dialog.message.text(), "Maintenance finished.")
+
+    def test_refusals_in_the_report_are_not_finished(self):
+        from kp_sync.gui.wizards import MaintenanceApplyDialog
+
+        for report in (
+            {"errors": ["runtime history/recovery changed"], "stores": {}},
+            {"errors": [], "stores": {"cloud": {"blocked": ["pending"]}}},
+            {"blocked": ["unavailable history: cloud"], "stores": {}},
+        ):
+            with self.subTest(report=report):
+                dialog = MaintenanceApplyDialog("Cleanup", "x", lambda: None)
+                self.addCleanup(dialog.deleteLater)
+                dialog.applied(report, None)
+                self.assertIn("did not finish", dialog.message.text())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class RestoreDialogTest(QtCase):
+    def test_the_exit_status_decides_what_it_says(self):
+        from kp_sync.gui.wizards import RestoreDialog
+
+        for code, text in (
+            (0, "Restore finished."),
+            (1, "could not finish"),
+            (3, "waiting for a decision"),
+            (4, "did not reach every copy"),
+        ):
+            with self.subTest(code=code):
+                dialog = RestoreDialog("version", "x", lambda: None)
+                self.addCleanup(dialog.deleteLater)
+                dialog.applied(Outcome(code, ""), None)
+                self.assertIn(text, dialog.message.text())
+                self.assertEqual(dialog.succeeded, code == 0)
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
 class UpgradeDialogTest(QtCase):
     wait_for = SessionsPageTest.wait_for
+
+    def test_restart_waits_for_a_change_still_applying(self):
+        from PySide6.QtWidgets import QDialog, QWidget
+
+        from kp_sync.gui.wizards import UpgradeDialog
+
+        other = QDialog()
+        other.setWindowTitle("Restore version")
+        self.addCleanup(other.deleteLater)
+        busy = [other]
+
+        class Window(QWidget):
+            def busy_dialog(self):
+                return busy[0]
+
+        window = Window()
+        self.addCleanup(window.deleteLater)
+        restarted = []
+        dialog = UpgradeDialog(
+            "0.13.0", lambda: None, lambda: restarted.append(True), window
+        )
+        dialog.applied(Outcome(0, ""), None)
+        dialog.restart.click()
+        self.assertEqual(restarted, [])
+        self.assertIn("Restore version", dialog.message.text())
+        busy[0] = dialog  # only itself, finished: nothing else applies
+        dialog.restart.click()
+        self.assertEqual(restarted, [True])
 
     def test_upgrade_result_enables_restart_and_cannot_close_in_flight(self):
         from kp_sync.gui.wizards import UpgradeDialog
@@ -2666,26 +2778,38 @@ class DaemonCommandsTest(Base):
             )
 
     def test_debug_sync_captures_each_relayed_line(self):
-        class Fake:
-            def request(self, command, **kwargs):
-                self.command = command
-                self.fields = kwargs
-                kwargs["relay"]("DEBUG: first")
-                kwargs["relay"]("DEBUG: second")
-                return {"action": "unchanged"}
+        # The real client over a socket, answered as a daemon does.
+        import socket
 
-        fake = Fake()
+        from kp_sync.daemon.client import Client
+        from kp_sync.daemon.protocol import Connection, validate_request
+
+        a, b = socket.socketpair()
+        server, connection = Connection(a), Connection(b)
+        seen = []
+
+        def serve():
+            seen.append(validate_request(server.receive()))
+            for message in ("DEBUG: first", "DEBUG: second"):
+                server.send({"type": "log", "message": message})
+            server.send({"type": "result", "result": {"action": "unchanged"}})
+            server.close()
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        client = Client(self.config, directory=self.run)
+        with patch.object(client, "connect", return_value=connection):
+            self.assertEqual(
+                commands.debug_sync(self.config, self.run, client=client),
+                {
+                    "result": {"action": "unchanged"},
+                    "lines": ["DEBUG: first", "DEBUG: second"],
+                },
+            )
+        thread.join(5)
         self.assertEqual(
-            commands.debug_sync(self.config, self.run, client=fake),
-            {
-                "result": {"action": "unchanged"},
-                "lines": ["DEBUG: first", "DEBUG: second"],
-            },
-        )
-        self.assertEqual(fake.command, "sync")
-        self.assertEqual(
-            {key: fake.fields[key] for key in ("wait", "ui", "debug")},
-            {"wait": True, "ui": "gui", "debug": True},
+            {key: seen[0][key] for key in ("command", "wait", "ui", "debug")},
+            {"command": "sync", "wait": True, "ui": "gui", "debug": True},
         )
 
     def test_the_journal_of_both_units(self):

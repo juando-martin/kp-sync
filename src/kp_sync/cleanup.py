@@ -108,6 +108,8 @@ def cleanup(
                 scopes.append(("runtime", None))
             for name, store in scopes:
                 entry = {
+                    # What --store selects; the key is the identity.
+                    "endpoint": store.endpoint.name if store else None,
                     "candidates": [],
                     "candidate_bytes": 0,
                     "protected": [],

@@ -281,7 +281,9 @@ its final, so a default upgrade never replaces it with that final.
 `--check` prints the installed and the available version and what would
 refuse the upgrade, and changes nothing. With `--json` it emits one
 report (`installed`, `newest`, `action`, `can_upgrade`, `refusals`,
-`extras`) and exits 1 only for a refusal. `--json` is refused without
+`extras`) and exits 1 for a refusal; an error before the report (PyPI
+unreachable, a lock held) also exits 1, with no JSON and its message on
+stderr. `--json` is refused without
 `--check`. Only `upgrade` contacts PyPI;
 it sends nothing but the requests for its package. Steps:
 
@@ -428,8 +430,10 @@ preview only; refused with `--confirm`): `identity`, `record`,
 `marker`, `shared_stores`, `first_drive_marker`, `blockers` (status 1
 when not empty), `device` (`name`, `udevmon_installed`, `in_drop_in`,
 `change`: the udevmon arguments, or null) and `device_lines`.
-`cleanup` (`apply`, `stores`: per scope `candidates`,
-`candidate_bytes`, `protected`, `deleted`, `blocked`; `errors`) and
+`cleanup` (`apply`, `stores`: per scope, keyed by store identity or
+`runtime`, `endpoint` (the configured name `--store` takes; null for
+`runtime`), `candidates`, `candidate_bytes`, `protected`, `deleted`,
+`blocked`; `errors`) and
 `repair-history` (`apply`, `versions`, `detached_drives`, `blocked`,
 `removed`, `removed_copies`, `stores`) always print JSON.
 

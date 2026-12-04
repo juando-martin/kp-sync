@@ -1100,7 +1100,7 @@ class HistoryPage(Page):
         self.mode = QComboBox()
         self.mode.addItem(tr("Merge into the current database"), "merge")
         self.mode.addItem(tr("Replace current content"), "replace")
-        self.mode.currentIndexChanged.connect(self.update_buttons)
+        self.mode.currentIndexChanged.connect(self.choice_changed)
         row.addWidget(self.mode)
         self.preview = QPushButton(tr("Preview"))
         self.preview.clicked.connect(self.preview_selected)
@@ -1122,6 +1122,7 @@ class HistoryPage(Page):
         self.version_rows: list[dict] = []
         self.backup_rows: list[dict] = []
         self.file_source: str | None = None
+        self.preview_choice: tuple[str, str, str] | None = None
         self.dialogs: list = []
         self.reading = Task(self)
         self.reading.done.connect(self.filled)
@@ -1213,7 +1214,7 @@ class HistoryPage(Page):
             self.backups.clearSelection()
             self.backups.blockSignals(False)
             self.file_source = None
-        self.update_buttons()
+        self.choice_changed()
 
     def backup_chosen(self) -> None:
         if self.backups.selectedIndexes():
@@ -1221,6 +1222,18 @@ class HistoryPage(Page):
             self.versions.clearSelection()
             self.versions.blockSignals(False)
             self.file_source = None
+        self.choice_changed()
+
+    def choice(self) -> tuple[str, str, str] | None:
+        """The source, value and mode Restore would use now."""
+        selected = self.selected()
+        if selected is None:
+            return None
+        return selected[0], selected[1], str(self.mode.currentData())
+
+    def choice_changed(self) -> None:
+        # A preview shown is always the current choice's.
+        self.output.clear()
         self.update_buttons()
 
     def selected(self) -> tuple[str, str, str] | None:
@@ -1263,6 +1276,7 @@ class HistoryPage(Page):
         source, value, _label = selected
         mode = str(self.mode.currentData())
         history = self.history
+        self.preview_choice = (source, value, mode)
         self.message.setText(tr("Building the restore preview..."))
         self.previewing.start(
             lambda: history.preview_restore(source, value, mode)
@@ -1270,6 +1284,13 @@ class HistoryPage(Page):
         self.update_buttons()
 
     def previewed(self, outcome, error) -> None:
+        if self.preview_choice != self.choice():
+            self.output.clear()
+            self.message.setText(
+                tr("The choice changed during the preview; preview again.")
+            )
+            self.update_buttons()
+            return
         self.output.setPlainText(
             error if error else (outcome.output or tr("Nothing to change."))
         )
@@ -1391,6 +1412,7 @@ class MaintenancePage(Page):
         self.writers_paused = QCheckBox(
             tr("Other machines' kp-sync is paused for this operation")
         )
+        self.writers_paused.setAccessibleName(tr("Paused for the cleanup"))
         self.writers_paused.stateChanged.connect(self.update_buttons)
         row.addWidget(self.writers_paused)
         row.addStretch(1)
@@ -1416,6 +1438,13 @@ class MaintenancePage(Page):
         self.repair.setAccessibleName(tr("Versions needing repair"))
         self.layout_.addWidget(self.repair)
         row = QHBoxLayout()
+        # Its own confirmation: one for cleanup must not enable repair.
+        self.repair_paused = QCheckBox(
+            tr("Other machines' kp-sync is paused for this operation")
+        )
+        self.repair_paused.setAccessibleName(tr("Paused for the repair"))
+        self.repair_paused.stateChanged.connect(self.update_buttons)
+        row.addWidget(self.repair_paused)
         row.addStretch(1)
         self.repair_apply = QPushButton(tr("Apply repair..."))
         self.repair_apply.clicked.connect(self.apply_repair)
@@ -1519,7 +1548,7 @@ class MaintenancePage(Page):
                 for sha, item in sorted(versions.items())
             ]
         )
-        self.writers_paused.setChecked(False)
+        self.repair_paused.setChecked(False)
         self.message.setText(
             tr(
                 "{versions} version(s) need attention; "
@@ -1584,10 +1613,19 @@ class MaintenancePage(Page):
         ):
             return
         scope, item = selected
+        # Rows are keyed by identity; --store takes the configured name.
+        target = "runtime" if scope == "runtime" else item.get("endpoint")
+        if not target:
+            self.message.setText(
+                tr("{scope} has no configured endpoint name.").format(
+                    scope=scope
+                )
+            )
+            return
         label = tr("Apply cleanup to {scope} ({count} candidate(s)).").format(
             scope=scope, count=len(item.get("candidates") or ())
         )
-        dialog = self.maintenance.cleanup_apply_dialog(scope, label, self)
+        dialog = self.maintenance.cleanup_apply_dialog(target, label, self)
         self._show_apply(dialog, self.preview_cleanup)
 
     def apply_repair(self) -> None:
@@ -1639,7 +1677,7 @@ class MaintenancePage(Page):
             and not busy
             and bool(repair.get("versions"))
             and not repair.get("blocked")
-            and self.writers_paused.isChecked()
+            and self.repair_paused.isChecked()
         )
 
 

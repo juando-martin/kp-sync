@@ -90,9 +90,13 @@ def _json(outcome: Outcome, what: str, *, accept=(0,)) -> dict:
     try:
         data = json.loads(outcome.stdout)
     except ValueError as exc:
-        raise CommandError(f"{what} gave no readable answer") from exc
+        # An error before the report (exit 1 as for a refusal) is on
+        # stderr: show it rather than hide it.
+        raise CommandError(
+            outcome.output or f"{what} gave no readable answer"
+        ) from exc
     if not isinstance(data, dict):
-        raise CommandError(f"{what} gave no readable answer")
+        raise CommandError(outcome.output or f"{what} gave no readable answer")
     return data
 
 
@@ -336,9 +340,15 @@ def restore_preview(
 def restore(
     config, source: str, value: str, mode: str = "merge", *, runner=None
 ) -> Outcome:
-    """Restore through the daemon's GUI interaction path."""
+    """Restore through the daemon's GUI interaction path.
+
+    No time limit: a restore may wait on the user's answer, and killing
+    the client would not stop the daemon's run.
+    """
     arguments = _restore_arguments(source, value, mode)
-    return run(config, "--ui", "gui", *arguments, **_runner(runner))
+    return run(
+        config, "--ui", "gui", *arguments, timeout=None, **_runner(runner)
+    )
 
 
 def _restore_arguments(source: str, value: str, mode: str) -> list[str]:
@@ -394,13 +404,17 @@ def upgrade_check(config, *, runner=None) -> dict:
 
 
 def upgrade_apply(
-    config, sha256: str | None = None, *, runner=None
+    config, version: str, sha256: str | None = None, *, runner=None
 ) -> Outcome:
-    """Install the newest release without a terminal question."""
-    arguments = ["upgrade", "--yes"]
+    """Install exactly the confirmed release, with no terminal question.
+
+    No time limit: killed halfway (SIGKILL), ``upgrade`` could not
+    restart the units it stopped.
+    """
+    arguments = ["upgrade", "--yes", version]
     if sha256:
         arguments += ["--sha256", sha256]
-    return run(config, *arguments, **_runner(runner))
+    return run(config, *arguments, timeout=None, **_runner(runner))
 
 
 def restart_window(config, *, execve=None) -> None:

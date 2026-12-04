@@ -294,7 +294,12 @@ as the default; Replace asks a second No-default question that says
 content absent from the selected database is dropped. Applying is a
 single daemon-routed command with `--ui gui`, so passwords and merge
 questions use the existing helper and closing one defers. The applying
-dialog cannot close until the command result is shown.
+dialog cannot close until the command result is shown, and its exit
+status says what happened (0 finished, 3 waiting for a decision, 4 not
+every copy reached, anything else failed); the command has no time
+limit, since it may wait on a question. A preview shown is always the
+current choice's: changing the selection or the mode clears it, and a
+preview finishing after such a change is dropped.
 
 ## Maintenance page
 
@@ -304,13 +309,17 @@ blockers and errors per scope. A scope can be applied only when it has
 candidates and no blocker or scoped error; a shared store additionally
 requires an unticked-by-default checkbox confirming other kp-sync
 writers are paused. Runtime cleanup has no shared-writer requirement.
+Rows are keyed by store identity; Apply passes the report's `endpoint`
+(the configured name) to `cleanup --store`.
 
 **Preview repair** runs `repair-history --json`; Apply is enabled only
-for a nonempty, unblocked report after the shared-writer confirmation is
-ticked. Both Apply actions ask once more with No as the default, show the
+for a nonempty, unblocked report after its own shared-writer
+confirmation is ticked (cleanup's does not count). Both Apply actions ask once more with No as the default, show the
 exact result in an applying dialog that cannot close, and read a fresh
 preview afterwards. The commands themselves still recheck history and
-recovery state before every deletion.
+recovery state before every deletion. A report with errors or blockers
+is shown as not finished. A command that fails before its report (exit
+1 without JSON) shows its own message.
 
 ## Upgrade page
 
@@ -321,10 +330,13 @@ is enabled only when `can_upgrade` is true, there are no refusals and
 an optional checksum is either empty or 64 hexadecimal digits.
 
 Upgrade asks a No-default confirmation that names this as a production
-deployment. It runs `upgrade --yes` (and the user-provided checksum, when
-any) in an applying dialog that cannot close. A successful result offers
+deployment. It runs `upgrade --yes VERSION` for exactly the version
+confirmed (and the user-provided checksum, when any), with no time limit
+(killed halfway it could not restart the units it stopped), in an
+applying dialog that cannot close. A successful result offers
 **Restart window**, which replaces the current Python process with the
-same profile and the newly installed code; a failed result does not.
+same profile and the newly installed code, unless another dialog is
+still applying a change; a failed result does not.
 No checksum is invented or fetched from a second source.
 
 ## Wizards
