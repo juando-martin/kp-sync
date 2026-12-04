@@ -43,7 +43,9 @@ command is a short client that sends it a request over a Unix socket.
   daemon that predates it answers "unknown daemon request".
   `daemon.client.Client.subscribe` returns the client side, an iterable
   `Subscription` whose `close` (from any thread) ends it. `status`
-  also carries `syncing`. No secret ever crosses the socket (a password typed in a
+  also carries `syncing`, and accepts `"refresh": true` (the daemon
+  looks for applications before answering, for `upgrade`; an older
+  daemon answers "unknown request field"). No secret ever crosses the socket (a password typed in a
   client's terminal goes straight into the keyring, see Credentials).
 - **Thin daemon**: the daemon only queues requests, tracks leases and
   triggers, and owns the UI; every decision about copies is made by the

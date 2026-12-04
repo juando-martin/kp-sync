@@ -3,6 +3,16 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Fixed
+
+- `kp-sync upgrade`, `post-install` and the window's daemon restart no
+  longer refuse because of an application that has just exited: the
+  daemon looks for applications before answering (an older daemon is
+  still asked plainly). An application found only through D-Bus, or
+  under the rules the running daemon was started with, still refuses.
+
 ## 0.12.0 (2026-12-03)
 
 ### Added
@@ -96,10 +106,6 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
-- `kp-sync upgrade` no longer refuses on an application lease retained
-  by a daemon after that application has exited. Drive, session and
-  access leases remain authoritative; application use is checked
-  afresh from current units and processes, including again after stop.
 - `kp-sync gui` no longer starts a stopped daemon: it connected to the
   control socket whenever it existed, and with socket activation that
   started the daemon (every ten seconds). It now connects only when the

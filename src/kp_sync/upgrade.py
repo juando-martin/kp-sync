@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 import kp_sync
 from kp_sync.config import Config
 from kp_sync.daemon.apps import app_specs, scan_processes
-from kp_sync.daemon.client import Client
+from kp_sync.daemon.client import Client, ClientError
 from kp_sync.daemon.rescue import hub_is_safe_to_remove
 from kp_sync.daemon.systemd import SystemdUser, app_unit_name
 from kp_sync.engine import SyncEngine
@@ -254,9 +254,18 @@ def read_status(config: Config, directory: Path, *, ask: bool = True) -> dict:
         and not hub_is_safe_to_remove(config, directory)
     )
     if ask and lock_held(directory / "daemon.lock"):
-        result = Client(config, directory=directory).request(
-            "status", activate=False
-        )
+        client = Client(config, directory=directory)
+        try:
+            # The daemon looks for applications first, so its app
+            # leases are current (D-Bus included, under its own rules).
+            result = client.request("status", activate=False, refresh=True)
+        except ClientError as exc:
+            # An older daemon refuses the field: its leases may
+            # keep an exited application until its next poll, which
+            # refuses (safely) for that long.
+            if str(exc) != "unknown request field":
+                raise
+            result = client.request("status", activate=False)
         result["rescue_needed"] = only_copy or result.get("rescue_needed")
         return result
     result = (
@@ -342,13 +351,10 @@ def use_refusals(
     ones: ``post-install`` must work while a release that fixes a stuck
     decision or unfinished session is being installed.
     """
-    known_apps = {f"app:{name}" for name in app_specs(config)}
     kinds = {
         name: lease.get("kind")
         for name, lease in status.get("leases", {}).items()
-        if lease.get("kind") != "pending"
-        and name not in ignored
-        and not (lease.get("kind") == "app" and name in known_apps)
+        if lease.get("kind") != "pending" and name not in ignored
     }
     kinds.update(dict.fromkeys(running_apps(config, runner=runner), "app"))
     hints = {

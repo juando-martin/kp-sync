@@ -296,8 +296,10 @@ join this list as one line and wait their turn.
     times (36 findings, fixed), then once more with 22 before 0.10.0
     (2026-12-02, 7 findings, 6 in `upgrade.py`/the release tool, fixed
     on `review-0.10.0`; those fixes not reviewed, not run live).
-    Post-release fix: app use refusals ignore a daemon's cached lease
-    and use the fresh process/unit scan, avoiding an exited-app veto.
+    Post-release fix: `upgrade` asks the daemon's status with
+    `refresh`, so it rediscovers applications first and an exited one
+    no longer refuses; its leases stay authoritative (D-Bus-only
+    detection, the running daemon's rules).
 
 22. **Own KeePassXC client on PyNaCl.** Approved 2026-12-01;
     released in 0.10.0

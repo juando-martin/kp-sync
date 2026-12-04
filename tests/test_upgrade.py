@@ -25,7 +25,9 @@ from unittest.mock import Mock, patch
 from kp_sync import upgrade as up
 from kp_sync.config import load_config
 from kp_sync.daemon import apps
+from kp_sync.daemon.client import ClientError
 from kp_sync.daemon.server import Controller, Server
+from kp_sync.daemon_restart import restart_refusals
 from kp_sync.lock import file_lock
 from kp_sync.pending import PendingStore
 from kp_sync.services import ServiceError
@@ -75,6 +77,31 @@ class FakePyPI:
         else:
             data = self.wheel
         return contextlib.closing(io.BytesIO(data))
+
+
+class FakeAppManager:
+    """A daemon's application manager: it looks again only when forced,
+    as the real one does between polls."""
+
+    foreign_writers = False
+
+    def __init__(self, running):
+        self.running = set(running)
+        self.found = set()
+
+    def refresh(self, *, force=False):
+        if force:
+            self.found = set(self.running)
+        return set(self.found)
+
+    def hub_opened(self):
+        pass
+
+    def hub_updated(self):
+        pass
+
+    def close(self):
+        pass
 
 
 class FakeSystem:
@@ -302,9 +329,9 @@ class Base(unittest.TestCase):
         return record
 
     @contextlib.contextmanager
-    def real_daemon(self):
+    def real_daemon(self, **adapters):
         """A real daemon server in a thread: its lock and its socket."""
-        controller = Controller(self.config)
+        controller = Controller(self.config, **adapters)
         server = Server(self.config, controller=controller)
         thread = threading.Thread(
             target=lambda: server.serve(startup_sync=False)
@@ -520,7 +547,7 @@ class UpgradeTest(Base):
         with self.daemon({}) as client:
             up.read_status(self.config, self.run)
             client.return_value.request.assert_called_once_with(
-                "status", activate=False
+                "status", activate=False, refresh=True
             )
 
     def test_daemon_outside_systemd_refuses(self):
@@ -610,21 +637,58 @@ class UpgradeTest(Base):
             {"app:work-keepassxc"},
         )
 
-    def test_a_stale_daemon_app_lease_is_replaced_by_fresh_discovery(self):
-        stale = {
-            "leases": {
-                "app:keepassxc": {
-                    "name": "app:keepassxc",
-                    "kind": "app",
-                    "expires": None,
-                }
-            }
-        }
-        with self.daemon(stale):
+    def test_the_daemon_looks_for_applications_before_answering(self):
+        # It found KeePassXC (say through D-Bus only, which the direct
+        # scan cannot see); KeePassXC then exits before its next poll.
+        manager = FakeAppManager({"app:keepassxc"})
+        with self.real_daemon(apps=manager) as controller:
+            self.assertIn("app:keepassxc", controller.leases.leases)
+            self.refused("app:keepassxc")
+            manager.running = set()
+            self.assertIn("app:keepassxc", controller.leases.leases)
             self.assertEqual(self.upgrade(), 0)
-        self.processes = {123}
-        reasons = up.use_refusals(self.config, stale, runner=self.system)
-        self.assertIn("app:keepassxc", " ".join(reasons))
+
+    def test_an_older_daemon_is_asked_plainly(self):
+        stale = {"leases": {"app:keepassxc": {"kind": "app"}}}
+        with self.daemon(stale) as client:
+            request = client.return_value.request
+            request.side_effect = [
+                ClientError("unknown request field"),
+                stale,
+            ]
+            self.refused("app:keepassxc")
+        self.assertEqual(
+            [call.kwargs for call in request.call_args_list],
+            [{"activate": False, "refresh": True}, {"activate": False}],
+        )
+
+    def test_a_restart_counts_the_running_daemons_applications(self):
+        # Settings turned discovery off while KeePassXC is open: the
+        # running daemon (old rules) still holds it.
+        manager = FakeAppManager({"app:keepassxc"})
+        edited = dataclasses.replace(
+            self.config, apps={"keepassxc": {"discover": False}}
+        )
+        scan = patch.object(
+            up,
+            "scan_processes",
+            lambda root, names: {123} if "keepassxc" in names else set(),
+        )
+        scan.start()
+        self.addCleanup(scan.stop)
+        self.assertEqual(up.running_apps(edited, runner=self.system), set())
+        with self.real_daemon(apps=manager):
+            reasons = restart_refusals(edited, self.run, runner=self.system)
+            self.assertIn("app:keepassxc", " ".join(reasons))
+            manager.running = set()
+            # Its exit queues the post-sync, which a restart waits for.
+            deadline = time.monotonic() + 10
+            while reasons := restart_refusals(
+                edited, self.run, runner=self.system
+            ):
+                self.assertEqual(reasons, ["a synchronization is running"])
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
 
     def test_an_application_started_at_the_question_refuses(self):
         def ask(_):

@@ -966,6 +966,11 @@ class Controller:
     def _handle(self, request, connection=None, owner=None):
         command = request["command"]
         if command == "status":
+            if request.get("refresh"):
+                # Look for applications now, not at the next poll, so
+                # the leases reported are current (upgrade relies on
+                # them, with the rules this daemon runs with).
+                self._refresh_apps(force=True)
             return self.status()
         if command == "access-op":
             return self._access_operation(request, connection)

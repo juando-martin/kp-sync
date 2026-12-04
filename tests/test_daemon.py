@@ -527,12 +527,15 @@ class DaemonTest(unittest.TestCase):
             {"command": "sync", "wait": 1},
             {"command": "sync", "ui": []},
             {"command": [], "dry_run": True},
+            {"command": "sync", "refresh": True},
+            {"command": "status", "refresh": 1},
         ):
             with (
                 self.subTest(request=request),
                 self.assertRaises(ProtocolError),
             ):
                 validate_request(request)
+        validate_request({"command": "status", "refresh": True})
         a, b = socket.socketpair()
         connection = Connection(a)
         self.addCleanup(connection.close)
