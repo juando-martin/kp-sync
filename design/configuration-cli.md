@@ -307,9 +307,12 @@ it sends nothing but the requests for its package. Steps:
    lease and one it found only through D-Bus still does. An older daemon
    refuses the field and is asked plainly; its leases may then hold an
    exited application until its next poll. Applications are also looked
-   for directly (this profile's application units, and processes), which
-   covers a stopped daemon, whose app leases existed only in its memory,
-   and an edited configuration. A running unit of an application the
+   for directly (this profile's application units, processes, and
+   KeePassXC's D-Bus name unless its `discover` is off, as the daemon
+   does), which covers a stopped or older daemon, whose app leases
+   existed only in its memory, and an edited configuration. A session
+   bus that cannot be asked refuses too: KeePassXC may be open. A
+   running unit of an application the
    profile no longer configures counts too; a unit name that starts with
    another existing profile's prefix is that profile's. There is no `--force`: the user closes
    KeePassXC and unplugs the drives. One upgrade or `post-install` runs

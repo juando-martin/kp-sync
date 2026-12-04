@@ -105,7 +105,7 @@ class FakeAppManager:
 
 
 class FakeSystem:
-    """Answers systemctl, pip and kp-sync, recording every call."""
+    """Answers systemctl, busctl, pip and kp-sync, recording calls."""
 
     def __init__(self, test):
         self.test = test
@@ -123,6 +123,8 @@ class FakeSystem:
         self.check_ok = 0
         self.version_code = 0
         self.app_units = []
+        # KeePassXC's D-Bus name: owned, free, or the bus fails (None).
+        self.dbus_owner = False
         self.kwargs = {}
         self.fail = set()
         self.post_install = 0
@@ -137,6 +139,13 @@ class FakeSystem:
         out, code = "", 0
         if argv[:2] == ["systemctl", "--user"]:
             out, code = self.systemctl(argv[2:])
+        elif argv[:2] == ["busctl", "--user"]:
+            self.test.assertEqual(
+                argv[-3:], ["NameHasOwner", "s", up.KEEPASSXC_NAME]
+            )
+            if self.dbus_owner is None:
+                return subprocess.CompletedProcess(argv, 1, "", "no bus")
+            out = "b true\n" if self.dbus_owner else "b false\n"
         elif "pip" in argv:
             out, code = self.pip(argv[argv.index("pip") + 1 :])
         elif argv == [COMMAND, "--version"]:
@@ -647,6 +656,24 @@ class UpgradeTest(Base):
             manager.running = set()
             self.assertIn("app:keepassxc", controller.leases.leases)
             self.assertEqual(self.upgrade(), 0)
+
+    def test_keepassxc_on_d_bus_refuses_whatever_daemon_runs(self):
+        # Its process has another name; an older daemon, or none.
+        self.system.dbus_owner = True
+        self.refused("app:keepassxc .quit the application")
+        with self.daemon({}):
+            self.refused("app:keepassxc")
+        # Without discovery only the KeePassXC this profile started.
+        self.config = dataclasses.replace(
+            self.config, apps={"keepassxc": {"discover": False}}
+        )
+        self.assertEqual(self.upgrade(), 0)
+
+    def test_a_bus_that_cannot_be_asked_refuses(self):
+        self.system.dbus_owner = None
+        self.refused("cannot ask D-Bus whether KeePassXC is open")
+        self.system.dbus_owner = False
+        self.assertEqual(self.upgrade(), 0)
 
     def test_an_older_daemon_is_asked_plainly(self):
         stale = {"leases": {"app:keepassxc": {"kind": "app"}}}

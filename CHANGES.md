@@ -11,7 +11,10 @@ hold the details; design decisions live in the `design/` chapters.
   longer refuse because of an application that has just exited: the
   daemon looks for applications before answering (an older daemon is
   still asked plainly). An application found only through D-Bus, or
-  under the rules the running daemon was started with, still refuses.
+  under the rules the running daemon was started with, still refuses;
+  they also ask D-Bus themselves whether KeePassXC is open, so this
+  holds with any daemon, and refuse when the session bus cannot be
+  asked.
 
 ## 0.12.0 (2026-12-03)
 

@@ -98,29 +98,8 @@ class DBusMonitor:
             ValueError: If ``name`` is empty or contains NUL.
             DBusError: If busctl returns an invalid or failed response.
         """
-        if not name or "\x00" in name:
-            raise ValueError("D-Bus name must be non-empty")
-        has_owner = self._busctl(
-            "call",
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "NameHasOwner",
-            "s",
-            name,
-        )
-        if has_owner.returncode:
-            message = (has_owner.stderr or "").strip()
-            if "NameHasNoOwner" in message:
-                return None
-            raise DBusError(
-                f"cannot query D-Bus owner for {name}: "
-                f"{message or 'busctl failed'}"
-            )
-        if has_owner.stdout.strip() == "b false":
+        if not self.has_owner(name):
             return None
-        if has_owner.stdout.strip() != "b true":
-            raise DBusError(f"unexpected NameHasOwner reply for {name}")
         owner = self._busctl(
             "call",
             "org.freedesktop.DBus",
@@ -140,6 +119,41 @@ class DBusMonitor:
         if not match:
             raise DBusError(f"unexpected GetNameOwner reply for {name}")
         return self._connection_pid(match.group(1))
+
+    def has_owner(self, name: str) -> bool:
+        """Whether a D-Bus name has an owner now.
+
+        Args:
+            name: Well-known D-Bus name.
+
+        Raises:
+            ValueError: If ``name`` is empty or contains NUL.
+            DBusError: If busctl returns an invalid or failed response.
+        """
+        if not name or "\x00" in name:
+            raise ValueError("D-Bus name must be non-empty")
+        has_owner = self._busctl(
+            "call",
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            "s",
+            name,
+        )
+        if has_owner.returncode:
+            message = (has_owner.stderr or "").strip()
+            if "NameHasNoOwner" in message:
+                return False
+            raise DBusError(
+                f"cannot query D-Bus owner for {name}: "
+                f"{message or 'busctl failed'}"
+            )
+        if has_owner.stdout.strip() == "b false":
+            return False
+        if has_owner.stdout.strip() != "b true":
+            raise DBusError(f"unexpected NameHasOwner reply for {name}")
+        return True
 
     def _connection_pid(self, connection: str) -> int:
         result = self._busctl(

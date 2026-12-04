@@ -37,6 +37,7 @@ import kp_sync
 from kp_sync.config import Config
 from kp_sync.daemon.apps import app_specs, scan_processes
 from kp_sync.daemon.client import Client, ClientError
+from kp_sync.daemon.dbus import KEEPASSXC_NAME, DBusError, DBusMonitor
 from kp_sync.daemon.rescue import hub_is_safe_to_remove
 from kp_sync.daemon.systemd import SystemdUser, app_unit_name
 from kp_sync.engine import SyncEngine
@@ -308,7 +309,8 @@ def running_apps(config: Config, *, runner=subprocess.run) -> set[str]:
     """Return the lease names of the applications running now.
 
     Their leases live only in the daemon's memory, and it looks for
-    processes it did not start only every ``poll_interval``.
+    processes it did not start only every ``poll_interval``. See also
+    :func:`keepassxc_on_dbus`.
     """
     prefix = "kp-sync-app-" + (f"{config.profile}-" if config.profile else "")
     units = set(SystemdUser(runner=runner).active_units(prefix))
@@ -338,6 +340,21 @@ def running_apps(config: Config, *, runner=subprocess.run) -> set[str]:
     return found
 
 
+def keepassxc_on_dbus(config: Config, *, runner=subprocess.run) -> bool:
+    """Whether KeePassXC owns its D-Bus name, as the daemon asks.
+
+    Seen whatever daemon runs, also when KeePassXC's process has another
+    name. Without discovery only the KeePassXC this profile started
+    counts (its unit), as in the daemon.
+
+    Raises:
+        DBusError: The session bus cannot be asked.
+    """
+    if not app_specs(config)["keepassxc"].discover:
+        return False
+    return DBusMonitor(runner=runner).has_owner(KEEPASSXC_NAME)
+
+
 def use_refusals(
     config: Config,
     status: dict,
@@ -357,6 +374,13 @@ def use_refusals(
         if lease.get("kind") != "pending" and name not in ignored
     }
     kinds.update(dict.fromkeys(running_apps(config, runner=runner), "app"))
+    unknown = []
+    try:
+        if keepassxc_on_dbus(config, runner=runner):
+            kinds["app:keepassxc"] = "app"
+    except DBusError as exc:
+        # Unknown is not closed: KeePassXC may be open.
+        unknown = [f"cannot ask D-Bus whether KeePassXC is open: {exc}"]
     hints = {
         "app": " (quit the application)",
         "drive": " (unplug the key drive)",
@@ -372,7 +396,7 @@ def use_refusals(
         for identity, session in sorted(status.get("sessions", {}).items())
         if session.get("lifecycle") == "live"
     ]
-    return reasons
+    return reasons + unknown
 
 
 def refusals(
