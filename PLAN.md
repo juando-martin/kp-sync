@@ -7,7 +7,7 @@ Keep only current status, unfinished work and lessons with continuing value.
 
 ## Current status
 
-Release `v0.11.0` (2026-12-02) is current, on PyPI; both laptops
+Release `v0.12.0` (2026-12-03) is current, on PyPI; both laptops
 (`alpha`, the main one, and `beta`) run `v0.10.0`, from which machines
 update with `kp-sync upgrade`. 0.11.0 brought the Qt dialogs (PLAN 23,
 G0, G1, G1b and G1d: default with PySide6), readable conflict-review
@@ -354,10 +354,10 @@ join this list as one line and wait their turn.
     page (state, start/stop/restart, turn on/off, journal); the GUI no
     longer wakes a stopped daemon through its socket. Owner
     (2026-12-03): the GUI should cover everything the CLI does, except
-    the kp-access service, which is to be replaced. Releases (owner,
-    2026-12-03): 0.12.0 = G4 rest + G6.1/G6.2 + preview docs; 0.13.0
-    = G5 1-5; 0.14.0 = G5 6-8 and the rest of G6. Route and specs in
-    GUI-PLAN.md ("Route to 0.12.0").
+    the kp-access service, which is to be replaced. 0.12.0 released
+    2026-12-03 (G4 rest, G6.1/G6.2, preview docs). Owner (2026-12-04):
+    no interim releases; the next one when everything planned is done
+    (the rest of the GUI route and PLAN 25). GUI-PLAN.md "Releases".
     G6.1 keeps optional extras during upgrades: `upgrade --check` and
     the confirmation name them, with GUI dependencies and PyNaCl
     detected from installed distributions and the configured KeePassXC

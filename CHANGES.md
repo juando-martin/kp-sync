@@ -5,6 +5,39 @@ hold the details; design decisions live in the `design/` chapters.
 
 ## Unreleased
 
+### Added
+
+- The window's Doctor page runs diagnostics only on **Check**, can
+  optionally read history stores, sorts problems first and offers
+  confirmed local repairs for unit installation or enablement.
+- The window's History page reads versions and runtime backups on
+  request, previews a restore and applies Merge or Replace after
+  No-default confirmations; content differences remain a CLI feature.
+- The window's Maintenance page previews cleanup per store/runtime and
+  missing-base repair, then requires an explicit shared-writer pause
+  where needed and a No-default confirmation before applying.
+- The window's Upgrade page shows `upgrade --check --json`, offers the
+  release only without refusals and, after a No-default confirmation,
+  can restart the window on the newly installed code.
+- The Daemon page can install or remove this profile's unit files
+  without changing desktop entries, and **Sync now with details**
+  shows the daemon's per-request DEBUG lines and result.
+- The Password page shows local KeePassXC pairing state, can test one
+  lookup without caching or displaying its password, and can disconnect
+  local pairing after a No-default confirmation.
+- The Settings page edits validated scalar values, endpoints,
+  applications and drive aliases while preserving comments and unknown
+  keys; access-owner configuration remains terminal-only.
+- The Profile menu opens another profile's GUI (the default profile
+  included), and **Join existing database...** checks that the cloud
+  folder holds a database, previews and applies `setup` without opening
+  KeePassXC or replacing desktop entries.
+- `upgrade --check --json` reports installed/newest versions, extras,
+  the decision and every refusal without changing the installation.
+- `cleanup --json` and `repair-history --json` explicitly select their
+  existing JSON reports; each cleanup scope names the `endpoint` that
+  `--store` takes.
+
 ### Fixed
 
 - `kp-sync upgrade`, `post-install` and the window's daemon restart no
@@ -54,34 +87,6 @@ hold the details; design decisions live in the `design/` chapters.
 - The window's Daemon page shows whether the daemon runs, starts,
   stops, restarts, turns it off (`service disable daemon --now`) or
   on, and shows its journal messages.
-- The window's Doctor page runs diagnostics only on **Check**, can
-  optionally read history stores, sorts problems first and offers
-  confirmed local repairs for unit installation or enablement.
-- The window's History page reads versions and runtime backups on
-  request, previews a restore and applies Merge or Replace after
-  No-default confirmations; content differences remain a CLI feature.
-- The window's Maintenance page previews cleanup per store/runtime and
-  missing-base repair, then requires an explicit shared-writer pause
-  where needed and a No-default confirmation before applying.
-- The window's Upgrade page shows `upgrade --check --json`, offers the
-  release only without refusals and, after a No-default confirmation,
-  can restart the window on the newly installed code.
-- The Daemon page can install or remove this profile's unit files
-  without changing desktop entries, and **Sync now with details**
-  shows the daemon's per-request DEBUG lines and result.
-- The Password page shows local KeePassXC pairing state, can test one
-  lookup without caching or displaying its password, and can disconnect
-  local pairing after a No-default confirmation.
-- The Settings page edits validated scalar values, endpoints,
-  applications and drive aliases while preserving comments and unknown
-  keys; access-owner configuration remains terminal-only.
-- The Profile menu opens another named profile's GUI, and **Join
-  existing database...** previews and applies `setup` without opening
-  KeePassXC or replacing desktop entries.
-- `upgrade --check --json` reports installed/newest versions, extras,
-  the decision and every refusal without changing the installation.
-- `cleanup --json` and `repair-history --json` explicitly select their
-  existing JSON reports.
 - Closing the window ends the GUI; **Keep running in the tray when the
   window is closed** (status page, tray menu) keeps the old behavior.
 - `kp-sync end-session ID` ends a running session now and withdraws its

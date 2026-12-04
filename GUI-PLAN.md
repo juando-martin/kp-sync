@@ -149,41 +149,23 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
 `examples/kp-sync-gui.desktop` (copied by hand). Merged by the owner
 2026-12-02. Details in the GUI chapter's "Process model".
 
-### Releases (owner, 2026-12-03)
+### Releases (owner, 2026-12-04)
 
-Three releases, each from a clean `main`:
+0.12.0 was released on 2026-12-03 (G4, G6.1, G6.2, the window as a
+preview). Owner, 2026-12-04: no interim 0.13.0 or 0.14.0; the next
+release comes when everything planned is implemented:
 
-- **0.12.0:** what is on `main` now, the rest of G4, G6.1 and G6.2,
-  documentation for the window as a preview. Its route is below.
-- **0.13.0:** G5 items 1-5 (doctor, history and restore, maintenance,
-  upgrade, units and debug).
-- **0.14.0:** G5 items 6-8 (credentials, settings, profiles), then the
-  rest of G6; the window is no longer a preview.
+- the rest of this route: G4's live checks, G6.1 (desktop entry
+  decision; default manual), G6.2 (documentation: the window is no
+  longer a preview) and G6.3 (accessibility); G5.1 only if the owner
+  decides it;
+- PLAN 25 (kp-access replaced by a kp-sync access server).
 
-### Route to 0.12.0
-
-Work in this order, one branch each (`rel12-...`), merged into local
-`main` with the owner's approval, never pushed. Run the checks of
-"Rules for these phases" before each commit.
-
-1. **Live session with the owner** (G4 item 2 below). Prepare a
-   checklist file (Git-ignored, in the runtime directory) with each
-   step and the command to verify it; run it only with the owner at
-   the display; record the results in the local notes. Fix what it
-   finds on a branch, then repeat only the failed steps.
-2. **Release candidate (owner gates).** With the owner's go:
-   `python tools/releases.py release 0.12.0 "GUI preview, rescue fix"
-   --full-tests` on clean `main` (it bumps, writes the CHANGES
-   section, commits and tags), then `python tools/releases.py test
-   v0.12.0 --report FILE` and, with `--extra gui`, a second report.
-   Stop there and report. Pushing `main` and the tag (which publishes
-   to PyPI), installing on either laptop (`kp-sync upgrade` or
-   `releases.py install`) and the second laptop's steps are each the
-   owner's call, asked for separately. Upgrade udevmon before kp-sync
-   where it is due.
-
-Not in 0.12.0: anything from G5, the desktop entry decision (G6.3),
-the accessibility pass (G6.5).
+G5 (all eight items) is done on the stacked `gui-g5-*` branches, three
+`/code-review high` passes fixed (2026-12-04), not merged. Merge into
+`main` only with the owner's approval; release with
+`tools/releases.py release X.Y.Z` on a clean `main`, push only when
+asked.
 
 ### How to build what is left
 
