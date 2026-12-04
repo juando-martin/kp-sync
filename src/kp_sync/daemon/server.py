@@ -324,6 +324,11 @@ class Controller:
         self.sync_gate = threading.Lock()
         self.lifecycle_gate = threading.RLock()
         self.app_gate = threading.RLock()
+        # Discoveries are numbered: an older one never replaces the
+        # leases of a newer one (status refreshes run on request
+        # threads).
+        self.app_discovery = 0
+        self.app_discovery_applied = 0
         self.pool = concurrent.futures.ThreadPoolExecutor(
             max_workers=8, thread_name_prefix="kp-sync"
         )
@@ -966,11 +971,17 @@ class Controller:
     def _handle(self, request, connection=None, owner=None):
         command = request["command"]
         if command == "status":
-            if request.get("refresh"):
+            if request.get("refresh") and not self.stopping:
                 # Look for applications now, not at the next poll, so
                 # the leases reported are current (upgrade relies on
                 # them, with the rules this daemon runs with).
-                self._refresh_apps(force=True)
+                try:
+                    self._refresh_apps(force=True)
+                except Exception as exc:  # still answer, as the poll would
+                    error(
+                        "application discovery failed; leases are from "
+                        f"the last poll: {exc}"
+                    )
             return self.status()
         if command == "access-op":
             return self._access_operation(request, connection)
@@ -1586,7 +1597,12 @@ class Controller:
         self.next_app_scan = now + 2
         with self.app_gate:
             active = set(self.apps.refresh(force=force))
+            self.app_discovery += 1
+            discovery = self.app_discovery
         with self.guard:
+            if discovery < self.app_discovery_applied:
+                return
+            self.app_discovery_applied = discovery
             previous = {
                 name
                 for name, lease in self.leases.leases.items()

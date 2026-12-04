@@ -13,8 +13,8 @@ hold the details; design decisions live in the `design/` chapters.
   still asked plainly). An application found only through D-Bus, or
   under the rules the running daemon was started with, still refuses;
   they also ask D-Bus themselves whether KeePassXC is open, so this
-  holds with any daemon, and refuse when the session bus cannot be
-  asked.
+  holds with any daemon (without a session bus, as over SSH, they rely
+  on the daemon and the process scan).
 
 ## 0.12.0 (2026-12-03)
 

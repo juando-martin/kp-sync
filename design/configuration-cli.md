@@ -310,8 +310,9 @@ it sends nothing but the requests for its package. Steps:
    for directly (this profile's application units, processes, and
    KeePassXC's D-Bus name unless its `discover` is off, as the daemon
    does), which covers a stopped or older daemon, whose app leases
-   existed only in its memory, and an edited configuration. A session
-   bus that cannot be asked refuses too: KeePassXC may be open. A
+   existed only in its memory, and an edited configuration. Without a
+   session bus (SSH, a TTY, cron) D-Bus is not asked: a KeePassXC window
+   registers on the desktop's bus, which the daemon asks. A
    running unit of an application the
    profile no longer configures counts too; a unit name that starts with
    another existing profile's prefix is that profile's. There is no `--force`: the user closes

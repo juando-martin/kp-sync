@@ -51,7 +51,7 @@ from kp_sync.integration import (
     unit_names,
 )
 from kp_sync.lock import LockTimeout, file_lock
-from kp_sync.log import error, info, logged
+from kp_sync.log import detail, error, info, logged
 from kp_sync.paths import atomic_write, ensure_run_dir
 from kp_sync.pending import _read_private_json
 from kp_sync.services import (
@@ -348,7 +348,8 @@ def keepassxc_on_dbus(config: Config, *, runner=subprocess.run) -> bool:
     counts (its unit), as in the daemon.
 
     Raises:
-        DBusError: The session bus cannot be asked.
+        DBusError: The session bus cannot be asked (``use_refusals``
+            then relies on the daemon and the direct scan).
     """
     if not app_specs(config)["keepassxc"].discover:
         return False
@@ -374,13 +375,14 @@ def use_refusals(
         if lease.get("kind") != "pending" and name not in ignored
     }
     kinds.update(dict.fromkeys(running_apps(config, runner=runner), "app"))
-    unknown = []
     try:
         if keepassxc_on_dbus(config, runner=runner):
             kinds["app:keepassxc"] = "app"
     except DBusError as exc:
-        # Unknown is not closed: KeePassXC may be open.
-        unknown = [f"cannot ask D-Bus whether KeePassXC is open: {exc}"]
+        # No session bus here (SSH, a TTY, cron): a KeePassXC window
+        # registers on the desktop's bus, which the daemon asks; its
+        # process and unit are still looked for above.
+        detail(f"D-Bus not asked whether KeePassXC is open: {exc}")
     hints = {
         "app": " (quit the application)",
         "drive": " (unplug the key drive)",
@@ -396,7 +398,7 @@ def use_refusals(
         for identity, session in sorted(status.get("sessions", {}).items())
         if session.get("lifecycle") == "live"
     ]
-    return reasons + unknown
+    return reasons
 
 
 def refusals(

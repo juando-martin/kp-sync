@@ -100,3 +100,76 @@ nothing further there. Not yet reviewed in detail: the rest of
 `completion.py`).
 
 `merge.py` was reviewed on 2026-12-01 (at 0.8.1).
+
+### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
+
+Checked against the code at `fix-upgrade-stale-app` (the stack's tip).
+Fix in the stack's own branches, bottom up, then rebase the rest.
+
+0.13.0 (`main...gui-g5-services-debug`):
+
+- **Confirmed** Maintenance cleanup of a shared store always fails: rows
+  are keyed by `store.name` (the identity, `cloud:REMOTE`), but
+  `cleanup --store` matches `endpoint.name` (`gui/commands.py`
+  `cleanup_apply`, `cleanup.py`). The test uses a hand-written key.
+- **Confirmed** `RestoreDialog.applied` says "Restore finished." for any
+  exit code (1 error, 3 pending, 4 missing); only exceptions count.
+- **Confirmed** `_json(..., accept=(0, 1))` drops `outcome.output` when a
+  command fails before printing JSON: the page shows "gave no readable
+  answer" (offline `upgrade --check`, unknown store, lock timeout).
+  `design/configuration-cli.md` wrongly says `upgrade --check --json`
+  "exits 1 only for a refusal".
+- **Plausible** Upgrade and restore run under the 600 s `TIMEOUT`;
+  `subprocess.run` then SIGKILLs the child, so `upgrade` cannot restart
+  the units it stopped (slow pip), and a restore waiting on a question
+  is reported failed while the daemon may still commit it.
+- **Plausible** The Upgrade page confirms the checked version but runs
+  `upgrade --yes` without it: a release published meanwhile is
+  installed unconfirmed.
+- **Confirmed** (nit) `MaintenanceApplyDialog` says "Maintenance
+  finished." when `report["errors"]` is not empty.
+- **Confirmed** (nit) One "writers paused" checkbox enables both cleanup
+  and repair apply; either preview or selection unticks both.
+- **Plausible** (nit) Restart window (`execve`) ignores
+  `MainWindow.busy_dialog()`, orphaning a running apply.
+- **Confirmed** (nit) History keeps the last preview after the selection
+  or mode changes; Restore applies the new choice.
+- (nit) The debug-sync test uses a hand-written client fake, not
+  `autospec` plus a socket-level run of the relay path.
+
+0.14.0 (`gui-g5-services-debug...gui-g5-profiles`):
+
+- **Confirmed** `SettingsPage.save_record` runs in a `Task` worker thread
+  and calls `fill_tables()`: Qt widgets touched off the GUI thread.
+- **Confirmed** Record edits are addressed by row index captured when the
+  modeless window opens; a Remove meanwhile makes the save delete or
+  overwrite another app/endpoint. Address by the original name/record.
+- **Confirmed** `commands.profiles()` lists `config.toml` as profile
+  "config"; `--profile config` then runs a second profile (own hub,
+  keyring key, units) on the default profile's file. Show the default
+  profile as its own entry; the test expects the wrong one.
+- **Confirmed** A failed Remove leaves the row out of `self.tables`
+  (`saved` does not reload); the next table save writes the removal.
+- **Plausible** Join: a preview finishing after a field edit sets
+  `ready` again; Set up then applies answers never previewed.
+- **Confirmed** Join never checks the cloud folder (design/gui.md wants
+  an existing `REMOTE:PATH`); reuse `cloud_folder_state` and require
+  `used`.
+- **Confirmed** (nit) After a partial `setup` failure Join refuses with
+  "exists already" and offers no way to finish.
+- **Confirmed** (nit) `all_dialogs()` includes the embedded Settings
+  page; closing while it saves `show()`s it over the current page.
+- **Confirmed** (nit) `pairing_status` ignores the pre-PLAN 19
+  host-named association directory that `_private_directory` migrates;
+  Disconnect is disabled unless `[credentials.keepassxc]` is set.
+- **Confirmed** (nit) `settings.save_table` assigns plain dicts, so
+  tomlkit drops comments in `[[endpoints]]`, `apps` and aliases, against
+  the page's promise.
+
+Upgrade fix (`67ab572...fix-upgrade-stale-app`): four findings fixed in
+the commit after `6538fb2`. Open:
+
+- (nit) With `--debug`, an older daemon refusing `refresh` makes
+  `Client.request` blame the `debug` field (a false "predates
+  per-request debugging" line and a third connection) before
+  `read_status` falls back.

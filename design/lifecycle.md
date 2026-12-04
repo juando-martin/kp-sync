@@ -45,7 +45,10 @@ command is a short client that sends it a request over a Unix socket.
   `Subscription` whose `close` (from any thread) ends it. `status`
   also carries `syncing`, and accepts `"refresh": true` (the daemon
   looks for applications before answering, for `upgrade`; an older
-  daemon answers "unknown request field"). No secret ever crosses the socket (a password typed in a
+  daemon answers "unknown request field"). A failed discovery is logged
+  and the leases of the last poll are reported; a stopping daemon does
+  not look. Discoveries are numbered, so an older one never replaces
+  the leases of a newer one. No secret ever crosses the socket (a password typed in a
   client's terminal goes straight into the keyring, see Credentials).
 - **Thin daemon**: the daemon only queues requests, tracks leases and
   triggers, and owns the UI; every decision about copies is made by the

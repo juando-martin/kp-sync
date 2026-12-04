@@ -26,6 +26,7 @@ from kp_sync import upgrade as up
 from kp_sync.config import load_config
 from kp_sync.daemon import apps
 from kp_sync.daemon.client import ClientError
+from kp_sync.daemon.dbus import DBusError
 from kp_sync.daemon.server import Controller, Server
 from kp_sync.daemon_restart import restart_refusals
 from kp_sync.lock import file_lock
@@ -88,9 +89,14 @@ class FakeAppManager:
     def __init__(self, running):
         self.running = set(running)
         self.found = set()
+        self.forced = 0
+        self.fail = None
 
     def refresh(self, *, force=False):
         if force:
+            self.forced += 1
+            if self.fail:
+                raise self.fail
             self.found = set(self.running)
         return set(self.found)
 
@@ -669,11 +675,60 @@ class UpgradeTest(Base):
         )
         self.assertEqual(self.upgrade(), 0)
 
-    def test_a_bus_that_cannot_be_asked_refuses(self):
+    def test_no_session_bus_relies_on_the_daemon_and_the_scan(self):
+        # SSH, a TTY or cron: busctl reaches no bus.
         self.system.dbus_owner = None
-        self.refused("cannot ask D-Bus whether KeePassXC is open")
-        self.system.dbus_owner = False
         self.assertEqual(self.upgrade(), 0)
+        self.system = FakeSystem(self)
+        self.system.dbus_owner = None
+        self.processes = {123}
+        self.refused("app:keepassxc")
+
+    def test_a_failed_discovery_still_answers_with_the_last_leases(self):
+        manager = FakeAppManager({"app:keepassxc"})
+        with self.real_daemon(apps=manager):
+            manager.fail = DBusError("synthetic busctl timeout")
+            manager.running = set()
+            # Not "cannot read the status": the lease it last saw.
+            self.refused("in use: app:keepassxc")
+
+    def test_no_discovery_while_the_daemon_stops(self):
+        manager = FakeAppManager(set())
+        with self.real_daemon(apps=manager) as controller:
+            forced = manager.forced
+            controller.stopping = True
+            try:
+                up.read_status(self.config, self.run)
+            finally:
+                controller.stopping = False
+            self.assertEqual(manager.forced, forced)
+
+    def test_an_older_discovery_never_overwrites_a_newer_one(self):
+        manager = FakeAppManager({"app:keepassxc"})
+        with self.real_daemon(apps=manager) as controller:
+            guard = controller.guard
+
+            class Late:
+                """A newer discovery applies first: KeePassXC exited."""
+
+                hook = True
+
+                def __enter__(self):
+                    if self.hook:
+                        Late.hook = False
+                        manager.running = set()
+                        controller._refresh_apps(force=True)
+                    return guard.__enter__()
+
+                def __exit__(self, *exc):
+                    return guard.__exit__(*exc)
+
+            controller.guard = Late()
+            try:
+                controller._refresh_apps(force=True)
+            finally:
+                controller.guard = guard
+            self.assertNotIn("app:keepassxc", controller.leases.leases)
 
     def test_an_older_daemon_is_asked_plainly(self):
         stale = {"leases": {"app:keepassxc": {"kind": "app"}}}
