@@ -648,10 +648,33 @@ def new_database_plan(answers) -> str:
     return folder + "\n\n" + outcome.output
 
 
-def join_database_plan(answers: NewDatabase) -> str:
-    """Preview `setup` for a database that already exists elsewhere."""
+def _join_refusal(answers: NewDatabase) -> None:
     if profile_exists(answers.profile):
-        raise CommandError(f"profile {answers.profile!r} exists already")
+        import shlex
+
+        # A setup that stopped partway (a pending first sync, a unit
+        # step) leaves the profile: setup finishes it, reusing it.
+        raise CommandError(
+            f"Profile {answers.profile!r} exists already. If an earlier "
+            "setup stopped partway, finish it in a terminal with: "
+            + shlex.join(["kp-sync", *answers.setup_arguments(dry_run=False)])
+        )
+
+
+def join_database_plan(answers: NewDatabase, *, folder=None) -> str:
+    """Preview `setup` for a database that already exists elsewhere.
+
+    The cloud folder must exist and hold something (the database and
+    its history): a mistyped remote is refused before any setup.
+    """
+    _join_refusal(answers)
+    state = (folder or cloud_folder_state)(answers)
+    if state != "used":
+        raise CommandError(
+            f"The cloud folder {answers.remote} "
+            + ("does not exist" if state == "missing" else "is empty")
+            + ": there is no database to join. Check the remote and path."
+        )
     outcome = run_kp_sync(*answers.setup_arguments(dry_run=True))
     if not outcome.ok:
         raise CommandError(outcome.output or "kp-sync setup refused")
@@ -659,10 +682,15 @@ def join_database_plan(answers: NewDatabase) -> str:
 
 
 def join_database_apply(answers: NewDatabase) -> Outcome:
-    """Set up this machine to join the existing database."""
-    if profile_exists(answers.profile):
-        raise CommandError(f"profile {answers.profile!r} exists already")
-    outcome = run_kp_sync(*answers.setup_arguments(dry_run=False))
+    """Set up this machine to join the existing database.
+
+    No time limit: its first sync may wait on the password or a
+    decision, and killed halfway it would leave the setup unfinished.
+    """
+    _join_refusal(answers)
+    outcome = run_kp_sync(
+        *answers.setup_arguments(dry_run=False), timeout=None
+    )
     if not outcome.ok:
         raise CommandError(outcome.output or "kp-sync setup failed")
     return outcome
@@ -853,25 +881,38 @@ def keepassxc_disconnect(config, *, runner=None) -> Outcome:
     return outcome
 
 
-def profiles(*, home: Path | None = None) -> list[str]:
-    """Profile files available in ``~/.config/kp-sync``."""
+def profiles(*, home: Path | None = None) -> list[str | None]:
+    """Profiles in ``~/.config/kp-sync``: ``None`` for the default one.
+
+    ``config.toml`` is the default profile (no ``--profile``), never a
+    profile named "config": ``--profile config`` would run another
+    profile (hub, keyring key, units) on the default one's file.
+    """
     from kp_sync.config import _PROFILE_RE
 
     base = (home or Path.home()) / ".config" / "kp-sync"
-    return sorted(
+    default: list[str | None] = (
+        [None] if (base / "config.toml").is_file() else []
+    )
+    return default + sorted(
         path.stem
         for path in base.glob("*.toml")
-        if _PROFILE_RE.fullmatch(path.stem)
+        if _PROFILE_RE.fullmatch(path.stem) and path.stem != "config"
     )
 
 
 def open_profile(
-    profile: str, *, popen=subprocess.Popen, environment=None
+    profile: str | None, *, popen=subprocess.Popen, environment=None
 ) -> None:
-    """Start another profile's GUI detached, in this installation."""
+    """Start another profile's GUI detached, in this installation.
+
+    ``None`` is the default profile.
+    """
     from kp_sync.config import _PROFILE_RE
 
-    if not _PROFILE_RE.fullmatch(profile):
+    if profile is not None and (
+        profile == "config" or not _PROFILE_RE.fullmatch(profile)
+    ):
         raise CommandError(f"invalid profile name {profile!r}")
     try:
         popen(
@@ -883,9 +924,13 @@ def open_profile(
             env=environment,
         )
     except OSError as exc:
-        raise CommandError(f"cannot start profile {profile}: {exc}") from exc
+        raise CommandError(
+            f"cannot start profile {profile or 'default'}: {exc}"
+        ) from exc
 
 
-def argv_for_profile(profile: str, *arguments: str) -> list[str]:
-    """This installation's kp-sync for a selected profile."""
-    return [sys.executable, "-m", "kp_sync", "--profile", profile, *arguments]
+def argv_for_profile(profile: str | None, *arguments: str) -> list[str]:
+    """This installation's kp-sync for a selected profile (None: the
+    default one)."""
+    selected = [] if profile is None else ["--profile", profile]
+    return [sys.executable, "-m", "kp_sync", *selected, *arguments]

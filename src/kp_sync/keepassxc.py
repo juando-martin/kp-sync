@@ -27,10 +27,21 @@ class ConnectorError(RuntimeError):
     """Raised for invalid protocol data without secret payloads."""
 
 
-def pairing_status(config: Config) -> dict:
-    """Read local pairing metadata without creating or contacting."""
+def _earlier_directory(config: Config) -> Path:
+    """Where a pairing was kept before PLAN 19 (named by the host)."""
     directory = association_directory(config)
-    path = directory / "association.json"
+    return directory.parent.parent / copy_slot(config.host) / directory.name
+
+
+def pairing_status(config: Config) -> dict:
+    """Read local pairing metadata without creating or contacting.
+
+    A pairing still under its earlier, host-named directory counts: a
+    lookup or disconnect moves it into place first.
+    """
+    path = association_directory(config) / "association.json"
+    if not os.path.lexists(path):
+        path = _earlier_directory(config) / "association.json"
     if not os.path.lexists(path):
         return {
             "configured": bool(config.credentials.get("keepassxc")),
@@ -140,7 +151,7 @@ def _private_directory(config: Config) -> Path:
     directory = association_directory(config)
     for path in (directory.parent.parent, directory.parent):
         ensure_private_directory(path)
-    earlier = directory.parent.parent / copy_slot(config.host) / directory.name
+    earlier = _earlier_directory(config)
     if not os.path.lexists(directory) and os.path.lexists(earlier):
         # Named by the host before PLAN 19: keep the pairing.
         ensure_private_directory(earlier)

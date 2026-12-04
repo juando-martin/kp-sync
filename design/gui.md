@@ -349,7 +349,9 @@ through KeePassXC, but never starts KeePassXC, asks it to unlock, logs,
 caches, displays or returns the password. It reports only match and
 local-hub-open booleans. **Disconnect** shows its effect and asks with
 No as the default, then runs `keepassxc-disconnect`; KeePassXC's remote
-authorization is still revoked inside KeePassXC.
+authorization is still revoked inside KeePassXC. A pairing counts also
+in its pre-PLAN 19 host-named directory, and Disconnect is offered for
+any pairing, whether or not lookup is configured.
 
 ## Settings
 
@@ -363,7 +365,13 @@ validated before replacement.
 
 Endpoint, application and drive-alias tables have Add, Edit and Remove
 flows. Their record is entered as JSON and converted to the exact TOML
-table/list shape before the whole profile is validated. `[access]`,
+table/list shape before the whole profile is validated. A change edits
+that one record in place in the file as it is when saved, found by what
+it was when its window opened (the endpoint's table, the application's
+or alias's name), never by its row: a record that changed or went
+meanwhile is refused, never another one changed, and other records keep
+their comments. The tables show the file: they are read again after a
+save, on the GUI thread, and a failed Remove leaves the row shown. `[access]`,
 `[access_owners]` and other excluded sections are never rendered or
 rewritten. Writes contact no endpoint. Each completed change uses the
 same idle-daemon rule: Restart now is offered with Later as the default,
@@ -372,18 +380,24 @@ and a busy or stopped daemon reads it at its next start.
 ## Profiles
 
 The **Profile** menu reads `~/.config/kp-sync/*.toml` only when opened.
-Selecting one starts this same Python installation as
-`python -m kp_sync --profile NAME gui` detached with stdio closed; no
-shell is used. The per-profile GUI lock and private socket decide whether
+`config.toml` is the **Default profile** entry (started without
+`--profile`), never a profile named "config". Selecting one starts this
+same Python installation as `python -m kp_sync --profile NAME gui`
+detached with stdio closed; no shell is used. The per-profile GUI lock and private socket decide whether
 an already-running window is shown or a new one starts.
 
 **Join existing database...** is next to **New database...** on Machines.
 It requires a profile name, an existing `rclone REMOTE:PATH`, key file,
-drive/history folders and a RAM or persistent hub choice. It previews
-`setup HOST --dry-run` and then applies the same arguments with `--yes`;
-`--no-desktop` keeps KeePassXC desktop entries outside this wizard. It
-never opens KeePassXC, creates or moves a database, and never replaces
-an existing profile. The window cannot close while setup runs.
+drive/history folders and a RAM or persistent hub choice. The preview
+lists the cloud folder first and refuses a missing or empty one (nothing
+to join), then shows `setup HOST --dry-run`; Set up applies exactly the
+previewed answers with `--yes` (a preview finishing after a field
+changed enables nothing), with no time limit since the first sync may
+ask. `--no-desktop` keeps KeePassXC desktop entries outside this
+wizard. It never opens KeePassXC, creates or moves a database, and
+never replaces an existing profile: for one, it names the terminal
+`kp-sync setup` command that finishes a setup that stopped partway. The
+window cannot close while setup runs.
 
 ## Wizards
 

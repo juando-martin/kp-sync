@@ -1839,11 +1839,13 @@ class Wizards:
         settings.save_scalars(config, values)
         return settings.after_change(config, self.run_directory)
 
-    def save_settings_table(self, kind, rows):
+    def save_settings_record(self, kind, original, name, value, remove=False):
         from kp_sync.gui import settings
 
         config = self.current_config()
-        settings.save_table(config, kind, rows)
+        settings.save_record(
+            config, kind, original, name, value, remove=remove
+        )
         return settings.after_change(config, self.run_directory)
 
     def restart_settings_daemon(self):
@@ -2022,12 +2024,12 @@ class Wizards:
             commands.join_database_plan, commands.join_database_apply, parent
         )
 
-    def profile_names(self) -> list[str]:
+    def profile_names(self) -> list[str | None]:
         from kp_sync.gui import commands
 
         return commands.profiles()
 
-    def open_profile(self, profile: str) -> None:
+    def open_profile(self, profile: str | None) -> None:
         from kp_sync.gui import commands
 
         commands.open_profile(profile)
@@ -2111,6 +2113,9 @@ class JoinDatabaseDialog(QDialog):
         self._apply = apply
         self.applying = False
         self.ready = False
+        # The answers the preview shown is for; Set up applies them.
+        self.planned = None
+        self.previewed_answers = None
         layout = QVBoxLayout(self)
         layout.addWidget(
             _label(
@@ -2206,14 +2211,25 @@ class JoinDatabaseDialog(QDialog):
             return
         plan = self._plan
         answers = self.answers()
+        self.planned = answers
         self.output.setPlainText(tr("Building the setup preview..."))
         self.planning.start(lambda: plan(answers))
         self.preview.setEnabled(False)
 
     def previewed(self, text, error) -> None:
+        self.preview.setEnabled(True)
+        if self.planned != self.answers():
+            # A field changed while it ran: not a preview of these.
+            self.ready = False
+            self.previewed_answers = None
+            self.output.setPlainText(
+                tr("The answers changed during the preview; preview again.")
+            )
+            self.apply_button.setEnabled(False)
+            return
         self.output.setPlainText(error if error else str(text))
         self.ready = error is None
-        self.preview.setEnabled(True)
+        self.previewed_answers = self.planned if self.ready else None
         self.apply_button.setEnabled(self.ready)
 
     def confirm(self) -> bool:
@@ -2230,7 +2246,12 @@ class JoinDatabaseDialog(QDialog):
         return answer == QMessageBox.StandardButton.Yes
 
     def confirm_and_apply(self) -> None:
-        if not self.ready or self.applying or not self.confirm():
+        if (
+            not self.ready
+            or self.applying
+            or self.previewed_answers != self.answers()
+            or not self.confirm()
+        ):
             return
         self.applying = True
         for widget in (
@@ -2247,7 +2268,7 @@ class JoinDatabaseDialog(QDialog):
         ):
             widget.setEnabled(False)
         apply = self._apply
-        answers = self.answers()
+        answers = self.previewed_answers
         self.output.setPlainText(tr("Setting up the profile..."))
         self.acting.start(lambda: apply(answers))
 

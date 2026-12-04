@@ -1476,6 +1476,13 @@ class PasswordPageKeePassXCTest(QtCase):
         )
         self.assertFalse(page.test_lookup.isEnabled())
         self.assertFalse(page.disconnect.isEnabled())
+        # Lookup no longer configured, a pairing left: removable.
+        page, _fake = self.page(
+            {"configured": False, "paired": True, "error": None}
+        )
+        self.assertFalse(page.test_lookup.isEnabled())
+        self.assertTrue(page.disconnect.isEnabled())
+        self.assertIn("local pairing remains", page.keepassxc.text())
         page, _fake = self.page(
             {
                 "configured": True,
@@ -1526,6 +1533,7 @@ class FakeSettings:
         }
         self.saved = []
         self.table_saves = []
+        self.refuse = None
         self.restarts = 0
 
     def settings_values(self):
@@ -1535,8 +1543,10 @@ class FakeSettings:
         self.saved.append(values)
         return "The daemon is not running."
 
-    def save_settings_table(self, kind, rows):
-        self.table_saves.append((kind, rows))
+    def save_settings_record(self, kind, original, name, value, remove=False):
+        if self.refuse:
+            raise self.refuse
+        self.table_saves.append((kind, original, name, value, remove))
         return "The daemon is not running."
 
     def restart_settings_daemon(self):
@@ -1602,7 +1612,48 @@ class SettingsPageTest(QtCase):
             release.set()
             self.wait_for(lambda: dialog.close_button.isEnabled())
         self.assertEqual(save.call_args.args[0], "endpoints")
+        # Found by what it was, not by its row.
+        self.assertEqual(save.call_args.args[1], fake.tables["endpoints"][0])
         self.assertEqual(save.call_args.args[3]["remote"], "Drive:new")
+
+    def test_tables_are_redrawn_only_on_the_gui_thread(self):
+        page, fake = self.page()
+        threads = []
+        fill = page.fill_tables
+
+        def recorded():
+            threads.append(threading.current_thread())
+            fill()
+
+        page.fill_tables = recorded
+        page.app_table.selectRow(0)
+        page.apps_edit.click()
+        dialog = page.dialogs[0]
+        dialog.save_button.click()
+        self.wait_for(lambda: fake.table_saves and threads)
+        self.assertEqual(
+            fake.table_saves[0][:3], ("apps", "keepassxc", "keepassxc")
+        )
+        self.assertEqual(threads, [threading.main_thread()])
+
+    def test_a_failed_remove_still_shows_the_row(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        from kp_sync.gui.settings import SettingsError
+
+        page, fake = self.page()
+        fake.refuse = SettingsError("synthetic refusal")
+        page.alias_table.selectRow(0)
+        with patch.object(
+            QMessageBox,
+            "question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            page.aliases_remove.click()
+        self.wait_for(lambda: not page.applying)
+        self.assertIn("synthetic refusal", page.message.text())
+        self.assertEqual(page.alias_table.rowCount(), 1)
+        self.assertIn("SERIAL:0000-0001", page.tables["aliases"])
 
     def test_removing_a_row_asks_with_no_as_default(self):
         page, fake = self.page()
@@ -1621,7 +1672,10 @@ class SettingsPageTest(QtCase):
         ):
             page.aliases_remove.click()
         self.wait_for(lambda: fake.table_saves)
-        self.assertEqual(fake.table_saves[0][0], "aliases")
+        self.assertEqual(
+            fake.table_saves[0],
+            ("aliases", "SERIAL:0000-0001", None, None, True),
+        )
 
     def test_without_provider_does_not_load_or_save(self):
         from kp_sync.gui.app import SettingsPage
@@ -1642,11 +1696,11 @@ class ProfileCommandsTest(Base):
             (profiles / name).write_text("")
 
     def test_profiles_are_names_and_start_detached_without_a_shell(self):
-        self.assertTrue(
-            {"config", "lab", "work"}.issubset(
-                commands.profiles(home=self.home)
-            )
-        )
+        # config.toml is the default profile, never one named "config".
+        found = commands.profiles(home=self.home)
+        self.assertIsNone(found[0])
+        self.assertNotIn("config", found)
+        self.assertTrue({"lab", "work"}.issubset(found))
         calls = []
 
         def popen(argv, **kwargs):
@@ -1658,8 +1712,12 @@ class ProfileCommandsTest(Base):
         self.assertNotIn("shell", calls[0][1])
         self.assertIs(calls[0][1]["stdin"], subprocess.DEVNULL)
         self.assertEqual(calls[0][1]["env"], {"X": "Y"})
-        with self.assertRaisesRegex(CommandError, "invalid profile"):
-            commands.open_profile("-bad", popen=popen)
+        commands.open_profile(None, popen=popen)
+        self.assertEqual(calls[1][0][-2:], ["kp_sync", "gui"])
+        self.assertNotIn("--profile", calls[1][0])
+        for bad in ("-bad", "config"):
+            with self.assertRaisesRegex(CommandError, "invalid profile"):
+                commands.open_profile(bad, popen=popen)
 
     def test_join_previews_and_applies_without_creating_a_database(self):
         from kp_sync.gui.commands import NewDatabase
@@ -1672,19 +1730,38 @@ class ProfileCommandsTest(Base):
             desktop=False,
         )
         calls = []
+        timeouts = []
 
-        def run(*args):
+        def run(*args, **kwargs):
             calls.append(args)
+            timeouts.append(kwargs.get("timeout", "default"))
             return Outcome(0, "planned")
 
         with (
             patch.object(commands, "profile_exists", return_value=False),
             patch.object(commands, "run_kp_sync", side_effect=run),
         ):
-            self.assertEqual(commands.join_database_plan(answers), "planned")
+            self.assertEqual(
+                commands.join_database_plan(
+                    answers, folder=lambda answers: "used"
+                ),
+                "planned",
+            )
+            # Nothing to join: refused before any setup.
+            for state in ("missing", "empty"):
+                with (
+                    self.subTest(state=state),
+                    self.assertRaisesRegex(CommandError, "no database"),
+                ):
+                    commands.join_database_plan(
+                        answers, folder=lambda answers: state
+                    )
+            self.assertEqual(len(calls), 1)
             self.assertEqual(
                 commands.join_database_apply(answers).output, "planned"
             )
+        # Its first sync may wait on a question: never killed.
+        self.assertIsNone(timeouts[1])
         self.assertIn("--dry-run", calls[0])
         self.assertIn("--yes", calls[1])
         self.assertIn("--no-desktop", calls[0])
@@ -1692,16 +1769,26 @@ class ProfileCommandsTest(Base):
         self.assertNotIn("KeePassXC", " ".join(calls[0]))
 
     def test_join_refuses_an_existing_profile_before_setup(self):
+        answers = commands.NewDatabase(
+            profile="work",
+            remote="Drive:kp",
+            key_file="~/key.keyx",
+            drive_dir="kp",
+        )
         with patch.object(commands, "profile_exists", return_value=True):
-            with self.assertRaisesRegex(CommandError, "exists already"):
-                commands.join_database_plan(
-                    commands.NewDatabase(
-                        profile="work",
-                        remote="Drive:kp",
-                        key_file="~/key.keyx",
-                        drive_dir="kp",
-                    )
+            for call in (
+                commands.join_database_plan,
+                commands.join_database_apply,
+            ):
+                with self.assertRaisesRegex(
+                    CommandError, "exists already"
+                ) as caught:
+                    call(answers)
+                # How to finish a setup that stopped partway.
+                self.assertIn(
+                    "kp-sync setup --yes --runtime-hub", str(caught.exception)
                 )
+                self.assertIn("-- work", str(caught.exception))
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
@@ -1751,6 +1838,33 @@ class JoinDatabaseDialogTest(QtCase):
             dialog.apply_button.click()
         self.wait_for(lambda: self.applies)
         self.wait_for(lambda: "joined" in dialog.output.toPlainText())
+
+    def test_a_preview_finishing_after_an_edit_enables_nothing(self):
+        dialog, _release = self.dialog()
+        gate = threading.Event()
+        plan = dialog._plan
+
+        def slow(answers):
+            gate.wait(5)
+            return plan(answers)
+
+        dialog._plan = slow
+        dialog.preview.click()
+        dialog.remote.setText("Drive:kp2")  # while it runs
+        gate.set()
+        self.wait_for(lambda: "preview again" in dialog.output.toPlainText())
+        self.assertFalse(dialog.apply_button.isEnabled())
+        with patch.object(dialog, "confirm", return_value=True):
+            dialog.confirm_and_apply()
+        self.assertEqual(self.applies, [])
+        # Previewed again, Set up applies exactly what was previewed.
+        dialog._plan = plan
+        dialog.preview.click()
+        self.wait_for(lambda: dialog.apply_button.isEnabled())
+        with patch.object(dialog, "confirm", return_value=True):
+            dialog.apply_button.click()
+        self.wait_for(lambda: self.applies)
+        self.assertEqual(self.applies[0].remote, "Drive:kp2")
 
     def test_apply_cannot_close_in_flight(self):
         dialog, release = self.dialog()
@@ -2689,7 +2803,7 @@ class ProfileWindowTest(QtCase):
 
         class Wizards:
             def profile_names(self):
-                return ["lab", "work"]
+                return [None, "lab", "work"]
 
             def open_profile(self, profile):
                 test.opened = profile
@@ -2712,16 +2826,37 @@ class ProfileWindowTest(QtCase):
         self.addCleanup(window._shutdown)
         return window
 
+    def test_closing_while_settings_saves_selects_that_page(self):
+        window = self.window()
+        window.categories.setCurrentRow(0)
+        window.settings_page.applying = True
+        try:
+            self.assertIs(window.busy_dialog(), window.settings_page)
+            self.assertFalse(window._may_end())
+        finally:
+            window.settings_page.applying = False
+        self.assertEqual(
+            window.categories.currentRow(),
+            window.pages.index(window.settings_page),
+        )
+        # Still embedded, not shown as a window of its own.
+        self.assertFalse(window.settings_page.isWindow())
+        self.assertNotIn(window.settings_page, window.all_dialogs())
+
     def test_profile_menu_starts_the_selected_profile(self):
         window = self.window()
         window.fill_profiles()
         actions = window.profile_menu.actions()
         self.assertEqual(
-            [action.text() for action in actions], ["lab", "work"]
+            [action.text() for action in actions],
+            ["Default profile", "lab", "work"],
         )
-        self.assertTrue(actions[1].isChecked())
-        actions[0].trigger()
+        self.assertTrue(actions[2].isChecked())
+        self.assertFalse(actions[0].isChecked())
+        actions[1].trigger()
         self.assertEqual(self.opened, "lab")
+        actions[0].trigger()
+        self.assertIsNone(self.opened)
 
     def test_machines_page_opens_join_without_new_database_flow(self):
         window = self.window()

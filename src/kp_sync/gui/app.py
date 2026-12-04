@@ -1910,6 +1910,8 @@ class SettingsPage(Page):
         self.after.done.connect(self.after_saved)
         self.restarting = Task(self)
         self.restarting.done.connect(self.restarted)
+        self.table_reading = Task(self)
+        self.table_reading.done.connect(self.tables_loaded)
         self.update_buttons()
 
     def _control(self, setting):
@@ -2000,6 +2002,20 @@ class SettingsPage(Page):
         self.fill_tables()
         self.message.setText(tr("Settings loaded."))
         self.update_buttons()
+
+    def reload_tables(self) -> None:
+        """Show the tables as the file is now; scalar controls (maybe
+        edited, not saved) are left alone."""
+        if self.settings is None or self.table_reading.running:
+            return
+        self.table_reading.start(self.settings.settings_values)
+
+    def tables_loaded(self, data, error) -> None:
+        if error:
+            self.message.setText(error)
+            return
+        self.tables = data[1]
+        self.fill_tables()
 
     def fill_tables(self) -> None:
         endpoints = self.tables.get("endpoints") or []
@@ -2099,6 +2115,7 @@ class SettingsPage(Page):
             self.message.setText(tr("Not saved:") + " " + error)
             self.update_buttons()
             return
+        self.reload_tables()
         self.message.setText(tr("Saved."))
         self.after.start(lambda: sentence)
 
@@ -2145,37 +2162,38 @@ class SettingsPage(Page):
             return
         from kp_sync.gui.wizards import SettingsRecordDialog
 
-        rows = list(self.tables.get(kind) or ())
         name = None
         initial = {}
-        index = None
+        # What the record is now: the save finds it by this in the file,
+        # never by its row, which can move while the window is open.
+        original = None
         if selected:
-            selected_rows = self._table_selected(kind)
-            if len(selected_rows) != 1:
+            original = self._selected_record(kind)
+            if original is None:
                 return
-            index = selected_rows[0]
             if kind == "endpoints":
-                initial = dict(rows[index])
+                initial = dict(original)
             elif kind == "apps":
-                name = sorted(self.tables["apps"])[index]
+                name = original
                 initial = dict(self.tables["apps"][name])
             else:
-                identity = sorted(self.tables["aliases"])[index]
-                name = identity
-                initial = {"name": self.tables["aliases"][identity]}
+                name = original
+                initial = {"name": self.tables["aliases"][name]}
         if kind in {"apps", "aliases"}:
             name = name or ""
         dialog = SettingsRecordDialog(
             tr("Edit {kind}").format(kind=kind),
             initial,
             lambda new_name, value: self.save_record(
-                kind, index, new_name, value
+                kind, original, new_name, value
             ),
             restart=self.settings.restart_settings_daemon,
             name=name,
             parent=self,
         )
         self.dialogs.append(dialog)
+        # A bound method: Qt delivers it on this (the GUI) thread.
+        dialog.task.done.connect(self.record_saved)
 
         def closed(_result=None):
             if dialog in self.dialogs:
@@ -2185,6 +2203,23 @@ class SettingsPage(Page):
         dialog.finished.connect(closed)
         dialog.show()
 
+    def record_saved(self, _sentence, error) -> None:
+        if not error:
+            self.reload_tables()
+
+    def _selected_record(self, kind: str):
+        """The selected row's endpoint table, or application or alias
+        name; ``None`` unless exactly one row is selected."""
+        selected = self._table_selected(kind)
+        if len(selected) != 1:
+            return None
+        index = selected[0]
+        if kind == "endpoints":
+            rows = list(self.tables.get("endpoints") or ())
+            return dict(rows[index]) if index < len(rows) else None
+        names = sorted(self.tables.get(kind) or {})
+        return names[index] if index < len(names) else None
+
     def _table_selected(self, kind: str) -> list[int]:
         table = {
             "endpoints": self.endpoint_table,
@@ -2193,41 +2228,14 @@ class SettingsPage(Page):
         }[kind]
         return sorted({index.row() for index in table.selectedIndexes()})
 
-    def save_record(self, kind, index, name, value) -> str:
-        if kind == "endpoints":
-            rows = list(self.tables.get("endpoints") or ())
-            if index is None:
-                rows.append(value)
-            else:
-                rows[index] = value
-        elif kind == "apps":
-            rows = dict(self.tables.get("apps") or {})
-            if not name:
-                raise ValueError("an application name is required")
-            old = sorted(rows)[index] if index is not None else None
-            if old is not None and old != name:
-                del rows[old]
-            rows[name] = value
-        elif kind == "aliases":
-            rows = dict(self.tables.get("aliases") or {})
-            if not name:
-                raise ValueError("a drive identity is required")
-            old = sorted(rows)[index] if index is not None else None
-            if old is not None and old != name:
-                del rows[old]
-            rows[name] = str(value.get("name", ""))
-        else:
-            raise ValueError("unknown settings table")
-        sentence = self.settings.save_settings_table(kind, rows)
-        self.tables[kind] = rows
-        self.fill_tables()
-        return sentence
+    def save_record(self, kind, original, name, value) -> str:
+        """Runs in the record window's worker thread: no widget here."""
+        return self.settings.save_settings_record(kind, original, name, value)
 
     def remove_record(self, kind: str) -> None:
-        selected = self._table_selected(kind)
-        if len(selected) != 1:
+        original = self._selected_record(kind)
+        if original is None:
             return
-        index = selected[0]
         answer = QMessageBox.question(
             self,
             tr("Remove setting"),
@@ -2237,18 +2245,14 @@ class SettingsPage(Page):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        if kind == "endpoints":
-            rows = list(self.tables.get("endpoints") or ())
-            del rows[index]
-        else:
-            rows = dict(self.tables.get(kind) or {})
-            del rows[sorted(rows)[index]]
+        # The table shows the row until the file no longer has it.
         self.applying = True
-        self.tables[kind] = rows
-        self.fill_tables()
         self.message.setText(tr("Removing..."))
+        settings = self.settings
         self.saving.start(
-            lambda: self.settings.save_settings_table(kind, rows)
+            lambda: settings.save_settings_record(
+                kind, original, None, None, remove=True
+            )
         )
 
     def update_buttons(self) -> None:
@@ -2358,7 +2362,12 @@ class PasswordPage(Page):
         else:
             self.status = status
         error_text = self.status.get("error")
-        if not self.status.get("configured"):
+        if not self.status.get("configured") and self.status.get("paired"):
+            text = tr(
+                "KeePassXC lookup is not configured, but a local pairing "
+                "remains; Disconnect removes it."
+            )
+        elif not self.status.get("configured"):
             text = tr("KeePassXC lookup is not configured.")
         elif error_text:
             text = tr("KeePassXC pairing state is unreadable: {error}").format(
@@ -2433,9 +2442,9 @@ class PasswordPage(Page):
         )
         configured = bool(self.status.get("configured"))
         self.test_lookup.setEnabled(usable and configured)
+        # A pairing is removable whether or not lookup is configured.
         self.disconnect.setEnabled(
             usable
-            and configured
             and (
                 bool(self.status.get("paired"))
                 or bool(self.status.get("error"))
@@ -3125,7 +3134,10 @@ class MainWindow(QMainWindow):
             )
             return
         for name in profiles:
-            action = self.profile_menu.addAction(name)
+            # None is the default profile (config.toml, no --profile).
+            action = self.profile_menu.addAction(
+                tr("Default profile") if name is None else name
+            )
             action.setCheckable(True)
             action.setChecked(name == self.profile)
             action.triggered.connect(
@@ -3136,7 +3148,7 @@ class MainWindow(QMainWindow):
                 False
             )
 
-    def open_profile(self, profile: str) -> None:
+    def open_profile(self, profile: str | None) -> None:
         try:
             self.wizards.open_profile(profile)
         except Exception as exc:
@@ -3145,7 +3157,7 @@ class MainWindow(QMainWindow):
             )
             self.statusBar().showMessage(
                 tr("Cannot open profile {profile}: {error}").format(
-                    profile=profile, error=exc
+                    profile=profile or tr("Default profile"), error=exc
                 )
             )
 
@@ -3243,12 +3255,14 @@ class MainWindow(QMainWindow):
             + list(self.upgrade_page.dialogs)
             + list(self.daemon_page.dialogs)
             + list(self.settings_page.dialogs)
-            + [self.settings_page]
         )
 
     def busy_dialog(self):
-        """A dialog still applying a change; its result must be seen."""
-        for dialog in self.all_dialogs():
+        """A dialog still applying a change; its result must be seen.
+
+        The Settings page saving counts too (a page, not a dialog).
+        """
+        for dialog in self.all_dialogs() + [self.settings_page]:
             if getattr(dialog, "_busy", False) or getattr(
                 dialog, "applying", False
             ):
@@ -3280,6 +3294,13 @@ class MainWindow(QMainWindow):
         if busy is None:
             return True
         # A change is being applied: its window stays, with its result.
+        if busy in self.pages:
+            # An embedded page: select it, never show() it over another.
+            self.categories.setCurrentRow(self.pages.index(busy))
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            return False
         busy.show()
         busy.raise_()
         busy.activateWindow()

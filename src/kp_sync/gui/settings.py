@@ -207,6 +207,103 @@ def save_scalars(config, values: dict[str, dict[str, Any]]):
     return edit_config(path, change)
 
 
+def _plain(item):
+    return item.unwrap() if hasattr(item, "unwrap") else item
+
+
+def _update(table, value: dict) -> None:
+    """Make ``table`` hold ``value``, touching only changed keys, so
+    comments and formatting of the others stay."""
+    for key in [key for key in table if key not in value]:
+        del table[key]
+    for key, item in value.items():
+        if key not in table or _plain(table[key]) != item:
+            table[key] = item
+
+
+CHANGED = "it changed since this window opened it; close it and edit again"
+
+
+def save_record(
+    config, kind: str, original, name, value, *, remove: bool = False
+):
+    """Change one record of an approved table in place, then validate.
+
+    The record is found by what it was when its window opened
+    (``original``: the endpoint's table, or the application's or
+    alias's name; ``None`` adds one), in the file as it is now, so a
+    record that changed or moved meanwhile is refused, never another
+    one edited. Other records keep their comments.
+
+    Raises:
+        SettingsError: The record changed, or the name exists already.
+    """
+    from kp_sync.config_edit import edit_config
+
+    path = config_path(config)
+
+    def change(document):
+        import tomlkit
+
+        if kind == "endpoints":
+            rows = document.get("endpoints")
+            if rows is None:
+                rows = tomlkit.aot()
+                document["endpoints"] = rows
+            if original is None:
+                rows.append(tomlkit.item(value))
+                return
+            for index, entry in enumerate(rows):
+                if _plain(entry) == original:
+                    break
+            else:
+                raise SettingsError(f"endpoint not saved: {CHANGED}")
+            if remove:
+                del rows[index]
+            else:
+                _update(rows[index], value)
+            if not len(rows):
+                document.pop("endpoints", None)
+            return
+        if kind not in {"apps", "aliases"}:
+            raise SettingsError(f"unknown settings table {kind}")
+        if kind == "apps":
+            parent, key = document, "apps"
+        else:
+            parent = document.get("drives")
+            if parent is None:
+                parent = tomlkit.table()
+                document["drives"] = parent
+            key = "aliases"
+        rows = parent.get(key)
+        if rows is None:
+            rows = tomlkit.table()
+            parent[key] = rows
+        item = value if kind == "apps" else str(value.get("name", ""))
+        if not remove and not name:
+            raise SettingsError(
+                "an application name is required"
+                if kind == "apps"
+                else "a drive identity is required"
+            )
+        if original is not None and original not in rows:
+            raise SettingsError(f"{original} not saved: {CHANGED}")
+        if not remove and name != original and name in rows:
+            raise SettingsError(f"{name} exists already")
+        if remove:
+            del rows[original]
+        elif original == name and kind == "apps":
+            _update(rows[name], item)
+        else:
+            if original is not None:
+                del rows[original]
+            rows[name] = item
+        if not len(rows):
+            parent.pop(key, None)
+
+    return edit_config(path, change)
+
+
 def save_table(config, kind: str, rows):
     """Replace one approved table after full validation."""
     from kp_sync.config_edit import edit_config

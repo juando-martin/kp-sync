@@ -31,12 +31,21 @@ dialog_timeout = 600
 db_path = "/vault/pass.kdbx"
 
 [[endpoints]]
-name = "cloud"
+name = "cloud"  # main remote
 type = "rclone"
 remote = "Drive:example"
 
+# The second drive.
+[[endpoints]]
+name = "spare"
+type = "file"
+path = "/media/spare/pass.kdbx"
+
 [apps.keepassxc]
-command = ["keepassxc"]
+command = ["keepassxc"]  # the launcher
+
+[apps.other]
+command = ["other"]
 
 [drives.aliases]
 "SERIAL:0000-0001" = "Daily"
@@ -114,6 +123,78 @@ class SettingsEditTest(Base):
                 {"bad identity": "Not valid"},
             )
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_record_is_edited_in_place_by_its_identity(self):
+        from kp_sync.gui import settings
+
+        data = settings.table_data(self.config)
+        cloud, spare = data["endpoints"]
+        settings.save_record(
+            self.config, "endpoints", spare, None, dict(spare, enabled=False)
+        )
+        self.assertFalse(self.reload().endpoints[1].enabled)
+        settings.save_record(
+            self.config,
+            "apps",
+            "other",
+            "other",
+            {"command": ["other", "--x"]},
+        )
+        text = self.path.read_text()
+        # Other records and unchanged keys keep their comments.
+        for comment in (
+            "# main remote",
+            "# The second drive.",
+            "# the launcher",
+        ):
+            self.assertIn(comment, text)
+        self.assertEqual(
+            self.reload().apps["other"]["command"], ["other", "--x"]
+        )
+        settings.save_record(
+            self.config, "aliases", "SERIAL:0000-0001", "SERIAL:0000-0002",
+            {"name": "Weekly"},
+        )  # fmt: skip
+        self.assertEqual(
+            self.reload().drives["aliases"], {"SERIAL:0000-0002": "Weekly"}
+        )
+        settings.save_record(
+            self.config, "endpoints", None, None,
+            {"name": "third", "type": "file", "path": "/media/x/pass.kdbx"},
+        )  # fmt: skip
+        self.assertEqual(
+            [e.name for e in self.reload().endpoints],
+            ["cloud", "spare", "third"],
+        )
+        settings.save_record(
+            self.config, "apps", "other", None, None, remove=True
+        )
+        self.assertNotIn("other", self.reload().apps)
+
+    def test_a_record_that_changed_meanwhile_is_refused(self):
+        from kp_sync.gui import settings
+
+        data = settings.table_data(self.config)
+        cloud = data["endpoints"][0]
+        # Another window removed "cloud" and changed nothing else.
+        settings.save_record(
+            self.config, "endpoints", cloud, None, None, remove=True
+        )
+        before = self.path.read_bytes()
+        for kind, original, name, value in (
+            ("endpoints", cloud, None, dict(cloud, enabled=False)),
+            ("apps", "gone", "gone", {"command": ["x"]}),
+            ("apps", "other", "keepassxc", {"command": ["x"]}),
+            ("apps", None, "other", {"command": ["x"]}),
+        ):
+            with (
+                self.subTest(kind=kind, original=original, name=name),
+                self.assertRaises(settings.SettingsError),
+            ):
+                settings.save_record(self.config, kind, original, name, value)
+        self.assertEqual(self.path.read_bytes(), before)
+        # The spare endpoint was never touched.
+        self.assertEqual([e.name for e in self.reload().endpoints], ["spare"])
 
 
 @unittest.skipUnless(

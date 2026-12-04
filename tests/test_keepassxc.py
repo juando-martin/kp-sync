@@ -207,6 +207,9 @@ class RetrieveTest(Base):
             "kp_sync.host_identity.machine_id", return_value="0123abcd" * 4
         ):
             self.assertNotEqual(association_directory(self.config), earlier)
+            # Still paired before a lookup moves it into place.
+            self.assertTrue(pairing_status(self.config)["paired"])
+            self.assertTrue(earlier.exists())
             self.assertEqual(self.retrieve(), "test-secret")
             self.assertTrue(self.state_path().exists())
             renamed = replace(self.config, host="another-host")
