@@ -113,3 +113,27 @@ The 20 GUI findings (0.13.0 and 0.14.0) were fixed in `GUI: fix the
 0.13.0 review findings` and `GUI: fix the 0.14.0 review findings`; four
 of the upgrade fix's own five in its last commit, the fifth (`--debug`
 blaming `debug` when an older daemon refuses `refresh`) separately.
+
+### 2026-12-05 review of those fix commits (`/code-review high`)
+
+Nine findings; the queued post-sync answered as not syncing is fixed
+(`Daemon: count a queued sync as syncing`). Open:
+
+- Settings: removing a drive alias always fails (`save_record` reads
+  `value.get` before its `remove` branch; `value` is None).
+- Settings: an application or alias edited elsewhere while its dialog
+  was open is overwritten, not refused (only the name is compared;
+  endpoints compare their content).
+- KeePassXC: `pairing_status` falls back to the host-named directory
+  when the new one lacks `association.json`, but disconnect moves it
+  only when the new directory is absent: "paired" can never be undone.
+- (nit) Settings: a table reload asked for while one runs is dropped,
+  so two quick saves can leave a stale table.
+- (nit) Maintenance counts a blocked store twice (its `blocked` and the
+  `errors` entry raised from it).
+- (nit) Upgrade's "Restart window" refusal names the busy Settings page
+  by its empty window title.
+- (nit) The Profile menu checks "Default profile" for a `--config`
+  window.
+- (pre-existing) Join re-enables Preview after a preview even if a
+  required field was cleared meanwhile.
