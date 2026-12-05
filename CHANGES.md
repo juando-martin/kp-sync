@@ -54,6 +54,10 @@ hold the details; design decisions live in the `design/` chapters.
   `pending.json`) no longer keeps that run as queued: once the file was
   repaired, every later sync request joined the failed run and no sync
   ran until the daemon restarted.
+- `upgrade`, `post-install`, the window and the daemon restart no longer
+  miss a running daemon (or another profile's) while other programs take
+  or release file locks: `/proc/locks` is read again until two readings
+  agree.
 
 ## 0.12.0 (2026-12-03)
 

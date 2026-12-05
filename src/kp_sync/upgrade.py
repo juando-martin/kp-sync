@@ -232,12 +232,27 @@ def lock_held(path: Path, *, table: Path = Path("/proc/locks")) -> bool:
         f"{os.major(metadata.st_dev):02x}:{os.minor(metadata.st_dev):02x}:"
         f"{metadata.st_ino}"
     )
-    for line in table.read_text(encoding="ascii").splitlines():
-        fields = line.split()
-        # A waiting process has "->" in the second column.
-        if fields[1:2] == ["FLOCK"] and key in fields:
-            return True
+    # The kernel serves the table a page per read and resumes by line
+    # number, so a lock taken or released meanwhile shifts the rest and
+    # can make a held one skipped (never one that is not held shown).
+    # Seen once, it is held; absent, only from two identical readings
+    # in a row (nothing changed while reading), or after several.
+    previous = None
+    for _attempt in range(LOCK_TABLE_READS):
+        text = table.read_text(encoding="ascii")
+        for line in text.splitlines():
+            fields = line.split()
+            # A waiting process has "->" in the second column.
+            if fields[1:2] == ["FLOCK"] and key in fields:
+                return True
+        if text == previous:
+            return False
+        previous = text
     return False
+
+
+#: Readings of the lock table before a lock not seen counts as not held.
+LOCK_TABLE_READS = 8
 
 
 def read_status(config: Config, directory: Path, *, ask: bool = True) -> dict:

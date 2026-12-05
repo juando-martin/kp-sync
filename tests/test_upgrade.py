@@ -1678,6 +1678,38 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(found, {2})
 
 
+class LockTableTest(unittest.TestCase):
+    def test_a_lock_skipped_in_one_reading_is_still_seen(self):
+        with tempfile.TemporaryDirectory() as root:
+            lock = Path(root) / "daemon.lock"
+            lock.write_text("")
+            metadata = lock.stat()
+            key = (
+                f"{os.major(metadata.st_dev):02x}:"
+                f"{os.minor(metadata.st_dev):02x}:{metadata.st_ino}"
+            )
+            held = f"2: FLOCK  ADVISORY  WRITE 7 {key} 0 EOF\n"
+            other = "1: FLOCK  ADVISORY  WRITE 9 00:00:1 0 EOF\n"
+            table = Path(root) / "locks"
+            # As the kernel can serve it while other locks change: the
+            # held lock skipped in the first reading, not the second.
+            readings = iter([other, other + "3: x\n", other + held])
+            real = Path.read_text
+
+            def read(path, **kwargs):
+                if path == table:
+                    return next(readings)
+                return real(path, **kwargs)
+
+            with patch.object(Path, "read_text", read):
+                self.assertTrue(up.lock_held(lock, table=table))
+            # Two identical readings without it: not held, no more read.
+            readings = iter([other, other, other + held])
+            with patch.object(Path, "read_text", read):
+                self.assertFalse(up.lock_held(lock, table=table))
+            self.assertEqual(next(readings), other + held)
+
+
 class ImportTest(unittest.TestCase):
     def test_nothing_is_imported_after_the_installation(self):
         # A late import would load the new release into the old process.

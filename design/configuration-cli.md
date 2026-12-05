@@ -300,7 +300,11 @@ it sends nothing but the requests for its package. Steps:
    such as the post-sync for an application its refresh found exited);
    a `keydisk-up-*.pending` marker; another profile's daemon running. A running daemon is asked;
    whether one runs is read from `/proc/locks`, because connecting would
-   start one and taking its lock would make a starting one fail.
+   start one and taking its lock would make a starting one fail. The
+   kernel serves that table a page per read, so a lock changing
+   meanwhile can hide a held one: a lock seen once is held, and one
+   not seen counts as free only after two identical readings in a row
+   (or eight).
    Otherwise the cached status and the unexpired leases on disk are used,
    with a lease per session record. A running daemon's status is asked
    with `"refresh": true`: it looks for applications at once (units,
