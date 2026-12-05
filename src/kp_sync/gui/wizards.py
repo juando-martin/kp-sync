@@ -42,13 +42,25 @@ def tr(text: str) -> str:
 
 
 class Task(QObject):
-    """Runs one function in a thread; ``done(result, error)``."""
+    """Runs one function in a thread; ``done(result, error)``.
+
+    ``running`` is cleared on the GUI thread just before ``done`` is
+    delivered there, so nothing sees it cleared while the result is
+    still on its way (a new start, or a test waiting on it).
+    """
 
     done = Signal(object, object)
+    _finished = Signal(object, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.running = False
+        # Emitted by the worker thread: queued to this object's thread.
+        self._finished.connect(self._finish)
+
+    def _finish(self, result, error) -> None:
+        self.running = False
+        self.done.emit(result, error)
 
     def start(self, function) -> None:
         self.running = True
@@ -61,8 +73,7 @@ class Task(QObject):
                 error = str(exc)
             except Exception as exc:  # shown, never fatal to the window
                 error = f"{type(exc).__name__}: {exc}"
-            self.running = False
-            self.done.emit(result, error)
+            self._finished.emit(result, error)
 
         threading.Thread(target=work, daemon=True).start()
 

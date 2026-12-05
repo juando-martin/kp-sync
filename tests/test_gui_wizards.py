@@ -2631,6 +2631,28 @@ class DriveWizardTest(QtCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class TaskTest(QtCase):
+    def test_running_ends_only_when_the_result_is_delivered(self):
+        from kp_sync.gui.wizards import Task
+
+        task = Task()
+        self.addCleanup(task.deleteLater)
+        finished = threading.Event()
+        seen = []
+        task.done.connect(
+            lambda result, error: seen.append((result, task.running))
+        )
+        task.start(lambda: finished.set() or "result")
+        self.assertTrue(finished.wait(5))
+        time.sleep(0.05)  # the worker has ended; no event processed yet
+        self.assertTrue(task.running)
+        self.assertEqual(seen, [])
+        self.settle(None)
+        self.assertEqual(seen, [("result", False)])
+        self.assertFalse(task.running)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
 class RetireDialogTest(QtCase):
     wait_for = DriveWizardTest.wait_for
 
@@ -3684,7 +3706,10 @@ class DaemonPageTest(QtCase):
         self.assertEqual(self.fake.actions, [])
         with patch.object(page, "confirm", return_value=True):
             page.remove.click()
-            self.wait_for(lambda: self.fake.actions)
+            # Its result shown: Debug waits for a unit action.
+            self.wait_for(
+                lambda: self.fake.actions and not page.acting.running
+            )
         self.assertEqual(self.fake.actions, ["uninstall"])
         page.debug.click()
         self.assertEqual(self.fake.actions[-1], "debug")
