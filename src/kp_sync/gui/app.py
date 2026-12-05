@@ -2174,11 +2174,11 @@ class SettingsPage(Page):
             if kind == "endpoints":
                 initial = dict(original)
             elif kind == "apps":
-                name = original
-                initial = dict(self.tables["apps"][name])
+                name, content = original
+                initial = dict(content)
             else:
-                name = original
-                initial = {"name": self.tables["aliases"][name]}
+                name, content = original
+                initial = {"name": content}
         if kind in {"apps", "aliases"}:
             name = name or ""
         dialog = SettingsRecordDialog(
@@ -2208,8 +2208,9 @@ class SettingsPage(Page):
             self.reload_tables()
 
     def _selected_record(self, kind: str):
-        """The selected row's endpoint table, or application or alias
-        name; ``None`` unless exactly one row is selected."""
+        """The selected row's endpoint table, or application's or
+        alias's ``(name, content)``; ``None`` unless exactly one row is
+        selected."""
         selected = self._table_selected(kind)
         if len(selected) != 1:
             return None
@@ -2217,8 +2218,12 @@ class SettingsPage(Page):
         if kind == "endpoints":
             rows = list(self.tables.get("endpoints") or ())
             return dict(rows[index]) if index < len(rows) else None
-        names = sorted(self.tables.get(kind) or {})
-        return names[index] if index < len(names) else None
+        rows = self.tables.get(kind) or {}
+        names = sorted(rows)
+        if index >= len(names):
+            return None
+        content = rows[names[index]]
+        return names[index], dict(content) if kind == "apps" else content
 
     def _table_selected(self, kind: str) -> list[int]:
         table = {

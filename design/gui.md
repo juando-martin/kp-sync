@@ -368,9 +368,9 @@ flows. Their record is entered as JSON and converted to the exact TOML
 table/list shape before the whole profile is validated. A change edits
 that one record in place in the file as it is when saved, found by what
 it was when its window opened (the endpoint's table, the application's
-or alias's name), never by its row: a record that changed or went
-meanwhile is refused, never another one changed, and other records keep
-their comments. The tables show the file: they are read again after a
+or alias's name and content), never by its row: a record that changed
+or went meanwhile is refused, never another one changed or an edit made
+elsewhere overwritten, and other records keep their comments. The tables show the file: they are read again after a
 save, on the GUI thread, and a failed Remove leaves the row shown. `[access]`,
 `[access_owners]` and other excluded sections are never rendered or
 rewritten. Writes contact no endpoint. Each completed change uses the

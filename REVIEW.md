@@ -116,14 +116,11 @@ blaming `debug` when an older daemon refuses `refresh`) separately.
 
 ### 2026-12-05 review of those fix commits (`/code-review high`)
 
-Nine findings; the queued post-sync answered as not syncing is fixed
-(`Daemon: count a queued sync as syncing`). Open:
+Nine findings; fixed: the queued post-sync answered as not syncing
+(`Daemon: count a queued sync as syncing`), and Settings' alias removal
+and overwrite of records edited elsewhere (`Settings: find
+applications and aliases by their content`). Open:
 
-- Settings: removing a drive alias always fails (`save_record` reads
-  `value.get` before its `remove` branch; `value` is None).
-- Settings: an application or alias edited elsewhere while its dialog
-  was open is overwritten, not refused (only the name is compared;
-  endpoints compare their content).
 - KeePassXC: `pairing_status` falls back to the host-named directory
   when the new one lacks `association.json`, but disconnect moves it
   only when the new directory is absent: "paired" can never be undone.

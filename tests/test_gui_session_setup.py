@@ -136,7 +136,7 @@ class SettingsEditTest(Base):
         settings.save_record(
             self.config,
             "apps",
-            "other",
+            ("other", {"command": ["other"]}),
             "other",
             {"command": ["other", "--x"]},
         )
@@ -152,8 +152,8 @@ class SettingsEditTest(Base):
             self.reload().apps["other"]["command"], ["other", "--x"]
         )
         settings.save_record(
-            self.config, "aliases", "SERIAL:0000-0001", "SERIAL:0000-0002",
-            {"name": "Weekly"},
+            self.config, "aliases", ("SERIAL:0000-0001", "Daily"),
+            "SERIAL:0000-0002", {"name": "Weekly"},
         )  # fmt: skip
         self.assertEqual(
             self.reload().drives["aliases"], {"SERIAL:0000-0002": "Weekly"}
@@ -167,9 +167,26 @@ class SettingsEditTest(Base):
             ["cloud", "spare", "third"],
         )
         settings.save_record(
-            self.config, "apps", "other", None, None, remove=True
+            self.config,
+            "apps",
+            ("other", {"command": ["other", "--x"]}),
+            None,
+            None,
+            remove=True,
         )
         self.assertNotIn("other", self.reload().apps)
+        # The last alias: its table goes, the [drives] section stays.
+        settings.save_record(
+            self.config,
+            "aliases",
+            ("SERIAL:0000-0002", "Weekly"),
+            None,
+            None,
+            remove=True,
+        )
+        self.assertEqual(self.reload().drives["aliases"], {})
+        self.assertNotIn("SERIAL:0000-0002", self.path.read_text())
+        self.assertNotIn("[drives.aliases]", self.path.read_text())
 
     def test_a_record_that_changed_meanwhile_is_refused(self):
         from kp_sync.gui import settings
@@ -183,8 +200,8 @@ class SettingsEditTest(Base):
         before = self.path.read_bytes()
         for kind, original, name, value in (
             ("endpoints", cloud, None, dict(cloud, enabled=False)),
-            ("apps", "gone", "gone", {"command": ["x"]}),
-            ("apps", "other", "keepassxc", {"command": ["x"]}),
+            ("apps", ("gone", {}), "gone", {"command": ["x"]}),
+            ("apps", ("other", {"command": ["other"]}), "keepassxc", {}),
             ("apps", None, "other", {"command": ["x"]}),
         ):
             with (
@@ -195,6 +212,40 @@ class SettingsEditTest(Base):
         self.assertEqual(self.path.read_bytes(), before)
         # The spare endpoint was never touched.
         self.assertEqual([e.name for e in self.reload().endpoints], ["spare"])
+
+    def test_an_edit_made_elsewhere_is_not_overwritten(self):
+        from kp_sync.gui import settings
+
+        opened = settings.table_data(self.config)
+        app = ("other", opened["apps"]["other"])
+        alias = ("SERIAL:0000-0001", opened["aliases"]["SERIAL:0000-0001"])
+        # Another window (or an editor) changed both meanwhile.
+        settings.save_record(
+            self.config, "apps", app, "other", {"command": ["newer"]}
+        )
+        settings.save_record(
+            self.config,
+            "aliases",
+            alias,
+            "SERIAL:0000-0001",
+            {"name": "Newer"},
+        )
+        before = self.path.read_bytes()
+        for kind, original, name, value, remove in (
+            ("apps", app, "other", {"command": ["stale"]}, False),
+            ("apps", app, "renamed", {"command": ["stale"]}, False),
+            ("apps", app, None, None, True),
+            ("aliases", alias, alias[0], {"name": "Stale"}, False),
+            ("aliases", alias, None, None, True),
+        ):
+            with (
+                self.subTest(kind=kind, name=name, remove=remove),
+                self.assertRaisesRegex(settings.SettingsError, "changed"),
+            ):
+                settings.save_record(
+                    self.config, kind, original, name, value, remove=remove
+                )
+        self.assertEqual(self.path.read_bytes(), before)
 
 
 @unittest.skipUnless(

@@ -1632,7 +1632,8 @@ class SettingsPageTest(QtCase):
         dialog.save_button.click()
         self.wait_for(lambda: fake.table_saves and threads)
         self.assertEqual(
-            fake.table_saves[0][:3], ("apps", "keepassxc", "keepassxc")
+            fake.table_saves[0][:3],
+            ("apps", ("keepassxc", {"command": ["keepassxc"]}), "keepassxc"),
         )
         self.assertEqual(threads, [threading.main_thread()])
 
@@ -1674,7 +1675,7 @@ class SettingsPageTest(QtCase):
         self.wait_for(lambda: fake.table_saves)
         self.assertEqual(
             fake.table_saves[0],
-            ("aliases", "SERIAL:0000-0001", None, None, True),
+            ("aliases", ("SERIAL:0000-0001", "Daily"), None, None, True),
         )
 
     def test_without_provider_does_not_load_or_save(self):

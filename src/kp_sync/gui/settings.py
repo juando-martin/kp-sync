@@ -231,9 +231,11 @@ def save_record(
 
     The record is found by what it was when its window opened
     (``original``: the endpoint's table, or the application's or
-    alias's name; ``None`` adds one), in the file as it is now, so a
-    record that changed or moved meanwhile is refused, never another
-    one edited. Other records keep their comments.
+    alias's ``(name, content)``, its table or its name for the drive;
+    ``None`` adds one), in the file as it is now, so a record that
+    changed or moved meanwhile is refused, never another one edited or
+    an edit made elsewhere overwritten. Other records keep their
+    comments.
 
     Raises:
         SettingsError: The record changed, or the name exists already.
@@ -279,24 +281,30 @@ def save_record(
         if rows is None:
             rows = tomlkit.table()
             parent[key] = rows
-        item = value if kind == "apps" else str(value.get("name", ""))
         if not remove and not name:
             raise SettingsError(
                 "an application name is required"
                 if kind == "apps"
                 else "a drive identity is required"
             )
-        if original is not None and original not in rows:
-            raise SettingsError(f"{original} not saved: {CHANGED}")
-        if not remove and name != original and name in rows:
-            raise SettingsError(f"{name} exists already")
+        was = None
+        if original is not None:
+            was, content = original
+            if was not in rows or _plain(rows[was]) != content:
+                raise SettingsError(f"{was} not saved: {CHANGED}")
         if remove:
-            del rows[original]
-        elif original == name and kind == "apps":
+            del rows[was]
+            if not len(rows):
+                parent.pop(key, None)
+            return
+        if name != was and name in rows:
+            raise SettingsError(f"{name} exists already")
+        item = value if kind == "apps" else str(value.get("name", ""))
+        if was == name and kind == "apps":
             _update(rows[name], item)
         else:
-            if original is not None:
-                del rows[original]
+            if was is not None:
+                del rows[was]
             rows[name] = item
         if not len(rows):
             parent.pop(key, None)
