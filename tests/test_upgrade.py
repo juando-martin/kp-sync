@@ -661,6 +661,26 @@ class UpgradeTest(Base):
             self.refused("app:keepassxc")
             manager.running = set()
             self.assertIn("app:keepassxc", controller.leases.leases)
+            # Dropping the lease queues the post-sync: until it has
+            # run, stopping the daemon would cut it short.
+            started, release = threading.Event(), threading.Event()
+
+            def post_sync(*_args, **_kwargs):
+                started.set()
+                release.wait(10)
+                return {"action": "unchanged"}
+
+            with patch.object(controller, "sync", post_sync):
+                try:
+                    self.refused("a synchronization is running")
+                    self.assertTrue(started.wait(10))
+                    self.assertNotIn("app:keepassxc", controller.leases.leases)
+                finally:
+                    release.set()
+                deadline = time.monotonic() + 10
+                while controller.queued_sync is not None:
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
             self.assertEqual(self.upgrade(), 0)
 
     def test_keepassxc_on_d_bus_refuses_whatever_daemon_runs(self):

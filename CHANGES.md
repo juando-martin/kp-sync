@@ -47,7 +47,13 @@ hold the details; design decisions live in the `design/` chapters.
   under the rules the running daemon was started with, still refuses;
   they also ask D-Bus themselves whether KeePassXC is open, so this
   holds with any daemon (without a session bus, as over SSH, they rely
-  on the daemon and the process scan).
+  on the daemon and the process scan). `upgrade` and the daemon
+  restart wait instead while that application's post-sync, or any
+  other synchronization, is queued or running.
+- A daemon whose queued sync failed before starting (an invalid
+  `pending.json`) no longer keeps that run as queued: once the file was
+  repaired, every later sync request joined the failed run and no sync
+  ran until the daemon restarted.
 
 ## 0.12.0 (2026-12-03)
 

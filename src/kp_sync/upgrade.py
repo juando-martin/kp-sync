@@ -424,6 +424,11 @@ def refusals(
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         return [f"cannot read the status: {exc}"]
     decisions = status.get("decisions", {})
+    if status.get("syncing"):
+        # Also one just queued for an application the refresh found
+        # exited: stopping the daemon would cut it to the bounded
+        # shutdown sync.
+        reasons.append("a synchronization is running")
     if decisions:
         reasons.append(
             f"{len(decisions)} pending decision(s): run 'kp-sync resolve'"

@@ -30,8 +30,8 @@ command is a short client that sends it a request over a Unix socket.
   answered `{"type": "accepted"}`, then with
   `{"type": "event", "event": KIND, ...}` lines on the same connection:
   first the current state, then each change, checked every half second.
-  Kinds: `sync` (`syncing`, while a sync holds or waits for the sync
-  slot; `runs` started; `last`: `run`, `action` or `failed`,
+  Kinds: `sync` (`syncing`, while a sync is queued, holds or waits for
+  the sync slot; `runs` started; `last`: `run`, `action` or `failed`,
   `dry_run`), `leases` (`leases`: `name` and `kind` of each) and
   `decisions` (`count` of pending decisions, `null` while the file is
   invalid). Events carry no database content, paths, decision details
@@ -47,7 +47,9 @@ command is a short client that sends it a request over a Unix socket.
   looks for applications before answering, for `upgrade`; an older
   daemon answers "unknown request field"). A failed discovery is logged
   and the leases of the last poll are reported; a stopping daemon does
-  not look. Discoveries are numbered, so an older one never replaces
+  not look. Dropping an exited application's lease queues its
+  post-sync before the answer, which then has `syncing` true.
+  Discoveries are numbered, so an older one never replaces
   the leases of a newer one. No secret ever crosses the socket (a password typed in a
   client's terminal goes straight into the keyring, see Credentials).
 - **Thin daemon**: the daemon only queues requests, tracks leases and

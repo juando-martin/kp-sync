@@ -295,8 +295,10 @@ it sends nothing but the requests for its package. Steps:
 2. **State.** Refuse, listing every reason together: pending decisions;
    a hub saved since the last sync, or a runtime hub that is the only
    copy (checked from the files, also while a daemon runs); any lease
-   (applications, drives, sessions, access); a `keydisk-up-*.pending`
-   marker; another profile's daemon running. A running daemon is asked;
+   (applications, drives, sessions, access); a synchronization the
+   running daemon has queued or is running (its `status` `syncing`,
+   such as the post-sync for an application its refresh found exited);
+   a `keydisk-up-*.pending` marker; another profile's daemon running. A running daemon is asked;
    whether one runs is read from `/proc/locks`, because connecting would
    start one and taking its lock would make a starting one fail.
    Otherwise the cached status and the unexpired leases on disk are used,

@@ -719,6 +719,13 @@ class Controller:
             except Exception as exc:
                 error(f"daemon sync failed: {exc}")
                 future.set_exception(exc)
+            finally:
+                # A run that failed before taking the slot (an invalid
+                # pending file) is no longer queued: later requests
+                # must start a new run, not join this finished one.
+                with self.guard:
+                    if self.queued_sync is future:
+                        self.queued_sync = None
 
         task = self.pool.submit(log.run_for, listeners, execute)
         debug(
@@ -728,6 +735,9 @@ class Controller:
 
         def cancelled(done):
             if done.cancelled():
+                with self.guard:
+                    if self.queued_sync is future:
+                        self.queued_sync = None
                 future.cancel()
 
         task.add_done_callback(cancelled)
@@ -747,8 +757,10 @@ class Controller:
     def status(self):
         """Return cached status, leases, sessions, rescue flag, syncing.
 
-        ``syncing`` is true while a synchronization holds or waits for
-        the sync slot (a GUI does not restart a daemon then).
+        ``syncing`` is true while a synchronization is queued, holds or
+        waits for the sync slot (a GUI does not restart a daemon then,
+        nor does ``upgrade`` stop it): a refresh that drops an exited
+        application's lease queues its post-sync before answering.
         """
         result = (
             SyncEngine(
@@ -774,8 +786,20 @@ class Controller:
                 },
             )["lifecycle"] = "live"
         result["rescue_needed"] = self.rescue_needed
-        result["syncing"] = bool(self.sync_gate.locked() or self.inflight)
+        with self.guard:
+            result["syncing"] = self._syncing()
         return result
+
+    def _syncing(self):
+        """Whether a sync is queued, waits for or holds the slot.
+
+        Called with ``guard`` held.
+        """
+        return bool(
+            self.sync_gate.locked()
+            or self.inflight
+            or self.queued_sync is not None
+        )
 
     def event_state(self):
         """The state a subscriber is told about, without content.
@@ -787,7 +811,7 @@ class Controller:
         """
         with self.guard:
             sync = {
-                "syncing": bool(self.sync_gate.locked() or self.inflight),
+                "syncing": self._syncing(),
                 "runs": self.sync_runs,
                 "last": dict(self.last_sync) if self.last_sync else None,
             }

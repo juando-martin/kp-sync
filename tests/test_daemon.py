@@ -519,6 +519,26 @@ class DaemonTest(unittest.TestCase):
             controller.sync()
         self.assertEqual(self.calls, [])
 
+    def test_a_queued_run_failing_before_the_slot_is_not_joined_later(self):
+        controller = self.controller()
+        pending_path = controller.directory / "pending.json"
+        pending_path.write_text("{invalid", encoding="utf-8")
+        pending_path.chmod(0o600)
+        failed = controller.queue_sync({"ui": "none"})
+        self.assertIsInstance(failed.exception(10), RuntimeError)
+        deadline = time.monotonic() + 10
+        while controller.queued_sync is not None:  # its run has ended
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        # Repaired: nothing is syncing, and a new request starts a run
+        # of its own.
+        pending_path.unlink()
+        self.assertFalse(controller.status()["syncing"])
+        again = controller.queue_sync({"ui": "none"})
+        self.assertIsNot(again, failed)
+        again.result(10)
+        self.assertEqual(len(self.calls), 1)
+
     def test_protocol_rejects_wrong_version_unknown_fields_and_password(self):
         for request in (
             {"command": "sync", "password": "synthetic"},
