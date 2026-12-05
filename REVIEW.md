@@ -116,20 +116,10 @@ blaming `debug` when an older daemon refuses `refresh`) separately.
 
 ### 2026-12-05 review of those fix commits (`/code-review high`)
 
-Nine findings; fixed: the queued post-sync answered as not syncing
-(`Daemon: count a queued sync as syncing`), and Settings' alias removal
-and overwrite of records edited elsewhere (`Settings: find
-applications and aliases by their content`), and a pairing reported
-that disconnect could not remove (`KeePassXC: report an earlier
-pairing only where it is used`). Open:
-
-- (nit) Settings: a table reload asked for while one runs is dropped,
-  so two quick saves can leave a stale table.
-- (nit) Maintenance counts a blocked store twice (its `blocked` and the
-  `errors` entry raised from it).
-- (nit) Upgrade's "Restart window" refusal names the busy Settings page
-  by its empty window title.
-- (nit) The Profile menu checks "Default profile" for a `--config`
-  window.
-- (pre-existing) Join re-enables Preview after a preview even if a
-  required field was cleared meanwhile.
+All nine findings are fixed: the queued post-sync answered as not
+syncing; Settings' alias removal and overwrite of records edited
+elsewhere; a pairing reported that disconnect could not remove; and in
+`GUI: fix the minor G5 review findings`, a dropped table reload, a
+blocked store counted twice, an empty window name, the Default profile
+checked for a `--config` window and Join's Preview re-enabled with a
+required field empty.

@@ -383,7 +383,9 @@ and a busy or stopped daemon reads it at its next start.
 
 The **Profile** menu reads `~/.config/kp-sync/*.toml` only when opened.
 `config.toml` is the **Default profile** entry (started without
-`--profile`), never a profile named "config". Selecting one starts this
+`--profile`), never a profile named "config". This window's profile is
+checked; a window started with `--config PATH` checks none. Selecting
+one starts this
 same Python installation as `python -m kp_sync --profile NAME gui`
 detached with stdio closed; no shell is used. The per-profile GUI lock and private socket decide whether
 an already-running window is shown or a new one starts.

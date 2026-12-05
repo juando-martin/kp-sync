@@ -1616,6 +1616,29 @@ class SettingsPageTest(QtCase):
         self.assertEqual(save.call_args.args[1], fake.tables["endpoints"][0])
         self.assertEqual(save.call_args.args[3]["remote"], "Drive:new")
 
+    def test_a_save_during_a_table_read_is_read_again(self):
+        page, fake = self.page()
+        gate = threading.Event()
+        reads = []
+        read = fake.settings_values
+
+        def slow():
+            reads.append(len(reads))
+            if len(reads) == 1:
+                gate.wait(5)  # read before the second save wrote
+                return read()
+            values, tables = read()
+            tables = dict(tables, aliases={"SERIAL:0000-0002": "Weekly"})
+            return values, tables
+
+        fake.settings_values = slow
+        page.reload_tables()  # after one save
+        page.reload_tables()  # after another, while the first reads
+        gate.set()
+        self.wait_for(lambda: "SERIAL:0000-0002" in page.tables["aliases"])
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(page.alias_table.rowCount(), 1)
+
     def test_tables_are_redrawn_only_on_the_gui_thread(self):
         page, fake = self.page()
         threads = []
@@ -1851,9 +1874,12 @@ class JoinDatabaseDialogTest(QtCase):
 
         dialog._plan = slow
         dialog.preview.click()
-        dialog.remote.setText("Drive:kp2")  # while it runs
+        dialog.remote.setText("")  # while it runs: required, cleared
         gate.set()
         self.wait_for(lambda: "preview again" in dialog.output.toPlainText())
+        self.assertFalse(dialog.preview.isEnabled())
+        dialog.remote.setText("Drive:kp2")
+        self.assertTrue(dialog.preview.isEnabled())
         self.assertFalse(dialog.apply_button.isEnabled())
         with patch.object(dialog, "confirm", return_value=True):
             dialog.confirm_and_apply()
@@ -2250,6 +2276,24 @@ class MaintenanceApplyDialogTest(QtCase):
                 dialog.applied(report, None)
                 self.assertIn("did not finish", dialog.message.text())
 
+    def test_a_blocked_store_is_one_error(self):
+        from kp_sync.gui.wizards import MaintenanceApplyDialog
+
+        # Applied, its blocker is also raised as the store's error.
+        dialog = MaintenanceApplyDialog("Cleanup", "x", lambda: None)
+        self.addCleanup(dialog.deleteLater)
+        dialog.applied(
+            {
+                "errors": ["cloud: ValueError: store history is absent"],
+                "stores": {
+                    "cloud": {"blocked": ["store history is absent"]},
+                    "runtime": {"blocked": []},
+                },
+            },
+            None,
+        )
+        self.assertIn("1 error(s)", dialog.message.text())
+
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
 class RestoreDialogTest(QtCase):
@@ -2298,6 +2342,13 @@ class UpgradeDialogTest(QtCase):
         dialog.restart.click()
         self.assertEqual(restarted, [])
         self.assertIn("Restore version", dialog.message.text())
+        # The Settings page is no window: it is named by its title.
+        page = QWidget(window)
+        page.title = "Settings"
+        busy[0] = page
+        dialog.restart.click()
+        self.assertEqual(restarted, [])
+        self.assertIn("(Settings)", dialog.message.text())
         busy[0] = dialog  # only itself, finished: nothing else applies
         dialog.restart.click()
         self.assertEqual(restarted, [True])
@@ -2789,7 +2840,7 @@ class WizardScreenshotTest(QtCase):
 class ProfileWindowTest(QtCase):
     wait_for = SessionsPageTest.wait_for
 
-    def window(self):
+    def window(self, profile="work", **kwargs):
         import tempfile
         from pathlib import Path
 
@@ -2817,11 +2868,12 @@ class ProfileWindowTest(QtCase):
         self.addCleanup(temp.cleanup)
         window = MainWindow(
             lambda: model.Snapshot(status(), False),
-            profile="work",
+            profile=profile,
             settings=QSettings(
                 str(Path(temp.name) / "gui.ini"), QSettings.Format.IniFormat
             ),
             wizards=Wizards(),
+            **kwargs,
         )
         self.addCleanup(window.deleteLater)
         self.addCleanup(window._shutdown)
@@ -2858,6 +2910,41 @@ class ProfileWindowTest(QtCase):
         self.assertEqual(self.opened, "lab")
         actions[0].trigger()
         self.assertIsNone(self.opened)
+
+    def test_only_the_default_profile_window_checks_default(self):
+        default = self.window(profile=None)
+        default.fill_profiles()
+        self.assertTrue(default.profile_menu.actions()[0].isChecked())
+        # A --config window has no profile either, but is not it.
+        custom = self.window(profile=None, default_profile=False)
+        custom.fill_profiles()
+        self.assertEqual(
+            [a.isChecked() for a in custom.profile_menu.actions()],
+            [False, False, False],
+        )
+
+    def test_a_config_file_is_the_default_profile_only_as_config_toml(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+
+        from kp_sync.gui.app import is_default_profile
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name)
+        directory = home / ".config" / "kp-sync"
+        directory.mkdir(parents=True)
+        (directory / "config.toml").write_text("")
+        (home / "private.toml").write_text("")
+        config = Mock(profile=None, source=directory / "config.toml")
+        self.assertTrue(is_default_profile(config, home=home))
+        config = Mock(profile=None, source=None)
+        self.assertTrue(is_default_profile(config, home=home))
+        config = Mock(profile=None, source=home / "private.toml")
+        self.assertFalse(is_default_profile(config, home=home))
+        config = Mock(profile="work", source=directory / "work.toml")
+        self.assertFalse(is_default_profile(config, home=home))
 
     def test_machines_page_opens_join_without_new_database_flow(self):
         window = self.window()

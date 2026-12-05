@@ -901,12 +901,16 @@ class MaintenanceApplyDialog(QDialog):
             self.output.setPlainText(error)
             return
         # Refusals come back in the report with exit status 1: cleanup's
-        # errors and per-store blockers, repair's blockers.
+        # errors and per-store blockers, repair's blockers. An applied
+        # store's blockers are also raised as its one error ("NAME:
+        # ..."): such a store is counted once.
         errors = list(report.get("errors") or ()) + list(
             report.get("blocked") or ()
         )
-        for entry in (report.get("stores") or {}).values():
-            if isinstance(entry, dict):
+        for name, entry in (report.get("stores") or {}).items():
+            if isinstance(entry, dict) and not any(
+                str(error).startswith(f"{name}: ") for error in errors
+            ):
                 errors += entry.get("blocked") or ()
         self.message.setText(
             tr("Maintenance did not finish: {count} error(s).").format(
@@ -996,7 +1000,11 @@ class UpgradeDialog(QDialog):
                 tr(
                     "Another window is still applying a change ({title}); "
                     "restart when it has finished."
-                ).format(title=other.windowTitle())
+                ).format(
+                    # The Settings page is no window: its page title.
+                    title=other.windowTitle()
+                    or tr(getattr(other, "title", ""))
+                )
             )
             return
         self._restart()
@@ -2193,10 +2201,9 @@ class JoinDatabaseDialog(QDialog):
             desktop=False,
         )
 
-    def changed(self) -> None:
-        self.ready = False
-        self.output.clear()
-        self.preview.setEnabled(
+    def can_preview(self) -> bool:
+        """Not applying, and every required field filled."""
+        return (
             not self.applying
             and bool(self.profile.text().strip())
             and bool(self.remote.text().strip())
@@ -2204,6 +2211,11 @@ class JoinDatabaseDialog(QDialog):
             and bool(self.drive_dir.text().strip())
             and bool(self.history_dir.text().strip())
         )
+
+    def changed(self) -> None:
+        self.ready = False
+        self.output.clear()
+        self.preview.setEnabled(self.can_preview())
         self.apply_button.setEnabled(False)
 
     def preview_now(self) -> None:
@@ -2217,7 +2229,8 @@ class JoinDatabaseDialog(QDialog):
         self.preview.setEnabled(False)
 
     def previewed(self, text, error) -> None:
-        self.preview.setEnabled(True)
+        # A required field may have been cleared while it ran.
+        self.preview.setEnabled(self.can_preview())
         if self.planned != self.answers():
             # A field changed while it ran: not a preview of these.
             self.ready = False

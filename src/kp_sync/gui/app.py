@@ -1912,6 +1912,8 @@ class SettingsPage(Page):
         self.restarting.done.connect(self.restarted)
         self.table_reading = Task(self)
         self.table_reading.done.connect(self.tables_loaded)
+        # A save that finished while a read ran: read once more.
+        self.read_tables_again = False
         self.update_buttons()
 
     def _control(self, setting):
@@ -2006,11 +2008,18 @@ class SettingsPage(Page):
     def reload_tables(self) -> None:
         """Show the tables as the file is now; scalar controls (maybe
         edited, not saved) are left alone."""
-        if self.settings is None or self.table_reading.running:
+        if self.settings is None:
+            return
+        if self.table_reading.running:
+            # It may have read the file before this save wrote it.
+            self.read_tables_again = True
             return
         self.table_reading.start(self.settings.settings_values)
 
     def tables_loaded(self, data, error) -> None:
+        if self.read_tables_again:
+            self.read_tables_again = False
+            self.reload_tables()
         if error:
             self.message.setText(error)
             return
@@ -2824,6 +2833,7 @@ class MainWindow(QMainWindow):
         *,
         profile: str | None,
         settings: QSettings,
+        default_profile: bool | None = None,
         subscribe=None,
         request=None,
         forget=None,
@@ -2833,6 +2843,11 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = settings
         self.profile = profile
+        # Whether this window is the default profile's (config.toml):
+        # without --profile, a --config window is not.
+        self.default_profile = (
+            profile is None if default_profile is None else default_profile
+        )
         self.setWindowTitle(
             tr("KeePass sync")
             + (f" ({profile})" if profile else "")  # profile names are plain
@@ -3144,7 +3159,9 @@ class MainWindow(QMainWindow):
                 tr("Default profile") if name is None else name
             )
             action.setCheckable(True)
-            action.setChecked(name == self.profile)
+            action.setChecked(
+                self.default_profile if name is None else name == self.profile
+            )
             action.triggered.connect(
                 lambda _=False, profile=name: self.open_profile(profile)
             )
@@ -3404,6 +3421,18 @@ class Instance:
             self.lock_file = None
 
 
+def is_default_profile(config, *, home: Path | None = None) -> bool:
+    """Whether ``config`` is the default profile's, ``config.toml``
+    (or built-in defaults), not another file given with ``--config``."""
+    if config.profile is not None:
+        return False
+    if config.source is None:
+        return True
+    home = home or Path(os.environ.get("HOME", "~")).expanduser()
+    default = home / ".config" / "kp-sync" / "config.toml"
+    return Path(config.source).resolve() == default.resolve()
+
+
 def daemon_request(config, run_directory):
     """The window's ``request``: one daemon request, waited for.
 
@@ -3464,6 +3493,7 @@ def run(config, run_directory) -> int:
             ),
             profile=config.profile,
             settings=settings,
+            default_profile=is_default_profile(config),
             # Only a running daemon: with socket activation, even
             # connecting would start one.
             subscribe=model.only_when_running(
