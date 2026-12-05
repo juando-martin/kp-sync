@@ -36,11 +36,13 @@ def _earlier_directory(config: Config) -> Path:
 def pairing_status(config: Config) -> dict:
     """Read local pairing metadata without creating or contacting.
 
-    A pairing still under its earlier, host-named directory counts: a
-    lookup or disconnect moves it into place first.
+    A pairing still under its earlier, host-named directory counts
+    while the current directory does not exist, as a lookup or
+    disconnect moves it into place only then (``_private_directory``).
     """
-    path = association_directory(config) / "association.json"
-    if not os.path.lexists(path):
+    directory = association_directory(config)
+    path = directory / "association.json"
+    if not os.path.lexists(directory):
         path = _earlier_directory(config) / "association.json"
     if not os.path.lexists(path):
         return {

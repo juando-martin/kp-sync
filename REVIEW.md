@@ -119,11 +119,10 @@ blaming `debug` when an older daemon refuses `refresh`) separately.
 Nine findings; fixed: the queued post-sync answered as not syncing
 (`Daemon: count a queued sync as syncing`), and Settings' alias removal
 and overwrite of records edited elsewhere (`Settings: find
-applications and aliases by their content`). Open:
+applications and aliases by their content`), and a pairing reported
+that disconnect could not remove (`KeePassXC: report an earlier
+pairing only where it is used`). Open:
 
-- KeePassXC: `pairing_status` falls back to the host-named directory
-  when the new one lacks `association.json`, but disconnect moves it
-  only when the new directory is absent: "paired" can never be undone.
 - (nit) Settings: a table reload asked for while one runs is dropped,
   so two quick saves can leave a stale table.
 - (nit) Maintenance counts a blocked store twice (its `blocked` and the

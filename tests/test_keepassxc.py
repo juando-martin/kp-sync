@@ -227,6 +227,23 @@ class RetrieveTest(Base):
         self.assertFalse(earlier.exists())
         self.assertEqual(len(self.server.associations), 1)
 
+    def test_an_earlier_pairing_counts_only_where_a_lookup_moves_it(self):
+        self.assertEqual(self.retrieve(), "test-secret")
+        earlier = association_directory(self.config)
+        with patch(
+            "kp_sync.host_identity.machine_id", return_value="0123abcd" * 4
+        ):
+            # The current directory exists already (say a lock left by
+            # an earlier disconnect): nothing moves the earlier one, so
+            # it is not reported as paired, nor offered a disconnect
+            # that could not remove it.
+            current = association_directory(self.config)
+            current.mkdir(mode=0o700, parents=True)
+            self.assertFalse(pairing_status(self.config)["paired"])
+            disconnect(self.config)
+            self.assertFalse(pairing_status(self.config)["paired"])
+        self.assertTrue((earlier / "association.json").exists())
+
     def test_ambiguity_warns_without_choosing_or_disclosing_credentials(self):
         self.server.entries[URL] = [
             {"password": "secret-a"},

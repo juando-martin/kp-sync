@@ -350,8 +350,10 @@ caches, displays or returns the password. It reports only match and
 local-hub-open booleans. **Disconnect** shows its effect and asks with
 No as the default, then runs `keepassxc-disconnect`; KeePassXC's remote
 authorization is still revoked inside KeePassXC. A pairing counts also
-in its pre-PLAN 19 host-named directory, and Disconnect is offered for
-any pairing, whether or not lookup is configured.
+in its pre-PLAN 19 host-named directory while the current directory does
+not exist (only then do a lookup and Disconnect move it into place), and
+Disconnect is offered for any pairing, whether or not lookup is
+configured.
 
 ## Settings
 
