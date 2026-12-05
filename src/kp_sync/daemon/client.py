@@ -36,6 +36,12 @@ class DaemonUnavailable(ClientError):
     pass
 
 
+#: Request fields younger than ``debug``: a daemon refusing one of them
+#: did not refuse ``debug``, so repeating without it would only blame
+#: the wrong field and cost a connection; the caller falls back.
+_NEWER_THAN_DEBUG = frozenset({"refresh"})
+
+
 class Client:
     """Exchange protocol messages with one profile daemon.
 
@@ -227,7 +233,11 @@ class Client:
             except ClientError as exc:
                 # A daemon from before per-request debugging refuses
                 # the field before doing anything: repeat without it.
-                if not (debugged and str(exc) == "unknown request field"):
+                if not (
+                    debugged
+                    and str(exc) == "unknown request field"
+                    and not _NEWER_THAN_DEBUG & fields.keys()
+                ):
                     raise
                 fields = {k: v for k, v in fields.items() if k != "debug"}
                 debugged = False

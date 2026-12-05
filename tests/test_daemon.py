@@ -821,6 +821,23 @@ class DaemonTest(unittest.TestCase):
             self.assertTrue(old_seen[0]["debug"])
             self.assertNotIn("debug", retry_seen[0])
             self.assertIn("predates per-request debugging", stderr.getvalue())
+            # A daemon refusing a field younger than "debug" did not
+            # refuse "debug": no repeat, and nothing blames it.
+            newer, newer_seen = daemon(
+                [{"type": "error", "message": "unknown request field"}]
+            )
+            stderr = io.StringIO()
+            with (
+                patch.object(client, "connect", side_effect=[newer]) as made,
+                contextlib.redirect_stderr(stderr),
+            ):
+                with self.assertRaisesRegex(
+                    ClientError, "unknown request field"
+                ):
+                    client.request("status", activate=False, refresh=True)
+            self.assertEqual(made.call_count, 1)
+            self.assertTrue(newer_seen[0]["debug"])
+            self.assertNotIn("predates", stderr.getvalue())
         finally:
             log.restore_settings(saved)
         # A log line nobody asked for is a protocol error.

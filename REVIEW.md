@@ -111,9 +111,5 @@ nothing further there. Not yet reviewed in detail: the rest of
 
 The 20 GUI findings (0.13.0 and 0.14.0) were fixed in `GUI: fix the
 0.13.0 review findings` and `GUI: fix the 0.14.0 review findings`; four
-of the upgrade fix's own five in its last commit. Open:
-
-- (nit) With `--debug`, an older daemon refusing `refresh` makes
-  `Client.request` blame the `debug` field (a false "predates
-  per-request debugging" line and a third connection) before
-  `read_status` falls back.
+of the upgrade fix's own five in its last commit, the fifth (`--debug`
+blaming `debug` when an older daemon refuses `refresh`) separately.
