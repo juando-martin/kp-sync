@@ -257,6 +257,28 @@ class DaemonTest(unittest.TestCase):
             0o600,
         )
 
+    def test_the_socket_appears_private_and_listening(self):
+        controller = self.controller()
+        path = controller.directory / "control.sock"
+        seen = []
+        chmod = os.chmod
+
+        def watched(target, mode, *args, **kwargs):
+            # When its mode is set, the name clients look for is absent.
+            seen.append(os.path.lexists(path))
+            return chmod(target, mode, *args, **kwargs)
+
+        with patch("kp_sync.daemon.server.os.chmod", watched):
+            self.server(controller)
+        self.assertEqual(seen, [False])
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        # Nothing left under the name it was bound with.
+        self.assertEqual(
+            [entry.name for entry in path.parent.glob(".control-*")], []
+        )
+        result = Client(self.config).request("status", activate=False)
+        self.assertIn("leases", result)
+
     def test_restore_request_runs_through_the_daemon_sync_slot(self):
         controller = self.controller()
         result = controller.handle(

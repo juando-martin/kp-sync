@@ -11,7 +11,10 @@ command is a short client that sends it a request over a Unix socket.
 
 - **Activation**: `kp-sync.socket` listens on
   `$XDG_RUNTIME_DIR/kp-sync/control.sock` (socket 0600, directory 0700) and
-  starts the service on the first request. The daemon checks the peer's
+  starts the service on the first request. A daemon started without
+  activation binds its own socket under a temporary name, sets its mode
+  and listens before renaming it into place, so a client never finds it
+  unready. The daemon checks the peer's
   uid (`SO_PEERCRED`) and rejects anyone else. Requests and replies are
   JSON lines with a protocol version and a small fixed set of requests
   (`sync`, `attach`, `detach`, `run`, `up`, `down`, `eject`, `lease`,

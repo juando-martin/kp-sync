@@ -3,6 +3,7 @@
 """Daemon request handling, synchronization scheduling, and sockets."""
 
 import concurrent.futures
+import contextlib
 import fcntl
 import hashlib
 import itertools
@@ -2117,10 +2118,22 @@ class Server:
                         "refusing to remove an unsafe socket path"
                     )
                 self.path.unlink()
+            # Ready before it has its name: a client finding the path
+            # must never see it before its mode (and refuse it) or
+            # before it listens.
+            staged = self.path.with_name(f".control-{uuid.uuid4().hex}.sock")
             self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            self.listener.bind(str(self.path))
-            os.chmod(self.path, 0o600)
-            self.listener.listen(16)
+            try:
+                self.listener.bind(str(staged))
+                os.chmod(staged, 0o600)
+                self.listener.listen(16)
+                os.rename(staged, self.path)
+            except BaseException:
+                self.listener.close()
+                self.listener = None
+                with contextlib.suppress(FileNotFoundError):
+                    staged.unlink()
+                raise
             self.own_socket = True
         self.listener.settimeout(0.2)
 
