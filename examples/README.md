@@ -178,7 +178,9 @@ history, publishes the history and fills the other places.
    history folder or drive folder of another database. For example
    profile `beta-work` with `remote = "GoogleDrive:kp-work"`,
    `[drives] directory = "kp-work"` and its own `hub` and `key_file`
-   (`db_name` if the file is not `pass.kdbx`).
+   (`key_file = false` for a database its password alone opens; `db_name`
+   if the file is not `pass.kdbx`). The GUI's **New database** wizard
+   can also create a new key file at a path you choose.
 3. Create the cloud folder (`rclone mkdir GoogleDrive:kp-work`): kp-sync
    never creates it, so a mistyped `remote` is reported instead of
    starting a second history. Put the file in one place: the hub path on

@@ -1573,7 +1573,11 @@ class SyncEngine:
             )
             if password is None:
                 password = self._cached_password()
-                if password is not None and self.config.key_file.is_file():
+                if (
+                    password is not None
+                    and self.config.key_file is not None
+                    and self.config.key_file.is_file()
+                ):
                     key_file = self.config.key_file
             if password is not None:
                 self._known_credentials.append((password, key_file))
@@ -2775,7 +2779,7 @@ class SyncEngine:
             else None
         )
         password, key_file = self._request_credentials()
-        if password is None or key_file is None:
+        if password is None:
             return PreparedRestore(
                 None,
                 (),
@@ -3090,7 +3094,10 @@ class SyncEngine:
         if password is None:
             return fingerprints
         key_file = (
-            self.config.key_file if self.config.key_file.is_file() else None
+            self.config.key_file
+            if self.config.key_file is not None
+            and self.config.key_file.is_file()
+            else None
         )
         result = dict(fingerprints)
         from pykeepass.exceptions import CredentialsError
@@ -3139,7 +3146,23 @@ class SyncEngine:
             )
             return None
 
+    def _key_file(self) -> tuple[bool, Path | None]:
+        """``(cancelled, key file)``; ``(False, None)`` without one.
+
+        A profile without a key file (``key_file = false``) needs none,
+        so nothing is asked and nothing can be cancelled.
+        """
+        if self.config.key_file is None:
+            return False, None
+        key_file = self.credentials.key_file(self.ui)
+        return key_file is None, key_file
+
     def _request_credentials(self) -> tuple[str | None, Path | None]:
+        """The password and key file, or ``(None, None)`` if cancelled.
+
+        A cancellation always leaves the password ``None``; the key file
+        is ``None`` also for a database without one.
+        """
         if self.config.credentials.get("keepassxc"):
             if self._browser_credentials is not None:
                 return self._browser_credentials
@@ -3158,8 +3181,8 @@ class SyncEngine:
                         message, ("Continue with the password fallback",)
                     )
                 if supplied is not None:
-                    key_file = self.credentials.key_file(self.ui)
-                    if key_file is None:
+                    cancelled, key_file = self._key_file()
+                    if cancelled:
                         return None, None
                     if self._opens_an_observed_copy(
                         supplied, key_file, strict=True
@@ -3180,8 +3203,8 @@ class SyncEngine:
                 password = self.credentials.password(self.ui)
                 if password is None:
                     return None, None
-                key_file = self.credentials.key_file(self.ui)
-                if key_file is None:
+                cancelled, key_file = self._key_file()
+                if cancelled:
                     return None, None
                 if password != previous and not self._opens_an_observed_copy(
                     password, key_file
@@ -3204,7 +3227,7 @@ class SyncEngine:
         raise SyncError("the supplied password was rejected three times")
 
     def _verify_first_version(
-        self, source: Observation, password: str, key_file: Path
+        self, source: Observation, password: str, key_file: Path | None
     ):
         return verify_candidate(
             source.local_path,
@@ -3245,8 +3268,8 @@ class SyncEngine:
                     f"{reason}; the password was confirmed, so the key "
                     "file may not be this database's"
                 )
-            key_file = self.credentials.key_file(self.ui)
-            if key_file is None:
+            cancelled, key_file = self._key_file()
+            if cancelled:
                 self._restore_cached_password(cached)
                 return reason
             try:
@@ -3344,11 +3367,20 @@ class SyncEngine:
             return None, None
         key_choice = self.ui.choose(
             f"Key file for KeePass copy {database_path.name}",
-            ("configured key file", "choose another key file", "no key file"),
+            (
+                (
+                    "configured key file",
+                    "choose another key file",
+                    "no key file",
+                )
+                if self.config.key_file is not None
+                # Without one configured: none first, then a chosen one.
+                else ("no key file", "choose a key file")
+            ),
         )
         if key_choice is None:
             return None, None
-        if key_choice == "choose another key file":
+        if key_choice in {"choose another key file", "choose a key file"}:
             key_file = self.ui.file_path("Select this copy's key file")
             if key_file is None:
                 return None, None
@@ -3513,7 +3545,7 @@ class SyncEngine:
                 None,
             )
         password, key_file = self._request_credentials()
-        if password is None or key_file is None:
+        if password is None:
             return (
                 None,
                 (),
@@ -3727,7 +3759,7 @@ class SyncEngine:
                 f"version, but {blocker}"
             )
         password, key_file = self._request_credentials()
-        if password is None or key_file is None:
+        if password is None:
             return wait(
                 "the first version needs the password and a readable "
                 "key file; copies were left unchanged"
@@ -3890,7 +3922,7 @@ class SyncEngine:
         )
         decision_key = f"unknown:{input_key}"
         password, key_file = self._request_credentials()
-        if password is None or key_file is None:
+        if password is None:
             return (
                 None,
                 (),
@@ -4064,7 +4096,7 @@ class SyncEngine:
         input_key = _merge_input_key(current, input_items)
         decision_key = f"foreign:{input_key}"
         password, key_file = self._request_credentials()
-        if password is None or key_file is None:
+        if password is None:
             return (
                 None,
                 (),

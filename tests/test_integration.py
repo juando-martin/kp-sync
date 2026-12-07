@@ -523,6 +523,37 @@ class IntegrationTest(unittest.TestCase):
         self.assertFalse(by_name["keyring-possession"].ok)
         self.assertFalse(by_name["socket-protocol"].ok)
 
+    def test_doctor_key_file_check_without_a_key_file(self):
+        paths = InstallPaths(
+            self.home / ".config/systemd/user",
+            self.home / ".local/share/applications",
+            self.home / ".config/autostart",
+        )
+
+        def key_check(config):
+            checks = doctor(
+                config,
+                home=self.home,
+                paths=paths,
+                runtime_dir=self.runtime,
+                runner=lambda argv, **kwargs: subprocess.CompletedProcess(
+                    argv, 0, "enabled\n", ""
+                ),
+                socket_probe=lambda path: (False, "no response"),
+                keyring_probe=lambda: (False, "EACCES"),
+                swap_probe=lambda: (True, ""),
+                encrypted_hub_probe=lambda config: (True, ""),
+            )
+            return {item.name: item for item in checks}["key-file"]
+
+        missing = key_check(
+            replace(self.config, key_file=self.home / "absent.keyx")
+        )
+        self.assertFalse(missing.ok)
+        none = key_check(replace(self.config, key_file=None))
+        self.assertTrue(none.ok)
+        self.assertIn("password alone", none.message)
+
     def test_doctor_reads_keepassxc_setting_under_xdg_config_home(self):
         paths = InstallPaths(
             self.home / ".config/systemd/user",

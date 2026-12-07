@@ -157,7 +157,12 @@ def raw_config(config) -> dict[str, Any]:
 def scalar_values(config) -> dict[str, dict[str, Any]]:
     """Normalized values, including defaults, for every scalar form."""
     values = {
-        "profile": {"key_file": str(config.key_file)},
+        # Empty: no key file, key_file = false (PLAN 26).
+        "profile": {
+            "key_file": (
+                "" if config.key_file is None else str(config.key_file)
+            )
+        },
         **{
             section: {
                 setting.key: getattr(config, section)[setting.key]
@@ -202,7 +207,10 @@ def save_scalars(config, values: dict[str, dict[str, Any]]):
                 document[section] = target
             for setting in settings:
                 if setting.key in changed:
-                    target[setting.key] = changed[setting.key]
+                    value = changed[setting.key]
+                    if setting.key == "key_file" and not value.strip():
+                        value = False  # the password alone opens it
+                    target[setting.key] = value
 
     return edit_config(path, change)
 

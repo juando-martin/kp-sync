@@ -108,6 +108,29 @@ class SetupHostTest(unittest.TestCase):
         )
         self.assertNotIn("--desktop", self.ran[0])
 
+    def test_a_password_only_database(self):
+        status, text = self.setup(
+            runtime_hub=True,
+            no_key_file=True,
+            remote="Drive:kp",
+            desktop=False,
+            yes=True,
+        )
+        self.assertEqual(status, 0, text)
+        self.assertNotIn("does not exist yet", text)
+        config = load_config(profile="beta", environ=self.environ)
+        self.assertIsNone(config.key_file)
+        with self.assertRaisesRegex(SetupError, "not both"):
+            self.setup(key_file="k", no_key_file=True)
+
+    def test_none_on_a_terminal_means_no_key_file(self):
+        answers = iter(["", "none", "Drive:kp", "n"])
+        status, text = self.setup(
+            interactive=True, ask=lambda prompt: next(answers)
+        )
+        self.assertIn("key_file = false", text)
+        self.assertFalse(self.profile.exists())
+
     def test_an_existing_profile_is_kept_and_its_options_ignored(self):
         self.profile.parent.mkdir(parents=True)
         self.profile.write_text("# mine\n")

@@ -7,6 +7,13 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Added
 
+- A database may have no key file: `key_file = false` in the profile,
+  `setup --no-key-file`, **No key file (password only)** in the New and
+  Join database windows, or an empty Key file in Settings. Nothing then
+  asks for, checks or stages a key file.
+- The New database window can create a key file (**Create key
+  file...**) at a path you choose: KeePassXC's format, private (0600),
+  never over an existing file.
 - The window and tray icon are KeePassXC's with a coloured sync badge
   (two arrows pointing inwards), so they are no longer taken for
   KeePassXC; the badge's colour shows the state.

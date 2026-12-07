@@ -432,12 +432,13 @@ def restart_window(config, *, execve=None) -> None:
 class NewDatabase:
     """The answers of the new database wizard.
 
-    ``hub`` is a persistent hub path, or ``None`` for one in RAM.
+    ``hub`` is a persistent hub path, or ``None`` for one in RAM;
+    ``key_file`` is ``None`` for a database without one (PLAN 26).
     """
 
     profile: str
     remote: str
-    key_file: str
+    key_file: str | None
     drive_dir: str
     history_dir: str = "kp-sync"
     hub: str | None = None
@@ -451,9 +452,12 @@ class NewDatabase:
         arguments += (
             ["--hub", self.hub] if self.hub is not None else ["--runtime-hub"]
         )
+        arguments += (
+            ["--key-file", self.key_file]
+            if self.key_file is not None
+            else ["--no-key-file"]
+        )
         arguments += [
-            "--key-file",
-            self.key_file,
             "--remote",
             self.remote,
             "--drive-dir",

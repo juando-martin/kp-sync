@@ -115,7 +115,9 @@ def test_lookup(config: Config, *, retrieve_password=None) -> dict:
             str(hub),
             password,
             keyfile=(
-                str(config.key_file) if config.key_file.is_file() else None
+                str(config.key_file)
+                if config.key_file is not None and config.key_file.is_file()
+                else None
             ),
         )
     except (CredentialsError, OSError, ValueError):

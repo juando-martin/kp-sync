@@ -1864,6 +1864,17 @@ class JoinDatabaseDialogTest(QtCase):
         self.wait_for(lambda: dialog.preview.isEnabled())
         return dialog, release
 
+    def test_a_database_without_a_key_file_joins(self):
+        dialog, _release = self.dialog()
+        self.assertIsNone(dialog.key.create)
+        dialog.key_file.setText("")
+        self.assertFalse(dialog.preview.isEnabled())
+        dialog.key.none.setChecked(True)
+        self.assertTrue(dialog.preview.isEnabled())
+        dialog.preview.click()
+        self.wait_for(lambda: dialog.apply_button.isEnabled())
+        self.assertIsNone(self.plans[0].key_file)
+
     def test_preview_is_required_and_apply_defaults_to_no(self):
         dialog, _release = self.dialog()
         self.assertFalse(dialog.apply_button.isEnabled())
@@ -3100,6 +3111,11 @@ class NewDatabaseCommandsTest(unittest.TestCase):
         self.assertNotIn("--no-desktop", applied)
         self.assertEqual(applied[-2:], ["--", "-p"])
 
+    def test_no_key_file(self):
+        arguments = new_answers(key_file=None).setup_arguments(dry_run=True)
+        self.assertIn("--no-key-file", arguments)
+        self.assertNotIn("--key-file", arguments)
+
     def test_where_keepassxc_saves(self):
         from pathlib import Path
 
@@ -3331,6 +3347,51 @@ class NewDatabaseWizardTest(QtCase):
         page.remote.setText("Drive:kp-work")
         page.drive_dir.setText("kp-work")
         page.key_file.setText("~/work.keyx")
+
+    def test_no_key_file_or_a_created_one(self):
+        from pathlib import Path
+
+        wizard = self.wizard()
+        page = wizard.profile_page
+        self.fill(wizard)
+        page.key_file.setText("")
+        self.assertFalse(page.isComplete())
+        page.key.none.setChecked(True)
+        self.assertTrue(page.isComplete())
+        self.assertIsNone(page.answers().key_file)
+        self.assertFalse(page.key_file.isEnabled())
+        self.assertFalse(page.key.create.isEnabled())
+        page.key.none.setChecked(False)
+        self.assertFalse(page.isComplete())
+        # Create key file...: the suggestion follows the profile name.
+        import tempfile
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        asked = []
+
+        def choose(suggested):
+            asked.append(suggested)
+            return str(folder / "work.keyx")
+
+        page.key.choose = choose
+        page.key.create.click()
+        self.assertEqual(asked, [str(Path("~/data/work.keyx").expanduser())])
+        created = folder / "work.keyx"
+        self.assertTrue(created.is_file())
+        self.assertEqual(created.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(page.answers().key_file, str(created))
+        self.assertIn("Keep a copy", page.key.message.text())
+        self.assertTrue(page.isComplete())
+        # Never over an existing file; a cancelled choice does nothing.
+        before = created.read_bytes()
+        page.key.create.click()
+        self.assertEqual(created.read_bytes(), before)
+        self.assertIn("exists already", page.key.message.text())
+        page.key.choose = lambda suggested: ""
+        page.key.create.click()
+        self.assertEqual(page.answers().key_file, str(created))
 
     def test_answers_are_needed_and_the_profile_new(self):
         wizard = self.wizard(exists={"work"})

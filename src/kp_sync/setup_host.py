@@ -39,7 +39,7 @@ class Answers:
 
     host: str
     hub: str | None  # None: the runtime hub
-    key_file: str
+    key_file: str | None  # None: no key file (key_file = false)
     remote: str
     rclone_config: str | None = None
     drive_dir: str = "kp"
@@ -86,7 +86,11 @@ def profile_text(answers: Answers) -> str:
     else:
         lines.append("# The hub is in RAM: $XDG_RUNTIME_DIR/PROFILE/pass.kdbx")
     lines += [
-        f"key_file = {_string(answers.key_file)}",
+        (
+            f"key_file = {_string(answers.key_file)}"
+            if answers.key_file is not None
+            else "key_file = false  # the password alone opens it"
+        ),
         "",
         "[[endpoints]]",
         'name = "cloud"',
@@ -255,6 +259,7 @@ def setup(
     hub: str | None = None,
     runtime_hub: bool = False,
     key_file: str | None = None,
+    no_key_file: bool = False,
     remote: str | None = None,
     rclone_config: str | None = None,
     drive_dir: str | None = None,
@@ -286,6 +291,8 @@ def setup(
         raise SetupError(f"invalid alias name: {alias!r}")
     if hub is not None and runtime_hub:
         raise SetupError("give --hub or --runtime-hub, not both")
+    if key_file is not None and no_key_file:
+        raise SetupError("give --key-file or --no-key-file, not both")
     drive_list = [parse_drive(spec) for spec in drives]
     home = Path(env.get("HOME") or Path.home()).expanduser()
     profiles = home / ".config" / "kp-sync"
@@ -299,6 +306,7 @@ def setup(
                 ("--hub", hub),
                 ("--runtime-hub", runtime_hub or None),
                 ("--key-file", key_file),
+                ("--no-key-file", no_key_file or None),
                 ("--remote", remote),
                 ("--rclone-config", rclone_config),
                 ("--drive-dir", drive_dir),
@@ -319,6 +327,7 @@ def setup(
             hub=None if runtime_hub else hub,
             ask_hub=hub is None and not runtime_hub,
             key_file=key_file,
+            no_key_file=no_key_file,
             remote=remote,
             rclone_config=rclone_config,
             drive_dir=drive_dir,
@@ -329,7 +338,10 @@ def setup(
         check_answers(answers)
         text = profile_text(answers)
         _validated(text, env)
-        if not Path(answers.key_file).expanduser().is_file():
+        if (
+            answers.key_file is not None
+            and not Path(answers.key_file).expanduser().is_file()
+        ):
             out(
                 f"Note: the key file {answers.key_file} does not exist yet; "
                 "the first sync needs it."
@@ -426,12 +438,16 @@ def _answers(
     history_dir: str | None,
     interactive: bool,
     ask: Callable[[str], str],
+    no_key_file: bool = False,
 ) -> Answers:
     missing = [
         option
         for option, value in (
             ("--hub PATH or --runtime-hub", None if ask_hub else True),
-            ("--key-file", key_file),
+            (
+                "--key-file PATH or --no-key-file",
+                key_file or no_key_file or None,
+            ),
             ("--remote", remote),
         )
         if value is None
@@ -453,8 +469,11 @@ def _answers(
             "",
         )
         hub = answer or None
-    if key_file is None:
-        key_file = question("Key file", DEFAULT_KEY_FILE)
+    if key_file is None and not no_key_file:
+        answer = question(
+            "Key file, or none for a password-only database", DEFAULT_KEY_FILE
+        )
+        key_file = None if answer.lower() == "none" else answer
     if remote is None:
         remote = question("Cloud remote (rclone REMOTE:PATH)")
     return Answers(

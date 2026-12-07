@@ -382,6 +382,17 @@ send a request to the daemon, and in time-limited contexts return at once
   run's copy keys are revoked.
 - `kp-sync forget` revokes the profile's main key and all its copy keys
   immediately.
+- Without a key file (`key_file = false`) the password alone opens the
+  database: a missing key file is then never a reason to stop or ask,
+  and a cancelled question is told by the missing password. A copy that
+  does not open is asked for as below, with "no key file" first and
+  "choose a key file" instead of "configured key file".
+- Creating a key file (PLAN 26, owner 2026-12-07) is the one case where
+  kp-sync writes one, and only as an explicit action at a path the user
+  chooses: KeePassXC's XML v2.0 format (32 random bytes as lowercase
+  hex, with the first four bytes of their SHA-256 as `Hash`), mode 0600,
+  never overwriting (an existing path is refused) and never creating
+  its directory. Everything else below still holds for it.
 - The key file is read from its configured path; it is copied only into
   `$XDG_RUNTIME_DIR` (the directories exported to sessions), never
   elsewhere. If it

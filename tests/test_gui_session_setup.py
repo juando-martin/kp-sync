@@ -5,6 +5,7 @@
 import subprocess
 import importlib.util
 import unittest
+from pathlib import Path
 from unittest.mock import Mock
 
 from kp_sync.config import load_config
@@ -81,6 +82,23 @@ class SettingsEditTest(Base):
         self.assertIn("[access]", text)
         self.assertIn('db_path = "/vault/pass.kdbx"', text)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_an_empty_key_file_means_none(self):
+        from kp_sync.gui import settings
+
+        config = settings.save_scalars(
+            self.config, {"profile": {"key_file": " "}}
+        )
+        self.assertIsNone(config.key_file)
+        self.assertIn("key_file = false", self.path.read_text())
+        self.assertIsNone(self.reload().key_file)
+        self.assertEqual(
+            settings.scalar_values(config)["profile"]["key_file"], ""
+        )
+        config = settings.save_scalars(
+            self.reload(), {"profile": {"key_file": "~/k.keyx"}}
+        )
+        self.assertEqual(config.key_file, Path("~/k.keyx").expanduser())
 
     def test_invalid_scalar_is_refused_without_writing(self):
         from kp_sync.gui import settings

@@ -361,8 +361,16 @@ def _build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="hub in RAM, as on a main laptop",
             )
+            key = command_parser.add_mutually_exclusive_group()
+            key.add_argument(
+                "--key-file", metavar="PATH", help="the database's key file"
+            )
+            key.add_argument(
+                "--no-key-file",
+                action="store_true",
+                help="the database has no key file: its password opens it",
+            )
             for option, metavar, text in (
-                ("--key-file", "PATH", "the database's key file"),
                 ("--remote", "REMOTE", "rclone cloud remote, e.g. Drive:kp"),
                 (
                     "--rclone-config",
@@ -676,6 +684,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 hub=args.hub,
                 runtime_hub=args.runtime_hub,
                 key_file=args.key_file,
+                no_key_file=args.no_key_file,
                 remote=args.remote,
                 rclone_config=args.rclone_config,
                 drive_dir=args.drive_dir,

@@ -195,13 +195,20 @@ def _open_hub(
         engine._browser_credentials = None
         engine._transient_passwords.clear()
         engine._known_credentials.clear()
-    if password is None or key_file is None:
+    if password is None or (key_file is None and engine.config.key_file):
         raise SyncError(
-            "recording the database needs a password and readable key file"
+            "recording the database needs a password"
+            + (
+                ""
+                if engine.config.key_file is None
+                else " and readable key file"
+            )
         )
     try:
         database = PyKeePass(
-            str(copy), password=password, keyfile=str(key_file)
+            str(copy),
+            password=password,
+            keyfile=str(key_file) if key_file is not None else None,
         )
     except CredentialsError as exc:
         raise SyncError(

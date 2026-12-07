@@ -125,7 +125,11 @@ def history_data(
 
         info(f"cached password is unavailable for history counts: {exc}")
         password = None
-    key_file = config.key_file if config.key_file.is_file() else None
+    key_file = (
+        config.key_file
+        if config.key_file is not None and config.key_file.is_file()
+        else None
+    )
     database = (
         {
             "root_uuid": str(state.database.root_uuid),

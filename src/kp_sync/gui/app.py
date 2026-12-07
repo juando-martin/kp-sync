@@ -1941,6 +1941,10 @@ class SettingsPage(Page):
             )
         else:
             control = QLineEdit()
+            if setting.key == "key_file":
+                control.setPlaceholderText(
+                    tr("empty: no key file, the password alone opens it")
+                )
         control.setAccessibleName(setting.label)
         return control
 

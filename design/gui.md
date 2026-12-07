@@ -396,7 +396,8 @@ detached with stdio closed; no shell is used. The per-profile GUI lock and priva
 an already-running window is shown or a new one starts.
 
 **Join existing database...** is next to **New database...** on Machines.
-It requires a profile name, an existing `rclone REMOTE:PATH`, key file,
+It requires a profile name, an existing `rclone REMOTE:PATH`, key file
+(or **No key file**),
 drive/history folders and a RAM or persistent hub choice. The preview
 lists the cloud folder first and refuses a missing or empty one (nothing
 to join), then shows `setup HOST --dry-run`; Set up applies exactly the
@@ -464,7 +465,9 @@ command printed is shown.
   SFTP check first and cannot close while the test runs.
 - **New database** (Machines page), on `setup` and "Starting a new
   database" in the examples guide: profile name (refused when it
-  exists), cloud folder, drive and history folders, key file, hub in
+  exists), cloud folder, drive and history folders, key file (a path,
+  with **Create key file...** to write a new one there, or **No key
+  file (password only)**; PLAN 26), hub in
   RAM or a persistent path, desktop entries (off: they replace the
   KeePassXC entries). The plan is the cloud folder check (rclone
   `lsjson`: missing, empty, or in use, which is refused since it may

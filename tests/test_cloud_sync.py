@@ -220,6 +220,9 @@ class CachingCredentials(Credentials):
 
 
 class CloudSyncTest(unittest.TestCase):
+    #: True: the database has no key file (key_file = false, PLAN 26).
+    password_only = False
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -227,8 +230,11 @@ class CloudSyncTest(unittest.TestCase):
         self.remote = self.root / "remote"
         self.remote.mkdir()
         self.runner = FakeRclone(self.remote)
-        self.key = self.root / "fixture.keyx"
-        self.key.write_bytes(b"synthetic shared key")
+        if getattr(self, "password_only", False):
+            self.key = None
+        else:
+            self.key = self.root / "fixture.keyx"
+            self.key.write_bytes(b"synthetic shared key")
         self.cloud_db = self.remote / "pass.kdbx"
         create_database(
             self.cloud_db, password="test-password", keyfile=self.key
@@ -883,6 +889,14 @@ class CloudSyncTest(unittest.TestCase):
         self.assertEqual(self.runner.calls, [])
         local = HistoryState.load(engine.run_directory / "state.json")
         self.assertEqual(local.copies[rec.identity].version, self.initial_sha)
+        # The key file travels with the database, when there is one.
+        self.assertEqual(
+            sorted(path.name for path in staged.iterdir()),
+            sorted(
+                [engine.config.db_name]
+                + ([self.key.name] if self.key is not None else [])
+            ),
+        )
         self.edit(staged / engine.config.db_name, username="remote-user")
         edited = SyncEngine(
             engine.config,
@@ -1683,6 +1697,15 @@ class CloudSyncTest(unittest.TestCase):
         with self.assertRaises(Exception) as raised:
             engine.sync()
         self.assertIn("resolve by hand", str(raised.exception))
+
+
+class PasswordOnlyCloudSyncTest(CloudSyncTest):
+    """The same runs for a database its password alone opens."""
+
+    password_only = True
+
+    def test_wrong_key_file_keeps_the_confirmed_cached_password(self):
+        self.skipTest("no key file is configured, so none is consulted")
 
 
 class BatchedBaseTransferTest(unittest.TestCase):

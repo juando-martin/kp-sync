@@ -161,7 +161,8 @@ class Config:
     require_encrypted: bool
     host: str
     db_name: str
-    key_file: Path
+    #: None: no key file, the password alone opens the database.
+    key_file: Path | None
     endpoints: tuple[EndpointConfig, ...] = ()
     sessions: dict[str, Any] = field(default_factory=dict)
     access: dict[str, Any] = field(default_factory=dict)
@@ -540,7 +541,6 @@ def load_config(
             "require_encrypted": bool,
             "host": str,
             "db_name": str,
-            "key_file": str,
             "endpoints": list,
             "apps": dict,
         },
@@ -836,9 +836,14 @@ def load_config(
 
     persistent = raw.get("hub_persistent", False)
     require_encrypted = raw.get("require_encrypted", persistent)
-    key_file = _expand_path(
-        raw.get("key_file", "~/data/Personal/pass.keyx"), "key_file"
-    )
+    # false: the password alone opens the database (PLAN 26).
+    raw_key_file = raw.get("key_file", "~/data/Personal/pass.keyx")
+    if raw_key_file is False:
+        key_file = None
+    elif isinstance(raw_key_file, str):
+        key_file = _expand_path(raw_key_file, "key_file")
+    else:
+        raise ConfigError("key_file must be a path or false")
     host = raw.get("host", hostname or socket.gethostname())
     db_name = raw.get("db_name", "pass.kdbx")
     if not host:

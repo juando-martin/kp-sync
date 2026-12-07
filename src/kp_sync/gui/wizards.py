@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
+    QWidget,
     QWizard,
     QWizardPage,
 )
@@ -91,6 +92,92 @@ def _label(text: str) -> QLabel:
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     return label
+
+
+class KeyFileField(QWidget):
+    """A key file path, or none: the password alone (PLAN 26).
+
+    With ``creatable``, **Create key file...** writes a new one at a
+    path the user chooses (``kp_sync.keyfile``); ``choose`` asks for
+    that path (a save dialog; tests replace it).
+    """
+
+    changed = Signal()
+
+    def __init__(self, placeholder: str, *, creatable: bool, suggest=None):
+        super().__init__()
+        self._suggest = suggest or (lambda: "~/data/kp-sync.keyx")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.edit = QLineEdit()
+        self.edit.setPlaceholderText(placeholder)
+        self.edit.setAccessibleName(tr("Key file"))
+        self.edit.textChanged.connect(self.changed)
+        row.addWidget(self.edit, 1)
+        self.create = None
+        if creatable:
+            self.create = QPushButton(tr("Create key file..."))
+            self.create.setAccessibleName(tr("Create a new key file"))
+            self.create.clicked.connect(self.create_now)
+            row.addWidget(self.create)
+        layout.addLayout(row)
+        self.none = QCheckBox(tr("No key file (password only)"))
+        self.none.toggled.connect(self._toggled)
+        layout.addWidget(self.none)
+        self.message = _label("")
+        self.message.setVisible(False)
+        layout.addWidget(self.message)
+
+    def _toggled(self, checked: bool) -> None:
+        self.edit.setEnabled(not checked)
+        if self.create is not None:
+            self.create.setEnabled(not checked)
+        self.changed.emit()
+
+    def value(self) -> str | None:
+        """The path given, or ``None`` with no key file."""
+        return None if self.none.isChecked() else self.edit.text().strip()
+
+    def complete(self) -> bool:
+        return self.value() != ""
+
+    def choose(self, suggested: str) -> str:
+        from PySide6.QtWidgets import QFileDialog
+
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            tr("Create a key file"),
+            suggested,
+            tr("KeePass key files (*.keyx);;All files (*)"),
+        )
+        return path
+
+    def create_now(self) -> None:
+        from kp_sync.keyfile import KeyFileError, create_key_file
+
+        suggested = str(
+            Path(self.edit.text().strip() or self._suggest()).expanduser()
+        )
+        path = self.choose(suggested)
+        if not path:
+            return
+        try:
+            created = create_key_file(path)
+        except KeyFileError as exc:
+            self._show(str(exc))
+            return
+        self.edit.setText(str(created))
+        self._show(
+            tr(
+                "Created {path}. Keep a copy of it somewhere safe: "
+                "without it the database cannot be opened."
+            ).format(path=created)
+        )
+
+    def _show(self, text: str) -> None:
+        self.message.setText(text)
+        self.message.setVisible(bool(text))
 
 
 def preview_text(preview: dict) -> str:
@@ -1230,8 +1317,15 @@ class NewProfilePage(QWizardPage):
         self.drive_dir = QLineEdit()
         self.drive_dir.setPlaceholderText("kp-work")
         self.history_dir = QLineEdit("kp-sync")
-        self.key_file = QLineEdit()
-        self.key_file.setPlaceholderText("~/data/work.keyx")
+        self.key = KeyFileField(
+            "~/data/work.keyx",
+            creatable=True,
+            suggest=lambda: (
+                f"~/data/{self.profile.text().strip() or 'kp-sync'}.keyx"
+            ),
+        )
+        self.key_file = self.key.edit
+        self.key.changed.connect(self.completeChanged)
         self.rclone_config = QLineEdit()
         self.rclone_config.setPlaceholderText(tr("rclone's own (optional)"))
         for label, field in (
@@ -1239,9 +1333,12 @@ class NewProfilePage(QWizardPage):
             (tr("Cloud folder (rclone REMOTE:PATH)"), self.remote),
             (tr("Folder on key drives"), self.drive_dir),
             (tr("History folder"), self.history_dir),
-            (tr("Key file"), self.key_file),
+            (tr("Key file"), self.key),
             (tr("rclone configuration"), self.rclone_config),
         ):
+            if field is self.key:
+                form.addRow(label, field)
+                continue
             field.setAccessibleName(label)
             field.textChanged.connect(self.completeChanged)
             form.addRow(label, field)
@@ -1281,7 +1378,7 @@ class NewProfilePage(QWizardPage):
         return NewDatabase(
             profile=self.profile.text().strip(),
             remote=self.remote.text().strip(),
-            key_file=self.key_file.text().strip(),
+            key_file=self.key.value(),
             drive_dir=self.drive_dir.text().strip(),
             history_dir=self.history_dir.text().strip(),
             hub=(
@@ -1299,7 +1396,7 @@ class NewProfilePage(QWizardPage):
             (
                 answers.profile,
                 answers.remote,
-                answers.key_file,
+                answers.key_file != "",
                 answers.drive_dir,
                 answers.history_dir,
             )
@@ -1408,13 +1505,21 @@ class NewDatabasePage(QWizardPage):
         self.steps.setText(
             tr(
                 "In KeePassXC choose Database, New database. Give it a "
-                "password, and add the key file {key} (KeePassXC can "
-                "create it). Save it as:\n\n{path}\n\nThen close it in "
+                "password, {key}. Save it as:\n\n{path}\n\nThen close it in "
                 "KeePassXC (Database, Close database): once set up, it "
                 "is opened through kp-sync. This window never asks for "
                 "the password; the first sync asks in kp-sync's own "
                 "password window, to check the database."
-            ).format(key=answers.key_file, path=self.path)
+            ).format(
+                key=(
+                    tr("and add the key file {key}").format(
+                        key=answers.key_file
+                    )
+                    if answers.key_file is not None
+                    else tr("and no key file")
+                ),
+                path=self.path,
+            )
         )
         self.found = False
         self.look()
@@ -2151,8 +2256,9 @@ class JoinDatabaseDialog(QDialog):
         self.profile = QLineEdit()
         self.remote = QLineEdit()
         self.remote.setPlaceholderText("GoogleDrive:kp")
-        self.key_file = QLineEdit()
-        self.key_file.setPlaceholderText("~/data/Personal/pass.keyx")
+        self.key = KeyFileField("~/data/Personal/pass.keyx", creatable=False)
+        self.key_file = self.key.edit
+        self.key.changed.connect(self.changed)
         self.drive_dir = QLineEdit("kp")
         self.history_dir = QLineEdit("kp-sync")
         self.hub = QLineEdit()
@@ -2162,12 +2268,15 @@ class JoinDatabaseDialog(QDialog):
         for label, field in (
             (tr("Profile name"), self.profile),
             (tr("Existing cloud folder"), self.remote),
-            (tr("Key file"), self.key_file),
+            (tr("Key file"), self.key),
             (tr("Persistent hub (.kdbx, optional)"), self.hub),
             (tr("Folder on key drives"), self.drive_dir),
             (tr("History folder"), self.history_dir),
             (tr("rclone configuration"), self.rclone_config),
         ):
+            if field is self.key:
+                form.addRow(label, field)
+                continue
             field.setAccessibleName(label)
             field.textChanged.connect(self.changed)
             form.addRow(label, field)
@@ -2204,7 +2313,7 @@ class JoinDatabaseDialog(QDialog):
         return NewDatabase(
             profile=self.profile.text().strip(),
             remote=self.remote.text().strip(),
-            key_file=self.key_file.text().strip(),
+            key_file=self.key.value(),
             drive_dir=self.drive_dir.text().strip(),
             history_dir=self.history_dir.text().strip(),
             hub=self.hub.text().strip() or None,
@@ -2218,7 +2327,7 @@ class JoinDatabaseDialog(QDialog):
             not self.applying
             and bool(self.profile.text().strip())
             and bool(self.remote.text().strip())
-            and bool(self.key_file.text().strip())
+            and self.key.complete()
             and bool(self.drive_dir.text().strip())
             and bool(self.history_dir.text().strip())
         )
@@ -2284,7 +2393,7 @@ class JoinDatabaseDialog(QDialog):
             self.close_button,
             self.profile,
             self.remote,
-            self.key_file,
+            self.key,
             self.drive_dir,
             self.history_dir,
             self.hub,

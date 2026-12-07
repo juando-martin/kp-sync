@@ -407,8 +407,12 @@ join this list as one line and wait their turn.
     the client address in a PROXY line and owns the key file's limited
     lifetime. Nothing is installed remotely; the daemon protocol is
     unchanged. First phase: record the design in its chapters. Large.
-26. **Databases without a key file, or with a new one.** Owner,
-    2026-12-07 (live check): the New database wizard cannot continue
+26. **Databases without a key file, or with a new one.** Done
+    2026-12-08 (`key_file = false`, `setup --no-key-file`,
+    `kp_sync/keyfile.py`, wizards' key file field; password-only rerun
+    of the cloud sync suite). Approved 2026-12-07: both, a created key file at a path the user chooses
+    (interaction chapter, "Credentials"; GUI chapter). Owner (live
+    check): the New database wizard cannot continue
     without a key file. Allow a password-only database (the profile
     then needs an explicit "no key file" instead of today's default
     path) and/or offer to create a key file. Decisions first: the

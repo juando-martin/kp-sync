@@ -155,6 +155,21 @@ class ConfigTest(unittest.TestCase):
             with self.assertRaisesRegex(ConfigError, "unknown top-level"):
                 load_config(config_path, environ={"HOME": temp_dir})
 
+    def test_key_file_false_means_none(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "config.toml"
+            config_path.write_text("key_file = false\n", encoding="utf-8")
+            environ = {"HOME": temp_dir, "XDG_RUNTIME_DIR": temp_dir}
+            config = load_config(config_path, environ=environ)
+            self.assertIsNone(config.key_file)
+            for value in ("true", "1", '""'):
+                with self.subTest(value=value):
+                    config_path.write_text(
+                        f"key_file = {value}\n", encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(ConfigError, "key_file"):
+                        load_config(config_path, environ=environ)
+
     def test_invalid_endpoint_and_profile_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             config_path = Path(temp_dir) / "config.toml"

@@ -411,7 +411,7 @@ def stage_session(
     config = manager.config
     if not config.hub.is_file() or config.hub.is_symlink():
         raise SessionError("no database copy is available to stage")
-    if not config.key_file.is_file():
+    if config.key_file is not None and not config.key_file.is_file():
         raise SessionError(f"key file not found: {config.key_file}")
     manager.store.ensure()
     directory = state_directory or manager.run_directory
@@ -428,10 +428,11 @@ def stage_session(
         staging = ensure_private_directory(
             manager.store.staging_path(session_id)
         )
-        for source, name in (
-            (config.hub, config.db_name),
-            (config.key_file, config.key_file.name),
-        ):
+        staged = [(config.hub, config.db_name)]
+        if config.key_file is not None:
+            # A database without a key file is staged alone.
+            staged.append((config.key_file, config.key_file.name))
+        for source, name in staged:
             target = staging / name
             with (
                 source.open("rb") as incoming,

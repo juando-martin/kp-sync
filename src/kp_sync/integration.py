@@ -1213,25 +1213,30 @@ def doctor(
         )
 
     key_path = config.key_file
-    key_ok = (
-        key_path.is_file()
-        and not key_path.is_symlink()
-        and os.access(key_path, os.R_OK)
-    )
-    checks.append(
-        Check(
-            "key-file",
-            key_ok,
-            (
-                f"key file is readable: {key_path}"
-                if key_ok
-                else (
-                    "configured key file is missing, unreadable, or a "
-                    f"symlink: {key_path}"
-                )
-            ),
+    if key_path is None:
+        checks.append(
+            Check("key-file", True, "no key file: the password alone opens it")
         )
-    )
+    else:
+        key_ok = (
+            key_path.is_file()
+            and not key_path.is_symlink()
+            and os.access(key_path, os.R_OK)
+        )
+        checks.append(
+            Check(
+                "key-file",
+                key_ok,
+                (
+                    f"key file is readable: {key_path}"
+                    if key_ok
+                    else (
+                        "configured key file is missing, unreadable, or a "
+                        f"symlink: {key_path}"
+                    )
+                ),
+            )
+        )
 
     checks.extend(_rclone_checks(config, runner, runtime_dir))
     checks.extend(app_discovery_checks(root))

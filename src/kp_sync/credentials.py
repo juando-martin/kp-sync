@@ -264,8 +264,13 @@ class CredentialProvider:
         """Return the configured key file or ask for an alternative.
 
         An alternative is returned for this call and is not persisted.
+        Without a key file (``key_file = false``) nothing is asked and
+        ``None`` is returned: callers tell that from a cancellation by
+        the configuration (``SyncEngine._key_file``).
         """
         path = self.config.key_file
+        if path is None:
+            return None
         if path.is_file() and os.access(path, os.R_OK):
             return path
         selected = ui.file_path(
