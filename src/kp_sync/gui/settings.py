@@ -221,6 +221,13 @@ def _update(table, value: dict) -> None:
             table[key] = item
 
 
+def _same_trivia(item, old):
+    """``item`` with ``old``'s indentation, comment and line ending."""
+    for attribute in ("indent", "comment_ws", "comment", "trail"):
+        setattr(item.trivia, attribute, getattr(old.trivia, attribute))
+    return item
+
+
 CHANGED = "it changed since this window opened it; close it and edit again"
 
 
@@ -302,6 +309,9 @@ def save_record(
         item = value if kind == "apps" else str(value.get("name", ""))
         if was == name and kind == "apps":
             _update(rows[name], item)
+        elif was == name:
+            # In place: the alias keeps its line and its comment.
+            rows[name] = _same_trivia(tomlkit.item(item), rows[name])
         else:
             if was is not None:
                 del rows[was]

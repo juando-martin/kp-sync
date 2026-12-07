@@ -213,6 +213,28 @@ class SettingsEditTest(Base):
         # The spare endpoint was never touched.
         self.assertEqual([e.name for e in self.reload().endpoints], ["spare"])
 
+    def test_an_edited_alias_keeps_its_line_and_comment(self):
+        from kp_sync.gui import settings
+
+        text = self.path.read_text().replace(
+            '"SERIAL:0000-0001" = "Daily"',
+            '"SERIAL:0000-0001" = "Daily"  # the daily drive\n'
+            '"SERIAL:0000-0003" = "Spare"',
+        )
+        self.path.write_text(text)
+        settings.save_record(
+            self.config,
+            "aliases",
+            ("SERIAL:0000-0001", "Daily"),
+            "SERIAL:0000-0001",
+            {"name": "Daily edited"},
+        )
+        self.assertIn(
+            '"SERIAL:0000-0001" = "Daily edited"  # the daily drive\n'
+            '"SERIAL:0000-0003" = "Spare"',
+            self.path.read_text(),
+        )
+
     def test_an_edit_made_elsewhere_is_not_overwritten(self):
         from kp_sync.gui import settings
 
