@@ -1914,6 +1914,9 @@ class SettingsPage(Page):
         self.table_reading.done.connect(self.tables_loaded)
         # A save that finished while a read ran: read once more.
         self.read_tables_again = False
+        # A save's outcome stays shown when the page reads the file
+        # again.
+        self.keep_message = False
         self.update_buttons()
 
     def _control(self, setting):
@@ -1978,6 +1981,7 @@ class SettingsPage(Page):
 
     def loaded_now(self, data, error) -> None:
         if error:
+            self.keep_message = False
             self.message.setText(error)
             self.update_buttons()
             return
@@ -2002,7 +2006,10 @@ class SettingsPage(Page):
                 else:
                     control.setText(str(value))
         self.fill_tables()
-        self.message.setText(tr("Settings loaded."))
+        if self.keep_message:
+            self.keep_message = False
+        else:
+            self.message.setText(tr("Settings loaded."))
         self.update_buttons()
 
     def reload_tables(self) -> None:
@@ -2149,6 +2156,8 @@ class SettingsPage(Page):
     def _finish_saved(self, text: str) -> None:
         self.applying = False
         self.message.setText(text)
+        # Read again (the next snapshot), keeping this outcome shown.
+        self.keep_message = True
         self.loaded = False
         self.update_buttons()
 

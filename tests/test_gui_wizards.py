@@ -1580,6 +1580,25 @@ class SettingsPageTest(QtCase):
         self.assertEqual(fake.saved[0]["profile"], {})
         self.wait_for(lambda: not page.applying)
 
+    def test_the_outcome_of_a_save_stays_shown_after_reading_again(self):
+        from kp_sync.gui import model
+
+        page, fake = self.page()
+        page.controls[("ui", "dialog_timeout")].setValue(42)
+        page.save.click()
+        self.wait_for(lambda: not page.applying and not page.loaded)
+        outcome = page.message.text()
+        self.assertIn("The daemon is not running.", outcome)
+        # The next snapshot reads the file again: the outcome stays.
+        page.show_snapshot(model.Snapshot({}, False))
+        self.wait_for(lambda: page.loaded)
+        self.assertEqual(page.message.text(), outcome)
+        # A later plain reading says so again.
+        page.loaded = False
+        page.show_snapshot(model.Snapshot({}, False))
+        self.wait_for(lambda: page.loaded)
+        self.assertEqual(page.message.text(), "Settings loaded.")
+
     def test_save_with_no_changes_does_not_write(self):
         page, fake = self.page()
         page.save.click()
