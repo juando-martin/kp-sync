@@ -407,6 +407,21 @@ join this list as one line and wait their turn.
     the client address in a PROXY line and owns the key file's limited
     lifetime. Nothing is installed remotely; the daemon protocol is
     unchanged. First phase: record the design in its chapters. Large.
+26. **Databases without a key file, or with a new one.** Owner,
+    2026-12-07 (live check): the New database wizard cannot continue
+    without a key file. Allow a password-only database (the profile
+    then needs an explicit "no key file" instead of today's default
+    path) and/or offer to create a key file. Decisions first: the
+    profile syntax and the engine/verify/session paths that pass a key
+    file; where a created key file may be written (today kp-sync never
+    writes a key file to permanent storage) and its format (KeePassXC's
+    XML v2). Medium.
+27. **A tray icon of its own.** Owner, 2026-12-07 (live check): the
+    tray icon is mistaken for KeePassXC's (seen with an older
+    KeePassXC). Derive it from KeePassXC's installed icon at run time,
+    as now, and paint two arrows pointing inwards over it for
+    synchronization (no icon files bundled, so no licence question);
+    the status colours still apply. Small.
 
 ## Deferred and supervised work
 
