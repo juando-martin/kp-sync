@@ -407,6 +407,7 @@ class CopiesPage(Page):
                 tr("Version"),
             ]
         )
+        self.table.setAccessibleName(tr("Copies"))
         self.layout_.addWidget(self.table)
 
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
@@ -453,6 +454,7 @@ class MachinesPage(Page):
                 tr("Version"),
             ]
         )
+        self.table.setAccessibleName(tr("Machines"))
         self.layout_.addWidget(self.table)
         row = QHBoxLayout()
         self.new_database = QPushButton(tr("New database..."))
@@ -499,6 +501,7 @@ class DecisionsPage(Page):
             )
         )
         self.table = Table([tr("Decision"), tr("Reason")])
+        self.table.setAccessibleName(tr("Pending decisions"))
         self.layout_.addWidget(self.table)
         row = QHBoxLayout()
         row.addStretch(1)
@@ -538,6 +541,7 @@ class DrivesPage(Page):
                 tr("Last synchronized"),
             ]
         )
+        self.table.setAccessibleName(tr("Drives"))
         self.table.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection
         )
@@ -620,6 +624,7 @@ class SessionsPage(Page):
         self.configured = Table(
             [tr("Session"), tr("Target"), tr("Mode"), tr("Service")]
         )
+        self.configured.setAccessibleName(tr("Configured sessions"))
         self.configured.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection
         )
@@ -651,6 +656,7 @@ class SessionsPage(Page):
                 tr("Owner"),
             ]
         )
+        self.live.setAccessibleName(tr("Running sessions"))
         self.live.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection
         )
@@ -2860,7 +2866,7 @@ class MainWindow(QMainWindow):
         self.wizards = wizards
         self.dialogs: list = []
         self.machines = MachinesPage()
-        self.profile_menu = self.menuBar().addMenu(tr("Profile"))
+        self.profile_menu = self.menuBar().addMenu(tr("&Profile"))
         self.profile_menu.aboutToShow.connect(self.fill_profiles)
         self.status_page = StatusPage()
         self.pages: list[Page] = [
@@ -2933,6 +2939,15 @@ class MainWindow(QMainWindow):
             tr("Synchronize, then start KeePassXC as kp-sync run does")
         )
         self.toolbar.addAction(self.open_keepassxc)
+        # Toolbar buttons take no keyboard focus: the menu bar (Alt)
+        # reaches the same actions from the keyboard.
+        self.actions_menu = self.menuBar().addMenu(tr("&Actions"))
+        for action in (
+            self.refresh_action,
+            self.sync_action,
+            self.open_keepassxc,
+        ):
+            self.actions_menu.addAction(action)
         self.remove_action = QAction(tr("Safely remove drive"), self)
         self.sync_action.triggered.connect(lambda: self.send("sync"))
         self.decisions.resolve.clicked.connect(lambda: self.send("resolve"))

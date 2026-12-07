@@ -7,6 +7,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Added
 
+- The window's tables and the review tree have names for screen
+  readers, and an **Actions** menu (Alt+A) reaches Refresh, Sync now and
+  Open KeePassXC from the keyboard.
 - A database may have no key file: `key_file = false` in the profile,
   `setup --no-key-file`, **No key file (password only)** in the New and
   Join database windows, or an empty Key file in Settings. Nothing then

@@ -258,7 +258,10 @@ the terminal. Work items, in this order; each is one branch.
    covers every page; README (what the window does, `pip install
    'kp-sync[gui]'`); `examples/README.md` ("Setting up another machine"
    mentions the extra); `docs/` builds clean (`tools/docs.py build`).
-3. **Accessibility pass:** every control has an accessible name;
+3. **Accessibility pass.** Done 2026-12-08
+   (`tests/test_gui_accessibility.py`; six tables and the review tree
+   were unnamed; an **Actions** menu reaches the toolbar's actions from
+   the keyboard). Every control has an accessible name;
    keyboard-only use of each page and wizard (tab order, default
    buttons); a test walks each page's focus chain.
 4. Then the release (owner): `tools/releases.py release X.Y.Z`, push

@@ -527,7 +527,7 @@ never refresh by themselves.
 | G5 | KeePassXC pairing and test lookup | `keepassxc` module, `keepassxc-disconnect` |
 | — | kp-access leases, uploads and owners: left out (owner, 2026-12-03; to be replaced) | — |
 | G5 | Settings forms, profiles and switching | G2 `config_edit.py` |
-| all | Keyboard and screen-reader use | Qt accessibility names |
+| all | Keyboard and screen-reader use: every focusable control has an accessible name and is in the Tab chain; toolbar actions are also in the **Actions** menu (Alt), since toolbar buttons take no focus; `tests/test_gui_accessibility.py` checks every page and dialog (G6.3) | Qt accessibility names |
 | later | Translations | Qt Linguist files |
 
 Database creation in G4 opens KeePassXC and waits for the file; kp-sync

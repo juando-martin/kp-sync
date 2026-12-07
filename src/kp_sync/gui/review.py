@@ -94,6 +94,7 @@ class ReviewDialog(QDialog):
         layout.addWidget(intro)
 
         self.tree = QTreeWidget()
+        self.tree.setAccessibleName(tr("Conflicting fields"))
         self.tree.setColumnCount(4)
         self.tree.setHeaderLabels(
             [
