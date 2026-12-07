@@ -71,7 +71,12 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   decision count), kept in memory only and bounded. The tray icon shows
   `gui/model.py`'s `tray_state`: syncing, failed (or an unreadable
   status), decision waiting, unsynchronized hub, cloud unreachable at
-  the last run, synchronized, in that order. Closing the window ends
+  the last run, synchronized, in that order. The icon (tray and
+  window) is KeePassXC's installed one, Qt's drive icon without it,
+  with a round badge in its lower right holding two arrows that point
+  inwards, coloured by that state (PLAN 27): kp-sync is never shown as
+  KeePassXC itself. It is painted at run time; no icon file is
+  bundled. Closing the window ends
   the GUI (its dialogs close with it), unless **Keep running in the
   tray when the window is closed** is on (Status page and tray menu,
   off by default) and the tray shows the icon: then it only hides, and

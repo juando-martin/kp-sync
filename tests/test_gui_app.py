@@ -600,6 +600,46 @@ class WindowTest(QtCase):
             window.grab().save(str(directory / f"main-{name}.png"))
 
 
+def badge(icon):
+    """The colour inside the sync mark's badge, below its arrows."""
+    return icon.pixmap(64, 64).toImage().pixelColor(44, 55)
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class SyncIconTest(QtCase):
+    def test_every_state_has_its_colour_over_keepassxc_icon(self):
+        from PySide6.QtGui import QColor
+
+        from kp_sync.gui import style
+
+        states = {
+            model.SYNCED,
+            model.SYNCING,
+            model.UNSYNCED,
+            model.DECISION,
+            model.OFFLINE,
+            model.ERROR,
+        }
+        self.assertEqual(set(style.STATE_COLOURS), states)
+        plain = style.keepassxc_icon("keepassxc")
+        for state in states:
+            with self.subTest(state=state):
+                icon = style.sync_icon(state)
+                self.assertEqual(
+                    badge(icon), QColor(style.STATE_COLOURS[state])
+                )
+                # Small sizes too, as a tray asks for.
+                self.assertFalse(icon.pixmap(16, 16).isNull())
+                if plain is not None:
+                    self.assertNotEqual(badge(plain), badge(icon))
+        # Without KeePassXC installed, Qt's drive icon carries the mark.
+        with patch.object(style, "keepassxc_icon", return_value=None):
+            self.assertEqual(
+                badge(style.sync_icon("error")),
+                QColor(style.STATE_COLOURS["error"]),
+            )
+
+
 class FakeSubscription:
     """Events from a queue; ``None`` ends the stream as a stop does."""
 
@@ -676,6 +716,21 @@ class EventWindowTest(QtCase):
         )
         self.wait_for(lambda: window.state == model.ERROR)
         self.assertIn("Synchronization failed", self.activity(window))
+
+    def test_the_tray_shows_the_sync_mark_in_the_state_colour(self):
+        from PySide6.QtGui import QColor
+
+        from kp_sync.gui.style import STATE_COLOURS
+
+        stream = FakeSubscription()
+        window, _ = self.events_window([stream])
+        self.wait_for(lambda: "Following the daemon" in self.activity(window))
+        idle = {"event": "sync", "syncing": False, "runs": 0, "last": None}
+        stream.queue.put({**idle, "syncing": True})
+        self.wait_for(lambda: window.state == model.SYNCING)
+        self.assertEqual(
+            badge(window.tray.icon()), QColor(STATE_COLOURS["syncing"])
+        )
 
     def test_a_stopped_daemon_is_followed_again_when_it_returns(self):
         first, second = FakeSubscription(), FakeSubscription()

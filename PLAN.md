@@ -416,7 +416,8 @@ join this list as one line and wait their turn.
     file; where a created key file may be written (today kp-sync never
     writes a key file to permanent storage) and its format (KeePassXC's
     XML v2). Medium.
-27. **A tray icon of its own.** Owner, 2026-12-07 (live check): the
+27. **A tray icon of its own.** Done 2026-12-07
+    (`gui/style.py` `sync_icon`; GUI chapter). Owner (live check): the
     tray icon is mistaken for KeePassXC's (seen with an older
     KeePassXC). Derive it from KeePassXC's installed icon at run time,
     as now, and paint two arrows pointing inwards over it for

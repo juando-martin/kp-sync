@@ -7,6 +7,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Added
 
+- The window and tray icon are KeePassXC's with a coloured sync badge
+  (two arrows pointing inwards), so they are no longer taken for
+  KeePassXC; the badge's colour shows the state.
 - The window's Doctor page runs diagnostics only on **Check**, can
   optionally read history stores, sorts problems first and offers
   confirmed local repairs for unit installation or enablement.

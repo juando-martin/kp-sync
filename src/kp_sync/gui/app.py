@@ -62,7 +62,7 @@ from PySide6.QtWidgets import (
 )
 
 from kp_sync.gui import model
-from kp_sync.gui.style import apply_style, icon
+from kp_sync.gui.style import apply_style, icon, sync_icon
 from kp_sync.gui.wizards import Task
 
 #: Milliseconds between two readings of the cached status.
@@ -2504,30 +2504,6 @@ class ActivityPage(Page):
         self.list.scrollToBottom()
 
 
-STATE_ICONS = {
-    model.SYNCED: ("keepassxc", QStyle.StandardPixmap.SP_DialogApplyButton),
-    model.SYNCING: ("view-refresh", QStyle.StandardPixmap.SP_BrowserReload),
-    model.UNSYNCED: (
-        "dialog-information",
-        QStyle.StandardPixmap.SP_MessageBoxInformation,
-    ),
-    model.DECISION: (
-        "dialog-warning",
-        QStyle.StandardPixmap.SP_MessageBoxWarning,
-    ),
-    model.OFFLINE: (
-        "network-offline",
-        QStyle.StandardPixmap.SP_DriveNetIcon,
-    ),
-    model.ERROR: ("dialog-error", QStyle.StandardPixmap.SP_MessageBoxCritical),
-}
-
-
-def state_icon(state: str) -> QIcon:
-    name, fallback = STATE_ICONS[state]
-    return icon(name, fallback)
-
-
 class DaemonPage(Page):
     """The daemon: running or not, start/stop/restart, its messages.
 
@@ -3235,7 +3211,9 @@ class MainWindow(QMainWindow):
         text = tr(model.STATE_TEXT[self.state])
         self.statusBar().showMessage(text)
         if self.tray is not None:
-            self.tray.setIcon(state_icon(self.state))
+            # kp-sync's own mark, coloured by state: never KeePassXC's
+            # icon alone, which it would be taken for.
+            self.tray.setIcon(sync_icon(self.state))
             self.tray.setToolTip(
                 tr("KeePass sync")
                 + (f" ({self.profile})" if self.profile else "")

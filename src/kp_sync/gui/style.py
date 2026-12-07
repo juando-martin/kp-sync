@@ -12,8 +12,17 @@ import configparser
 import os
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPalette
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QGuiApplication,
+    QIcon,
+    QPainter,
+    QPalette,
+    QPen,
+    QPixmap,
+    QPolygonF,
+)
 from PySide6.QtWidgets import QApplication, QStyle
 
 
@@ -97,9 +106,8 @@ def apply_style(app: QApplication, theme: str | None = None) -> None:
         app.setPalette(_dark_palette())
     else:
         app.setPalette(app.style().standardPalette())
-    application = keepassxc_icon("keepassxc")
-    if application is not None:
-        app.setWindowIcon(application)
+    # Not KeePassXC's own icon: kp-sync's must not be taken for it.
+    app.setWindowIcon(sync_icon())
 
 
 def keepassxc_icon(name: str) -> QIcon | None:
@@ -121,6 +129,82 @@ def keepassxc_icon(name: str) -> QIcon | None:
                 if not icon.isNull():
                     return icon
     return None
+
+
+#: The sync mark's colour for each tray state (``gui.model``'s names).
+STATE_COLOURS = {
+    "synced": "#2e7d32",
+    "syncing": "#1565c0",
+    "unsynced": "#f9a825",
+    "decision": "#ef6c00",
+    "offline": "#757575",
+    "error": "#c62828",
+}
+
+_SIZES = (16, 22, 24, 32, 48, 64, 128)
+
+
+def sync_icon(state: str = "synced") -> QIcon:
+    """kp-sync's icon: KeePassXC's, marked as synchronization.
+
+    The installed KeePassXC icon (Qt's drive icon without one) with a
+    round badge in its lower right holding two arrows that point
+    inwards, coloured by ``state`` (``STATE_COLOURS``). Painted at run
+    time: no icon file is bundled.
+    """
+    base = keepassxc_icon("keepassxc") or QApplication.style().standardIcon(
+        QStyle.StandardPixmap.SP_DriveHDIcon
+    )
+    colour = QColor(STATE_COLOURS.get(state, STATE_COLOURS["error"]))
+    result = QIcon()
+    for size in _SIZES:
+        result.addPixmap(_marked(base.pixmap(size, size), size, colour))
+    return result
+
+
+def _marked(base: QPixmap, size: int, colour: QColor) -> QPixmap:
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.drawPixmap(0, 0, base.scaled(size, size))
+        diameter = size * 0.62
+        badge = QRectF(size - diameter, size - diameter, diameter, diameter)
+        painter.setPen(QPen(QColor("white"), max(size / 32, 1)))
+        painter.setBrush(colour)
+        painter.drawEllipse(badge)
+        # Two arrows meeting in the middle: copies brought together.
+        centre = badge.center()
+        reach = diameter * 0.34
+        gap = diameter * 0.06
+        head = diameter * 0.16
+        painter.setPen(
+            QPen(
+                QColor("white"),
+                max(diameter * 0.09, 1),
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+            )
+        )
+        painter.setBrush(QColor("white"))
+        for side in (-1, 1):
+            tip = QPointF(centre.x() + side * gap, centre.y())
+            tail = QPointF(centre.x() + side * reach, centre.y())
+            painter.drawLine(tail, tip)
+            back = tip.x() + side * head
+            painter.drawPolygon(
+                QPolygonF(
+                    [
+                        tip,
+                        QPointF(back, centre.y() - head * 0.8),
+                        QPointF(back, centre.y() + head * 0.8),
+                    ]
+                )
+            )
+    finally:
+        painter.end()
+    return pixmap
 
 
 def icon(name: str, fallback: QStyle.StandardPixmap) -> QIcon:
