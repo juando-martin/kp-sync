@@ -289,6 +289,11 @@ staging/       kp-access ops dir (access-op); holds only the database, its
                temporary upload names and nothing else
 tmp/           fetched copies during a run (removed afterwards)
 control.sock   the daemon's socket (0600)
+daemon.stopping  written by a daemon as it begins to stop (before its
+               final sync, lock still held), removed by the next one: a
+               client then reads files instead of connecting, since a
+               connection queued on systemd's socket would start a new
+               daemon once this one exits
 leases.json    named leases (drives, kp-access) for a daemon restart
 lock           flock held during a sync; keeps `--no-daemon` runs and the
                daemon apart

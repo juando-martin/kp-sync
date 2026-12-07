@@ -279,6 +279,40 @@ class DaemonTest(unittest.TestCase):
         result = Client(self.config).request("status", activate=False)
         self.assertIn("leases", result)
 
+    def test_a_stopping_daemon_is_not_asked(self):
+        from kp_sync.gui.model import daemon_running as window_sees
+        from kp_sync.upgrade import daemon_running, lock_held
+
+        controller = self.controller()
+        directory = controller.directory
+        marker = directory / "daemon.stopping"
+        marker.write_text("")  # left by a previous daemon
+        server = self.server(controller)
+        self.assertFalse(marker.exists())
+        self.assertTrue(daemon_running(directory))
+        seen = []
+        close = controller.close
+
+        def final_sync():
+            # Its lock still held, it is stopping: not to be asked.
+            seen.append(
+                (
+                    lock_held(directory / "daemon.lock"),
+                    daemon_running(directory),
+                    window_sees(directory),
+                )
+            )
+            return close()
+
+        controller.close = final_sync
+        server.stop_event.set()
+        deadline = time.monotonic() + 5
+        while lock_held(directory / "daemon.lock"):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        self.assertEqual(seen, [(True, False, False)])
+        self.assertTrue(marker.exists())
+
     def test_restore_request_runs_through_the_daemon_sync_slot(self):
         controller = self.controller()
         result = controller.handle(

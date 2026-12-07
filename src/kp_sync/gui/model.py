@@ -144,16 +144,17 @@ def _password_cached(config: Config, credentials) -> bool | None:
 
 
 def daemon_running(directory: str | Path) -> bool:
-    """Whether the profile's daemon runs: it holds ``daemon.lock``.
+    """Whether the profile's daemon runs: it holds ``daemon.lock`` and
+    has not begun to stop (``upgrade.daemon_running``).
 
     Read from the kernel's lock table, never by connecting: with socket
     activation systemd owns ``control.sock``, and a connection would
-    start the daemon.
+    start the daemon (also one made while it stops).
     """
-    from kp_sync.upgrade import lock_held
+    from kp_sync.upgrade import daemon_running as running
 
     try:
-        return lock_held(Path(directory) / "daemon.lock")
+        return running(Path(directory))
     except OSError:
         return False
 

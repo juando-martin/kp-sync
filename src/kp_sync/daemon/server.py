@@ -60,7 +60,12 @@ from kp_sync.endpoints.file import _fsync_directory, _rename_noreplace
 from kp_sync import log
 from kp_sync.log import debug, error, info, logged, set_log_file
 from kp_sync.lock import file_lock
-from kp_sync.paths import ensure_private_directory, ensure_run_dir
+from kp_sync.paths import (
+    DAEMON_STOPPING,
+    atomic_write,
+    ensure_private_directory,
+    ensure_run_dir,
+)
 from kp_sync.pending import PendingError, PendingStore, _read_private_json
 from kp_sync.sessions.session import SessionManager, _outcome_clean
 from kp_sync.ui.base import UI
@@ -2095,6 +2100,8 @@ class Server:
         except BlockingIOError:
             os.close(lock_fd)
             raise RuntimeError("a daemon is already running for this profile")
+        # The previous daemon's: clients may ask this one.
+        (self.directory / DAEMON_STOPPING).unlink(missing_ok=True)
         if self.listener is None and os.environ.get("LISTEN_PID") == str(
             os.getpid()
         ):
@@ -2176,6 +2183,13 @@ class Server:
                 )
                 thread.start()
         finally:
+            # Before the final sync, while the lock is still held: from
+            # now on clients do not connect (a connection would start a
+            # new daemon once this one exits).
+            try:
+                atomic_write(self.directory / DAEMON_STOPPING, b"")
+            except OSError as exc:
+                error(f"stopping marker not written: {exc}")
             self.listener.close()
             with self.clients_lock:
                 for connection in self.clients:

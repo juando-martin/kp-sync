@@ -57,8 +57,8 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
 - Pages read `gui/model.py`'s snapshot, in a thread, one reading at a
   time: the running daemon's `status` answer, or the cached status
   `kp-sync status` reads without a daemon. A daemon runs when it holds
-  `daemon.lock` (read from the kernel's lock table); only then does the
-  GUI connect. The socket alone proves nothing: with socket activation
+  `daemon.lock` (read from the kernel's lock table) and has not left
+  `daemon.stopping`; only then does the GUI connect. The socket alone proves nothing: with socket activation
   systemd holds `control.sock`, and connecting would start the daemon,
   so polling it would keep a stopped daemon running. A reading
   that fails is shown as the problem, never a crash. It is read again

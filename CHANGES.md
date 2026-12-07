@@ -58,6 +58,9 @@ hold the details; design decisions live in the `design/` chapters.
   miss a running daemon (or another profile's) while other programs take
   or release file locks: `/proc/locks` is read again until two readings
   agree.
+- A daemon being stopped (its final sync running) is no longer started
+  again by an open window or `kp-sync status`: it marks itself as
+  stopping, and they read its files instead of connecting.
 
 ## 0.12.0 (2026-12-03)
 

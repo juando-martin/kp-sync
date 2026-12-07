@@ -17,7 +17,7 @@ from pathlib import Path
 from kp_sync.config import Config
 from kp_sync.paths import ensure_run_dir
 from kp_sync.services import manage_daemon_service
-from kp_sync.upgrade import lock_held, read_status, use_refusals
+from kp_sync.upgrade import daemon_running, read_status, use_refusals
 
 
 def restart_refusals(
@@ -36,7 +36,7 @@ def restart_refusals(
         running synchronization.
     """
     directory = directory or ensure_run_dir(config.profile)
-    if not lock_held(directory / "daemon.lock"):
+    if not daemon_running(directory):
         return None
     try:
         status = read_status(config, directory)

@@ -80,6 +80,11 @@ def ensure_private_directory(path: str | os.PathLike[str]) -> Path:
     return path
 
 
+#: Left in the runtime directory by a daemon that has begun to stop;
+#: the next daemon removes it (see ``upgrade.daemon_running``).
+DAEMON_STOPPING = "daemon.stopping"
+
+
 def atomic_write(path: str | os.PathLike[str], data: str | bytes) -> None:
     """Atomically write private bytes and fsync both paths."""
     target = Path(path)

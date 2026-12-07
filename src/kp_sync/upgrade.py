@@ -52,7 +52,7 @@ from kp_sync.integration import (
 )
 from kp_sync.lock import LockTimeout, file_lock
 from kp_sync.log import detail, error, info, logged
-from kp_sync.paths import atomic_write, ensure_run_dir
+from kp_sync.paths import DAEMON_STOPPING, atomic_write, ensure_run_dir
 from kp_sync.pending import _read_private_json
 from kp_sync.services import (
     _ACTIVE_STATES,
@@ -255,6 +255,19 @@ def lock_held(path: Path, *, table: Path = Path("/proc/locks")) -> bool:
 LOCK_TABLE_READS = 8
 
 
+def daemon_running(directory: Path) -> bool:
+    """Whether the profile's daemon runs and is not stopping.
+
+    A stopping daemon holds its lock through its final sync. With socket
+    activation, a connection made meanwhile is queued on systemd's
+    socket and starts a new daemon once this one has exited, so it is
+    asked nothing: its files are read instead.
+    """
+    return lock_held(directory / "daemon.lock") and not os.path.lexists(
+        directory / DAEMON_STOPPING
+    )
+
+
 def read_status(config: Config, directory: Path, *, ask: bool = True) -> dict:
     """Return the cached status and leases, never starting a daemon.
 
@@ -269,7 +282,7 @@ def read_status(config: Config, directory: Path, *, ask: bool = True) -> dict:
         and hub.is_file()
         and not hub_is_safe_to_remove(config, directory)
     )
-    if ask and lock_held(directory / "daemon.lock"):
+    if ask and daemon_running(directory):
         client = Client(config, directory=directory)
         try:
             # The daemon looks for applications first, so its app
