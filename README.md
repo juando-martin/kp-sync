@@ -60,17 +60,20 @@ still synchronizes normally.
 The daemon and its private runtime state use `$XDG_RUNTIME_DIR`; the package
 does not install or activate production units as part of installation.
 
-## Graphical window (preview)
+## Graphical window
 
-The optional `kp-sync gui` window is a preview of the command-line
-workflow, with status, copies, machines, drives, SSH sessions, daemon,
-decisions, password-cache state and activity pages. Install the optional
-dependencies with `pip install 'kp-sync[gui]'` (or the equivalent pipx
-command), then copy
-[`examples/kp-sync-gui.desktop`](examples/kp-sync-gui.desktop) into
-`~/.local/share/applications/` and fill in the profile. The command-line
-interface remains the reference for behavior and operations that the
-window does not provide yet.
+The optional `kp-sync gui` window does the command-line workflow with
+pages for status, copies, machines (new or joined databases), drives,
+SSH sessions, the daemon, doctor checks, history and restores,
+maintenance, upgrades, settings, pending decisions, the password cache
+and activity, plus a tray icon showing the synchronization state. It
+sends the same daemon requests and runs the same kp-sync commands as the
+command line, which stays equivalent; destructive steps ask first, with
+No as the default. Install the optional dependencies
+with `pip install 'kp-sync[gui]'` (or the equivalent pipx command), then
+copy [`examples/kp-sync-gui.desktop`](examples/kp-sync-gui.desktop) into
+`~/.local/share/applications/` and fill in the profile; see `man
+kp-sync` (`gui`) for each page.
 
 ## Status and session history
 

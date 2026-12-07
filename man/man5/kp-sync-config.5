@@ -104,10 +104,13 @@ stay stable.
 Database file name used on every copy: on the cloud remote, in the drive
 directory and in sessions. Must be a single file name, not a path.
 .TP
-.BR key_file " (path, default ~/data/Personal/pass.keyx)"
+.BR key_file " (path or false, default ~/data/Personal/pass.keyx)"
 KeePass key file used together with the password to open the database for
 merges, content checks and restores. It is never copied to permanent
 storage.
+.B false
+means the database has no key file: its password alone opens it, and
+nothing asks for, checks or stages a key file.
 .SH ENDPOINTS
 Each
 .B [[endpoints]]

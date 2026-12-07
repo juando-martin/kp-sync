@@ -155,15 +155,15 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
 preview). Owner, 2026-12-04: no interim 0.13.0 or 0.14.0; the next
 release comes when everything planned is implemented:
 
-- the rest of this route: G4's live checks, G6.1 (desktop entry
-  decision; default manual), G6.2 (documentation: the window is no
-  longer a preview) and G6.3 (accessibility); G5.1 only if the owner
-  decides it;
+- the rest of this route: G4's live checks, G6.2 (documentation: the
+  window is no longer a preview) and G6.3 (accessibility); G6.1 is
+  decided (owner, 2026-12-07: the desktop entry stays manual);
 - PLAN 25 (kp-access replaced by a kp-sync access server).
 
-G5 (all eight items) is done on the stacked `gui-g5-*` branches, three
-`/code-review high` passes fixed (2026-12-04), not merged. Merge into
-`main` only with the owner's approval; release with
+G5 (all eight items) is done, reviewed and merged into `main` with the
+owner's approval (2026-12-05), with the review fixes. Later work stacks
+one branch per item; merge into `main` only with the owner's approval;
+release with
 `tools/releases.py release X.Y.Z` on a clean `main`, push only when
 asked.
 
@@ -252,12 +252,12 @@ the terminal. Work items, in this order; each is one branch.
 
 1. **Desktop entry.** Today `examples/kp-sync-gui.desktop` is copied
    by hand. Owner decision: whether `setup` or `service install daemon
-   --desktop` installs it (and an autostart for the tray). Default:
-   stays manual.
-2. **Documentation.** The man page's GUI section complete for every
-   page; README (what the window does, `pip install 'kp-sync[gui]'`);
-   `examples/README.md` ("Setting up another machine" mentions the
-   extra); `docs/` builds clean (`tools/docs.py build`).
+   --desktop` installs it (and an autostart for the tray). Decided
+   (owner, 2026-12-07): it stays manual.
+2. **Documentation.** Done 2026-12-08: the man page's GUI section
+   covers every page; README (what the window does, `pip install
+   'kp-sync[gui]'`); `examples/README.md` ("Setting up another machine"
+   mentions the extra); `docs/` builds clean (`tools/docs.py build`).
 3. **Accessibility pass:** every control has an accessible name;
    keyboard-only use of each page and wizard (tab order, default
    buttons); a test walks each page's focus chain.
@@ -277,5 +277,5 @@ the terminal. Work items, in this order; each is one branch.
 | Doctor fixes (G5.1) | Only local kp-sync commands, each confirmed with the command shown |
 | PLAN 2 before History (G5.2) | Owner to schedule; else the page ships without a diff |
 | KeePassXC test lookup entry point (G5.6) | Designed in the interaction chapter first |
-| Desktop entry and tray autostart (G6.3) | Manual copy, no autostart |
+| Desktop entry and tray autostart (G6.1) | Decided: manual copy, no autostart |
 | Large-deletion listing (G5.9) | Not started without a decision |

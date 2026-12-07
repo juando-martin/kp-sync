@@ -67,9 +67,10 @@ and the `alias` line stay yours to install.
    does the same with a Git tag). It installs missing dependencies such
    as `linux-keyctl` first and explains the activation commands when no
    units exist yet. Link `~/.local/bin/kp-sync` to the environment's
-   `kp-sync`. The graphical window is an optional preview: use
+   `kp-sync`. The graphical window (`kp-sync gui`) is optional: use
    `--extra gui` with the release tool (or install `kp-sync[gui]`) when
-   that machine should run it.
+   that machine should run it; its Machines page can also do step 2 and
+   `setup` for you (**Join existing database...**).
 2. Write `~/.config/kp-sync/HOST.toml` (mode 0600) from
    [second-laptop.toml](second-laptop.toml) or
    [main-laptop.toml](main-laptop.toml); check it with

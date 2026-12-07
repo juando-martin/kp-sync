@@ -421,10 +421,11 @@ ask to pair again.
 .B gui
 Open the profile's main window (needs the
 .B gui
-extra, PySide6). The window is a preview: the command-line interface
-remains the reference for behavior and operations it does not provide
-yet. Its pages are status, copies, machines, drives, SSH sessions,
-daemon, pending decisions, password and activity. It shows the
+extra, PySide6). Its pages are status, copies, machines, drives, SSH
+sessions, daemon, doctor, history, maintenance, upgrade, settings,
+pending decisions, password and activity; each does what the commands
+named below do, and the command-line interface stays available for
+everything. It shows the
 same cached state as
 .BR status ,
 read again every ten seconds, on
@@ -432,7 +433,9 @@ read again every ten seconds, on
 and when the running daemon reports a change (a sync, a lease, a
 pending decision), which the activity page lists while the window is
 open. A tray icon shows the state (synchronized, synchronizing,
-unsynchronized changes, decision waiting, cloud unreachable, failed).
+unsynchronized changes, decision waiting, cloud unreachable, failed):
+the installed KeePassXC icon with a round badge of two arrows pointing
+inwards, coloured by that state, so it is not taken for KeePassXC.
 Closing the window ends the GUI, unless
 .B Keep running in the tray when the window is closed
 is on (status page or tray menu): then the icon stays and
@@ -548,6 +551,14 @@ wizard runs
 .B setup
 and
 .BR "history \-\-record\-database" .
+Both take a key file path or
+.B No key file (password only)
+.RB ( "setup \-\-no\-key\-file" );
+the new database wizard can also
+.B Create key file...
+at a path chosen in a save dialog: a new random KeePassXC key file,
+mode 0600, never written over an existing file. It is the only time
+kp-sync writes a key file; keep a copy of it.
 .B Forget cached passwords
 on the password page does what
 .B forget
@@ -861,12 +872,16 @@ Also remove this profile's menu and autostart entries; they are kept
 otherwise.
 .RE
 .TP
-\fBsetup\fR \fIHOST\fR [\fB\-\-hub\fR \fIPATH\fR | \fB\-\-runtime\-hub\fR] [\fB\-\-key\-file\fR \fIPATH\fR] [\fB\-\-remote\fR \fIREMOTE\fR] [\fB\-\-rclone\-config\fR \fIPATH\fR] [\fB\-\-drive\-dir\fR \fINAME\fR] [\fB\-\-history\-dir\fR \fINAME\fR] [\fB\-\-drive\fR \fIMOUNT\fR=\fINAME\fR]... [\fB\-\-alias\fR \fINAME\fR] [\fB\-\-no\-desktop\fR] [\fB\-\-dry\-run\fR] [\fB\-\-yes\fR]
+\fBsetup\fR \fIHOST\fR [\fB\-\-hub\fR \fIPATH\fR | \fB\-\-runtime\-hub\fR] [\fB\-\-key\-file\fR \fIPATH\fR | \fB\-\-no\-key\-file\fR] [\fB\-\-remote\fR \fIREMOTE\fR] [\fB\-\-rclone\-config\fR \fIPATH\fR] [\fB\-\-drive\-dir\fR \fINAME\fR] [\fB\-\-history\-dir\fR \fINAME\fR] [\fB\-\-drive\fR \fIMOUNT\fR=\fINAME\fR]... [\fB\-\-alias\fR \fINAME\fR] [\fB\-\-no\-desktop\fR] [\fB\-\-dry\-run\fR] [\fB\-\-yes\fR]
 Set up this machine for profile
 .IR HOST :
 write
 .RI ~/.config/kp\-sync/ HOST .toml
-(kept as it is when it exists), then run, as the commands themselves,
+(kept as it is when it exists;
+.B \-\-no\-key\-file
+writes
+.B key_file = false
+for a database its password alone opens), then run, as the commands themselves,
 .BR "service install daemon" " (with " \-\-desktop " unless " \-\-no\-desktop ),
 .BR "service enable daemon \-\-now" ,
 .B sync \-\-dry\-run
