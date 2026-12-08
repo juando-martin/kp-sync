@@ -53,6 +53,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- A daemon whose profile cannot be loaded logs why and stays stopped
+  (exit status 78) instead of being restarted every two seconds; the
+  next request tries again. Units are refreshed by `kp-sync upgrade`.
 - The daemon shows one desktop question at a time. A synchronization
   that reaches the question another one is already asking (setup's
   first sync and the daemon's own, say) waits and takes that answer,

@@ -1374,6 +1374,8 @@ def _daemon_service(exec_start: str) -> str:
         f"ExecStart={exec_start}\n"
         "Restart=on-failure\n"
         "RestartSec=2s\n"
+        # cli.EXIT_CONFIG: an unreadable profile stays unreadable.
+        "RestartPreventExitStatus=78\n"
         "KeyringMode=shared\n"
         "TimeoutStopSec=90\n"
         "PassEnvironment=DISPLAY WAYLAND_DISPLAY "

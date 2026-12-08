@@ -644,6 +644,11 @@ def _submit_nested(argv: Sequence[str]) -> int:
         _nested.active = False
 
 
+#: The daemon's exit status for a profile it cannot load (sysexits'
+#: EX_CONFIG); its unit does not restart it for that.
+EXIT_CONFIG = 78
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments and execute the selected command.
 
@@ -859,7 +864,15 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         or (args.command in {"sync", "resolve"} and not args.no_daemon)
     ):
         try:
-            config = load_config(args.config, profile=args.profile)
+            try:
+                config = load_config(args.config, profile=args.profile)
+            except ConfigError as exc:
+                if args.command != "daemon":
+                    raise
+                error(str(exc))
+                # Not restarted by systemd (RestartPreventExitStatus):
+                # the profile stays unreadable until someone edits it.
+                return EXIT_CONFIG
             if args.command == "daemon":
                 from kp_sync.daemon.server import run
 

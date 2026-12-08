@@ -245,6 +245,10 @@ command is a short client that sends it a request over a Unix socket.
   connection-bound lease (a `kp-sync session` client, a waiting client)
   reconnect through the socket and take their lease again; until they
   do, a session whose owner process is alive counts as a lease.
+  A profile the daemon cannot load is not a crash: it logs the error
+  and exits with status 78 (`EX_CONFIG`), which the unit's
+  `RestartPreventExitStatus=78` keeps from restarting it every two
+  seconds; the next request through the socket tries again.
 - **Periodic tick failures**: each refresh step is isolated and logged.
   Transient adapter failures (drive discovery, application/session refresh,
   hub watch or inhibitor update) back off exponentially up to

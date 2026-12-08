@@ -171,6 +171,31 @@ class IntegrationTest(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()):
                 self._drive_sync("up", mode=None)
 
+    def test_a_daemon_with_an_unreadable_profile_is_not_restarted(self):
+        # Live check: a profile the daemon could not load restarted it
+        # every two seconds, without end.
+        from kp_sync import cli
+
+        profile = self.root / "broken.toml"
+        profile.write_text("key_file = 3\n")
+        service = render_units(self.config)["kp-sync.service"]
+        self.assertIn(f"RestartPreventExitStatus={cli.EXIT_CONFIG}\n", service)
+        self.assertIn("Restart=on-failure\n", service)
+        for command, status in (("daemon", cli.EXIT_CONFIG), ("sync", 1)):
+            with self.subTest(command=command):
+                error = io.StringIO()
+                with (
+                    patch.dict(
+                        os.environ, {"XDG_RUNTIME_DIR": str(self.runtime)}
+                    ),
+                    patch("kp_sync.daemon.server.run") as run,
+                    contextlib.redirect_stderr(error),
+                ):
+                    result = cli.main(["--config", str(profile), command])
+                self.assertEqual(result, status)
+                run.assert_not_called()
+                self.assertIn("key_file", error.getvalue())
+
     def test_default_units_have_socket_activation_safety_and_idle_timer(self):
         units = render_units(self.config)
         service = units["kp-sync.service"]
