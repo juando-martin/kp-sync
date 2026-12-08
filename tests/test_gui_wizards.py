@@ -1018,6 +1018,26 @@ HISTORY = {
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
 class HistoryPageTest(QtCase):
+    def test_the_versions_get_most_of_the_height(self):
+        # Live check: in the window, two version rows showed and nothing
+        # could be resized.
+        from PySide6.QtWidgets import QSplitter
+
+        from kp_sync.gui.app import HistoryPage
+
+        page = HistoryPage(None)
+        self.addCleanup(page.deleteLater)
+        page.resize(800, 680)
+        page.show()
+        page.versions.fill(
+            [(["*", f"{n:012x}", "time", "host", ""], None) for n in range(17)]
+        )
+        self.app.processEvents()
+        shown = page.versions.viewport().height() // page.versions.rowHeight(0)
+        self.assertGreaterEqual(shown, 6)
+        self.assertIsInstance(page.versions.parent(), QSplitter)
+        self.assertIs(page.output.parent().parent(), page.versions.parent())
+
     wait_for = SessionsPageTest.wait_for
 
     def page(self, history=None):
@@ -1569,6 +1589,41 @@ class SettingsPageTest(QtCase):
         page.load()
         self.wait_for(lambda: page.loaded)
         return page, fake
+
+    def test_each_record_window_says_what_to_type(self):
+        # Live check: the alias window's "Name" field took the drive
+        # identity, and nothing said what the JSON should hold.
+        import json
+
+        from PySide6.QtWidgets import QLabel
+
+        page, _fake = self.page()
+        page.edit_record("aliases")
+        dialog = page.dialogs[-1]
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.windowTitle(), "Add drive alias")
+        self.assertIn("Drive identity", dialog.name.accessibleName())
+        self.assertEqual(json.loads(dialog.value.toPlainText()), {"name": ""})
+        texts = " ".join(label.text() for label in dialog.findChildren(QLabel))
+        self.assertIn('{"name": "Blue key drive"}', texts)
+        page.alias_table.selectRow(0)
+        page.edit_record("aliases", selected=True)
+        edited = page.dialogs[-1]
+        self.addCleanup(edited.deleteLater)
+        self.assertEqual(edited.windowTitle(), "Edit drive alias")
+        self.assertEqual(edited.name.text(), "SERIAL:0000-0001")
+        for kind, title in (
+            ("apps", "Add application"),
+            ("endpoints", "Add endpoint"),
+        ):
+            page.edit_record(kind)
+            other = page.dialogs[-1]
+            self.addCleanup(other.deleteLater)
+            self.assertEqual(other.windowTitle(), title)
+            texts = " ".join(
+                label.text() for label in other.findChildren(QLabel)
+            )
+            self.assertIn("for example", texts)
 
     def test_loads_scalars_and_tables_but_saves_only_changes(self):
         page, fake = self.page()

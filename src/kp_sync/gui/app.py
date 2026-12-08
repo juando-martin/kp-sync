@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QDoubleSpinBox,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
     QStyle,
     QSystemTrayIcon,
@@ -1094,12 +1095,14 @@ class HistoryPage(Page):
             )
         )
         row = QHBoxLayout()
+        # The label takes the row's width: beside a stretch it was
+        # squeezed into three lines (live check).
         row.addWidget(
             _plain(
                 tr("Versions (newest first: * root, |* one parent, |*< merge)")
-            )
+            ),
+            1,
         )
-        row.addStretch(1)
         self.read_button = QPushButton(tr("Read history"))
         self.read_button.clicked.connect(self.load)
         row.addWidget(self.read_button)
@@ -1112,15 +1115,28 @@ class HistoryPage(Page):
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self.versions.itemSelectionChanged.connect(self.version_chosen)
-        self.layout_.addWidget(self.versions, 1)
-        self.layout_.addWidget(_plain(tr("Runtime backups from this boot")))
+        # Versions, backups and the preview share the height through a
+        # splitter the user can drag; the versions get most of it (live
+        # check: two rows showed and nothing could be resized).
+        self.panes = QSplitter(Qt.Orientation.Vertical)
+        self.panes.setChildrenCollapsible(False)
+        self.panes.addWidget(self.versions)
+        backups_pane = QWidget()
+        backups_layout = QVBoxLayout(backups_pane)
+        backups_layout.setContentsMargins(0, 0, 0, 0)
+        backups_layout.addWidget(_plain(tr("Runtime backups from this boot")))
         self.backups = Table([tr("Backup"), tr("Hash"), tr("Entries")])
         self.backups.setAccessibleName(tr("Runtime backups"))
         self.backups.setSelectionMode(
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self.backups.itemSelectionChanged.connect(self.backup_chosen)
-        self.layout_.addWidget(self.backups)
+        backups_layout.addWidget(self.backups)
+        self.panes.addWidget(backups_pane)
+        self.layout_.addWidget(self.panes, 1)
+        restore_pane = QWidget()
+        restore_layout = QVBoxLayout(restore_pane)
+        restore_layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         self.mode = QComboBox()
         self.mode.addItem(tr("Merge into the current database"), "merge")
@@ -1136,14 +1152,18 @@ class HistoryPage(Page):
         self.from_file = QPushButton(tr("Restore from a file..."))
         self.from_file.clicked.connect(self.choose_file)
         row.addWidget(self.from_file)
-        self.layout_.addLayout(row)
+        restore_layout.addLayout(row)
         self.message = _plain("")
-        self.layout_.addWidget(self.message)
+        restore_layout.addWidget(self.message)
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setAccessibleName(tr("Restore preview"))
         self.output.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
-        self.layout_.addWidget(self.output)
+        restore_layout.addWidget(self.output)
+        self.panes.addWidget(restore_pane)
+        self.panes.setStretchFactor(0, 3)
+        self.panes.setStretchFactor(1, 1)
+        self.panes.setStretchFactor(2, 1)
         self.version_rows: list[dict] = []
         self.backup_rows: list[dict] = []
         self.file_source: str | None = None
@@ -1859,6 +1879,31 @@ class UpgradePage(Page):
         )
 
 
+#: Per record kind: what it is called, the label of its key (None: it
+#: has none) and what the JSON holds, with an example.
+_RECORD_TEXT = {
+    "endpoints": (
+        "endpoint",
+        None,
+        'One [[endpoints]] table as JSON, for example {"name": "cloud", '
+        '"type": "rclone", "remote": "GoogleDrive:kp"}; "name" identifies '
+        "it (kp-sync-config(5), ENDPOINTS).",
+    ),
+    "apps": (
+        "application",
+        "Application name (its [apps.NAME] table)",
+        'Its settings as JSON, for example {"command": ["keepassxc"]} '
+        "(kp-sync-config(5), [apps.NAME]).",
+    ),
+    "aliases": (
+        "drive alias",
+        "Drive identity (SERIAL:FS_UUID, as the Drives page shows it)",
+        'The name shown for that drive, as JSON: {"name": "Blue key '
+        'drive"}.',
+    ),
+}
+
+
 class SettingsPage(Page):
     """Validated scalar and table configuration editing."""
 
@@ -2221,14 +2266,23 @@ class SettingsPage(Page):
                 initial = {"name": content}
         if kind in {"apps", "aliases"}:
             name = name or ""
+        if not selected and kind == "aliases":
+            initial = {"name": ""}
+        # Live check: a bare JSON editor whose "Name" field took a drive
+        # identity could not be used without being told how.
+        record, name_label, explained = _RECORD_TEXT[kind]
         dialog = SettingsRecordDialog(
-            tr("Edit {kind}").format(kind=kind),
+            (tr("Edit {record}") if selected else tr("Add {record}")).format(
+                record=record
+            ),
             initial,
             lambda new_name, value: self.save_record(
                 kind, original, new_name, value
             ),
             restart=self.settings.restart_settings_daemon,
             name=name,
+            name_label=name_label,
+            explained=explained,
             parent=self,
         )
         self.dialogs.append(dialog)

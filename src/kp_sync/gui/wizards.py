@@ -1197,6 +1197,8 @@ class SettingsRecordDialog(QDialog):
         save,
         *,
         name: str | None = None,
+        name_label: str | None = None,
+        explained: str = "",
         restart=None,
         parent=None,
     ):
@@ -1207,14 +1209,17 @@ class SettingsRecordDialog(QDialog):
         self.applying = False
         layout = QVBoxLayout(self)
         if name is not None:
-            layout.addWidget(_label(tr("Name")))
+            label = tr(name_label or "Name")
+            layout.addWidget(_label(label))
             self.name = QLineEdit(name)
-            self.name.setAccessibleName(tr("Name"))
+            self.name.setAccessibleName(label)
             layout.addWidget(self.name)
         else:
             self.name = None
         import json
 
+        if explained:
+            layout.addWidget(_label(tr(explained)))
         self.value = _text(read_only=False)
         self.value.setAccessibleName(tr("TOML table as JSON"))
         self.value.setPlainText(json.dumps(initial, indent=2, sort_keys=True))

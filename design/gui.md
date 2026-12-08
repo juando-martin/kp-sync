@@ -289,7 +289,9 @@ button is offered for it.
 **Read history** is the only control that runs `history --json`:
 opening or refreshing the window never contacts history stores. The
 page shows retained versions newest first with a simple lane marker,
-short hashes and full-hash tooltips, plus runtime backups. PLAN 2
+short hashes and full-hash tooltips, plus runtime backups; the
+versions, the backups and the restore controls share the page through a
+splitter the user can drag, the versions taking most of it. PLAN 2
 (`kp-sync diff`) is not part of this page, so no difference column is
 shown.
 
@@ -373,7 +375,11 @@ validated before replacement.
 
 Endpoint, application and drive-alias tables have Add, Edit and Remove
 flows. Their record is entered as JSON and converted to the exact TOML
-table/list shape before the whole profile is validated. A change edits
+table/list shape before the whole profile is validated. The window
+names the record (Add/Edit endpoint, application, drive alias), labels
+the key field for what it takes (the application name, or the drive
+identity `SERIAL:FS_UUID` of an alias), says what the JSON holds with
+an example, and starts a new alias as `{"name": ""}`. A change edits
 that one record in place in the file as it is when saved, found by what
 it was when its window opened (the endpoint's table, the application's
 or alias's name and content), never by its row: a record that changed
