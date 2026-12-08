@@ -11,6 +11,7 @@ no command here needs a password, and standard input is closed.
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
@@ -570,6 +571,102 @@ def is_database(path: str | Path) -> bool:
     except (KdbxError, OSError, ValueError):
         return False
     return True
+
+
+def create_database_here(
+    path: str | Path,
+    password: str,
+    key_file: str | Path | None,
+    *,
+    name: str,
+) -> None:
+    """Create a new, empty database at ``path`` (PLAN 28).
+
+    pykeepass writes it (KDBX 4, Argon2d, as KeePassXC's own New
+    database) to a private temporary file beside ``path``; it is taken
+    only once ``keepassxc-cli`` opens it with ``password`` (given on its
+    standard input, never its command line) and ``key_file``, and is
+    moved into place by a rename that never replaces a file. The
+    password is not cached: the first sync asks for it again.
+
+    Raises:
+        CommandError: ``path`` exists, the key file is missing, the
+            password is empty or has a line break, or KeePassXC cannot
+            open the result. Nothing is left behind then.
+    """
+    import os
+    import secrets
+
+    from pykeepass import create_database
+
+    from kp_sync.endpoints.base import EndpointChanged
+    from kp_sync.endpoints.file import _fsync_directory, _rename_noreplace
+    from kp_sync.verify import VerificationError, verify_candidate
+
+    path = Path(path).expanduser()
+    if not password:
+        raise CommandError("the database needs a password")
+    if "\n" in password or "\r" in password:
+        raise CommandError("a password cannot contain a line break")
+    key = Path(key_file).expanduser() if key_file is not None else None
+    if key is not None and not key.is_file():
+        raise CommandError(
+            f"the key file {key} does not exist: create or choose it first"
+        )
+    if os.path.lexists(path):
+        raise CommandError(f"{path} exists already; it is left alone")
+    if not path.parent.is_dir():
+        raise CommandError(f"the folder {path.parent} does not exist")
+    temporary = path.parent / (
+        f".{path.name}.kp-sync-create-{secrets.token_hex(8)}"
+    )
+    # Built in memory (pykeepass given a path writes a fixed NAME.tmp
+    # with the default mode first), then written to a file private
+    # from the start.
+    database = create_database(
+        io.BytesIO(),
+        password=password,
+        keyfile=str(key) if key is not None else None,
+    )
+    database.database_name = name
+    content = io.BytesIO()
+    database.save(content)
+    del database
+    try:
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+        )
+    except OSError as exc:
+        raise CommandError(f"cannot create {path}: {exc}") from exc
+    try:
+        with os.fdopen(descriptor, "wb") as written:
+            written.write(content.getvalue())
+            written.flush()
+            os.fsync(written.fileno())
+        try:
+            verify_candidate(
+                temporary,
+                password=password,
+                key_file=key,
+                require_keepassxc=True,
+            )
+        except VerificationError as exc:
+            raise CommandError(
+                f"KeePassXC could not open the new database: {exc}"
+            ) from exc
+        try:
+            _rename_noreplace(temporary, path)
+        except (EndpointChanged, FileExistsError) as exc:
+            raise CommandError(
+                f"{path} appeared meanwhile; it is left alone"
+            ) from exc
+        _fsync_directory(path.parent)
+    except OSError as exc:
+        raise CommandError(f"cannot create {path}: {exc}") from exc
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def place_database(

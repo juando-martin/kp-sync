@@ -1461,20 +1461,121 @@ class NewPlanPage(QWizardPage):
         return self.isComplete()
 
 
+class NewPasswordDialog(QDialog):
+    """The new database's password, typed twice (PLAN 28).
+
+    Read only by ``password()``; the fields are cleared when the dialog
+    closes, and nothing caches it.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Password of the new database"))
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "The password that opens the new database. kp-sync "
+                    "does not keep it: the first sync asks for it again."
+                )
+            )
+        )
+        self.first = QLineEdit()
+        self.second = QLineEdit()
+        for edit, name in (
+            (self.first, tr("Password")),
+            (self.second, tr("Repeat the password")),
+        ):
+            edit.setEchoMode(QLineEdit.EchoMode.Password)
+            edit.setAccessibleName(name)
+            edit.setPlaceholderText(name)
+            edit.textChanged.connect(self._check)
+            layout.addWidget(edit)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self.finished.connect(self._forget)
+        self._value = None
+        self._check()
+
+    def _check(self):
+        first, second = self.first.text(), self.second.text()
+        ok = bool(first) and first == second
+        if not first:
+            text = tr("Type the password twice.")
+        elif "\n" in first or "\r" in first:
+            ok, text = False, tr("A password cannot contain a line break.")
+        elif first != second:
+            text = tr("The two passwords differ.")
+        else:
+            text = ""
+        self.message.setText(text)
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(ok)
+
+    def accept(self):
+        self._value = self.first.text()
+        super().accept()
+
+    def _forget(self, _result):
+        self.first.clear()
+        self.second.clear()
+
+    def password(self) -> str | None:
+        """The accepted password, once; ``None`` when cancelled."""
+        value, self._value = self._value, None
+        return value
+
+
+def ask_new_password(parent=None) -> str | None:
+    """Ask for a new database's password twice; None if cancelled."""
+    dialog = NewPasswordDialog(parent)
+    try:
+        dialog.exec()
+        return dialog.password()
+    finally:
+        dialog.deleteLater()
+
+
 class NewDatabasePage(QWizardPage):
     """KeePassXC creates the database; the page waits for the file."""
 
-    def __init__(self, open_keepassxc, is_database, *, interval=1000):
+    def __init__(
+        self,
+        open_keepassxc,
+        is_database,
+        *,
+        interval=1000,
+        create=None,
+        ask_password=ask_new_password,
+    ):
         super().__init__()
-        self.setTitle(tr("Create the database in KeePassXC"))
+        self.setTitle(tr("Create the database"))
         self._open = open_keepassxc
         self._is_database = is_database
+        self._create = create
+        self._ask_password = ask_password
         from PySide6.QtCore import QTimer
 
         layout = QVBoxLayout(self)
         self.steps = _label("")
         layout.addWidget(self.steps)
         row = QHBoxLayout()
+        self.create = None
+        if create is not None:
+            self.create = QPushButton(tr("Create it here..."))
+            self.create.setAccessibleName(
+                tr("Create the database here, with a password")
+            )
+            self.create.clicked.connect(self.create_here)
+            row.addWidget(self.create)
+            self.creating = Task(self)
+            self.creating.done.connect(self.created)
         self.open = QPushButton(tr("Open KeePassXC"))
         self.open.clicked.connect(self.start_keepassxc)
         row.addWidget(self.open)
@@ -1502,14 +1603,25 @@ class NewDatabasePage(QWizardPage):
             self.state.setText(str(exc))
             return
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.steps.setText(
+        self.answers = answers
+        here = (
             tr(
+                "Create it here (Create it here...): kp-sync asks for its "
+                "password twice and writes an empty database, which "
+                "KeePassXC must open before it is taken. Otherwise:\n\n"
+            )
+            if self._create is not None
+            else ""
+        )
+        self.steps.setText(
+            here
+            + tr(
                 "In KeePassXC choose Database, New database. Give it a "
                 "password, {key}. Save it as:\n\n{path}\n\nThen close it in "
                 "KeePassXC (Database, Close database): once set up, it "
-                "is opened through kp-sync. This window never asks for "
-                "the password; the first sync asks in kp-sync's own "
-                "password window, to check the database."
+                "is opened through kp-sync. The password is not kept: "
+                "the first sync asks for it in kp-sync's own password "
+                "window, to check the database."
             ).format(
                 key=(
                     tr("and add the key file {key}").format(
@@ -1533,6 +1645,29 @@ class NewDatabasePage(QWizardPage):
             self._open()
         except CommandError as exc:
             self.state.setText(str(exc))
+
+    def create_here(self):
+        """Ask for the password, then create the database there."""
+        if self.path is None or self.creating.running or self.found:
+            return
+        password = self._ask_password(self)
+        if password is None:
+            return
+        path, create = self.path, self._create
+        key_file = self.answers.key_file
+        name = self.answers.profile
+        self.create.setEnabled(False)
+        self.state.setText(tr("Creating the database..."))
+        self.creating.start(
+            lambda: create(path, password, key_file, name=name)
+        )
+
+    def created(self, _result, error):
+        self.create.setEnabled(True)
+        if error:
+            self.state.setText(error)
+            return
+        self.look()
 
     def copy_path(self):
         from PySide6.QtWidgets import QApplication
@@ -1632,17 +1767,29 @@ class NewDatabaseWizard(QWizard):
         open_keepassxc: Starts KeePassXC.
         is_database: ``(path)`` -> whether a complete database is there.
         apply: ``(answers, saved_path)`` -> ``(succeeded, text)``.
+        create: ``(path, password, key_file, name=)`` creates the
+            database here (PLAN 28); ``None`` leaves only KeePassXC.
     """
 
     def __init__(
-        self, exists, plan, open_keepassxc, is_database, apply, parent=None
+        self,
+        exists,
+        plan,
+        open_keepassxc,
+        is_database,
+        apply,
+        parent=None,
+        *,
+        create=None,
     ):
         super().__init__(parent)
         self.setWindowTitle(tr("New database"))
         self.setWizardStyle(QWizard.WizardStyle.ClassicStyle)
         self.profile_page = NewProfilePage(exists)
         self.plan_page = NewPlanPage(plan)
-        self.database_page = NewDatabasePage(open_keepassxc, is_database)
+        self.database_page = NewDatabasePage(
+            open_keepassxc, is_database, create=create
+        )
         self.database_page.setCommitPage(True)
         self.database_page.setButtonText(
             QWizard.WizardButton.CommitButton, tr("Set up")
@@ -2148,6 +2295,7 @@ class Wizards:
             commands.is_database,
             commands.new_database_apply,
             parent,
+            create=commands.create_database_here,
         )
 
     def join_database_dialog(self, parent=None) -> JoinDatabaseDialog:

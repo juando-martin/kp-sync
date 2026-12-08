@@ -396,6 +396,11 @@ send a request to the daemon, and in time-limited contexts return at once
   first version and is typed again unchanged is wrong: it is forgotten,
   not kept as confirmed, and the reason says so. Every check of a
   password opens the copy with no key file, never one named "None".
+- Creating a database in the New database window (PLAN 28, owner
+  2026-12-08) is the one place the window takes a database password: it
+  goes to pykeepass in memory and to `keepassxc-cli` on standard input,
+  is never cached, logged or put on a command line, and the first sync
+  asks for it again (which also checks it was typed as meant).
 - Creating a key file (PLAN 26, owner 2026-12-07) is the one case where
   kp-sync writes one, and only as an explicit action at a path the user
   chooses: KeePassXC's XML v2.0 format (32 random bytes as lowercase

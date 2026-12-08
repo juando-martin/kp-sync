@@ -546,7 +546,11 @@ and, after a No-default confirmation, runs it with
 It installs this profile with desktop entries left alone and never
 opens KeePassXC or creates a database.
 The machines page opens a
-wizard for a new database: KeePassXC creates the database, then the
+wizard for a new database: it creates the database itself
+.RB ( "Create it here..." ,
+asking for the password twice; KDBX 4, opened by
+.B keepassxc\-cli
+before it is taken; the password is not kept) or KeePassXC does, then the
 wizard runs
 .B setup
 and

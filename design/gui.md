@@ -472,18 +472,28 @@ command printed is shown.
   RAM or a persistent path, desktop entries (off: they replace the
   KeePassXC entries). The plan is the cloud folder check (rclone
   `lsjson`: missing, empty, or in use, which is refused since it may
-  hold another database) and `setup --dry-run`. **Open KeePassXC**
-  starts it; the user creates the database there with its password and
-  key file and saves it at the hub path, or with a hub in RAM at
-  `$XDG_RUNTIME_DIR/kp-sync-new-PROFILE/pass.kdbx`, then closes it. The
-  wizard waits until a complete KDBX is there (`inspect_kdbx`, no
+  hold another database) and `setup --dry-run`. The database is then
+  made at the hub path, or with a hub in RAM at
+  `$XDG_RUNTIME_DIR/kp-sync-new-PROFILE/pass.kdbx`, in one of two ways.
+  **Create it here...** (PLAN 28) asks for the password twice in a
+  dialog of its own and creates an empty database there
+  (`commands.create_database_here`: pykeepass builds it in memory,
+  KDBX 4 with Argon2d as KeePassXC's own New database, since
+  `keepassxc-cli` writes KDBX 3.1 with AES key derivation; it is written
+  to a private 0600 temporary file beside the target, taken only once
+  `keepassxc-cli db-info` opens it with the password and key file, and
+  installed by a no-replace rename, never over an existing file).
+  Or **Open KeePassXC** starts it; the user creates the database there
+  with its password and key file, saves it at that path and closes it.
+  The wizard waits until a complete KDBX is there (`inspect_kdbx`, no
   password), checks again, then **Set up** (once, not closable):
   creates the cloud folder if missing (refusing one now in use),
   uploads a RAM-hub file, runs `setup --yes` (profile, units, first
   sync with kp-sync's own password and first-version questions,
   `doctor`), then `history --record-database`, and deletes the RAM
-  staging file and its own folder only after both succeeded. The
-  window never asks for the password.
+  staging file and its own folder only after both succeeded. Only
+  **Create it here...** asks for the password, and keeps it for that
+  creation alone; the first sync asks for it again.
 - **Drive names** (Drives page): a `[drives.aliases]` name, else the
   udevmon device whose match has both `drive_serial` and `fs_uuid`
   (`devices list --json`, read-only, at most once a minute; a name

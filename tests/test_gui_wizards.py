@@ -9,11 +9,13 @@ Windows run offscreen (``tests.test_gui``) and skip without PySide6.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from kp_sync.gui import commands
@@ -3312,10 +3314,119 @@ class NewDatabaseCommandsTest(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+@unittest.skipUnless(
+    shutil.which("keepassxc-cli"), "keepassxc-cli is not installed"
+)
+class CreateDatabaseHereTest(unittest.TestCase):
+    """PLAN 28: the New database window creates the database itself."""
+
+    def setUp(self):
+        import tempfile
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root / "new" / "pass.kdbx"
+        self.path.parent.mkdir()
+
+    def create(self, password="new-password", key_file=None, path=None):
+        from kp_sync.gui.commands import create_database_here
+
+        create_database_here(
+            path or self.path, password, key_file, name="work"
+        )
+
+    def leftovers(self):
+        return [p.name for p in self.path.parent.iterdir() if p != self.path]
+
+    def test_a_kdbx4_database_keepassxc_opens(self):
+        from pykeepass import PyKeePass
+
+        from kp_sync.kdbx import inspect_kdbx
+        from kp_sync.verify import _verify_with_keepassxc
+
+        self.create()
+        self.assertEqual(inspect_kdbx(self.path).major, 4)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        database = PyKeePass(str(self.path), password="new-password")
+        self.assertEqual(database.database_name, "work")
+        self.assertEqual(database.entries, [])
+        _verify_with_keepassxc(self.path, "new-password", None)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_with_a_key_file_it_needs_both(self):
+        from kp_sync.keyfile import create_key_file
+        from kp_sync.verify import VerificationError, _verify_with_keepassxc
+
+        key = self.root / "work.keyx"
+        create_key_file(key)
+        self.create(key_file=key)
+        _verify_with_keepassxc(self.path, "new-password", key)
+        with self.assertRaises(VerificationError):
+            _verify_with_keepassxc(self.path, "new-password", None)
+
+    def test_refusals_leave_nothing_behind(self):
+        from kp_sync.gui.commands import CommandError
+
+        self.path.write_bytes(b"someone else's file")
+        for kwargs, message in (
+            ({}, "exists already"),
+            ({"path": self.root / "new" / "b.kdbx", "password": ""}, "needs"),
+            (
+                {"path": self.root / "new" / "b.kdbx", "password": "a\nb"},
+                "line break",
+            ),
+            (
+                {
+                    "path": self.root / "new" / "b.kdbx",
+                    "key_file": self.root / "missing.keyx",
+                },
+                "does not exist",
+            ),
+            ({"path": self.root / "gone" / "b.kdbx"}, "does not exist"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(CommandError, message):
+                    self.create(**kwargs)
+        self.assertEqual(self.path.read_bytes(), b"someone else's file")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_database_keepassxc_rejects_is_not_taken(self):
+        from kp_sync.gui.commands import CommandError
+        from kp_sync.verify import VerificationError
+
+        with patch(
+            "kp_sync.verify.verify_candidate",
+            side_effect=VerificationError("rejected"),
+        ):
+            with self.assertRaisesRegex(CommandError, "could not open"):
+                self.create()
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_file_appearing_meanwhile_is_never_replaced(self):
+        from kp_sync.endpoints import file as endpoint_file
+        from kp_sync.gui.commands import CommandError
+
+        real = endpoint_file._rename_noreplace
+
+        def racing(first, second):
+            Path(second).write_bytes(b"saved meanwhile")
+            real(first, second)
+
+        with patch.object(endpoint_file, "_rename_noreplace", racing):
+            with self.assertRaisesRegex(CommandError, "appeared meanwhile"):
+                self.create()
+        self.assertEqual(self.path.read_bytes(), b"saved meanwhile")
+        self.assertEqual(self.leftovers(), [])
+
+
 class NewDatabaseWizardTest(QtCase):
     wait_for = SessionsPageTest.wait_for
 
-    def wizard(self, *, exists=(), plan=None, database=None, apply=None):
+    def wizard(
+        self, *, exists=(), plan=None, database=None, apply=None, create=None
+    ):
         from kp_sync.gui.wizards import NewDatabaseWizard
 
         self.opened = []
@@ -3335,6 +3446,7 @@ class NewDatabaseWizardTest(QtCase):
             lambda: self.opened.append(True),
             database or (lambda path: self.present),
             apply or default_apply,
+            create=create,
         )
         wizard.database_page.timer.setInterval(10)
         self.addCleanup(wizard.deleteLater)
@@ -3347,6 +3459,88 @@ class NewDatabaseWizardTest(QtCase):
         page.remote.setText("Drive:kp-work")
         page.drive_dir.setText("kp-work")
         page.key_file.setText("~/work.keyx")
+
+    def test_create_it_here_asks_twice_and_continues(self):
+        created = []
+
+        def create(path, password, key_file, *, name):
+            created.append((path, password, key_file, name))
+            self.present = True
+
+        wizard = self.wizard(create=create)
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        page = wizard.database_page
+        self.assertIn("Create it here", page.steps.text())
+        self.assertIn("In KeePassXC", page.steps.text())
+        # Cancelled: nothing is created.
+        page._ask_password = lambda parent: None
+        page.create.click()
+        self.settle(None, 0.05)
+        self.assertEqual(created, [])
+        page._ask_password = lambda parent: "new-password"
+        page.create.click()
+        self.wait_for(page.isComplete)
+        self.assertEqual(
+            created,
+            [(page.path, "new-password", "~/work.keyx", "work")],
+        )
+        self.assertIn("saved; continue", page.state.text())
+
+    def test_a_failed_creation_is_shown_and_can_be_retried(self):
+        from kp_sync.gui.commands import CommandError
+
+        def create(path, password, key_file, *, name):
+            raise CommandError("the key file ~/work.keyx does not exist")
+
+        wizard = self.wizard(create=create)
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        page = wizard.database_page
+        page._ask_password = lambda parent: "new-password"
+        page.create.click()
+        self.wait_for(lambda: "does not exist" in page.state.text())
+        self.assertTrue(page.create.isEnabled())
+        self.assertFalse(page.isComplete())
+
+    def test_without_create_only_keepassxc_is_offered(self):
+        wizard = self.wizard()
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        page = wizard.database_page
+        self.assertIsNone(page.create)
+        self.assertTrue(page.steps.text().startswith("In KeePassXC"))
+
+    def test_the_password_dialog_wants_the_same_password_twice(self):
+        from PySide6.QtWidgets import QDialogButtonBox
+
+        from kp_sync.gui.wizards import NewPasswordDialog
+
+        dialog = NewPasswordDialog()
+        self.addCleanup(dialog.deleteLater)
+        ok = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.assertFalse(ok.isEnabled())
+        dialog.first.setText("one")
+        dialog.second.setText("two")
+        self.assertFalse(ok.isEnabled())
+        self.assertIn("differ", dialog.message.text())
+        dialog.second.setText("one")
+        self.assertTrue(ok.isEnabled())
+        dialog.accept()
+        self.assertEqual(dialog.password(), "one")
+        # Given once, and the fields are cleared.
+        self.assertIsNone(dialog.password())
+        self.assertEqual(dialog.first.text(), "")
+        self.assertEqual(dialog.second.text(), "")
+        dialog.first.setText("a\nb")
+        dialog.second.setText("a\nb")
+        self.assertFalse(ok.isEnabled())
 
     def test_no_key_file_or_a_created_one(self):
         from pathlib import Path

@@ -7,6 +7,10 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Added
 
+- The New database window can create the database itself (**Create it
+  here...**): it asks for the password twice and writes an empty KDBX 4
+  database (Argon2d), taken only once KeePassXC's command line opens it;
+  the password is not kept, so the first sync asks for it again.
 - The window's tables and the review tree have names for screen
   readers, and an **Actions** menu (Alt+A) reaches Refresh, Sync now and
   Open KeePassXC from the keyboard.

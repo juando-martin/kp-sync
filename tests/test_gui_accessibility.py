@@ -188,6 +188,7 @@ class AccessibilityTest(QtCase):
             ),
             "another machine": lambda: wizards.AnotherMachineDialog("t"),
             "join database": lambda: wizards.JoinDatabaseDialog(none, none),
+            "new database password": lambda: wizards.NewPasswordDialog(),
             "review": lambda: ReviewDialog(conflict_rows(CONFLICTS)),
         }
         for title, make in dialogs.items():
