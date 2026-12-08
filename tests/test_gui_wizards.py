@@ -3371,6 +3371,30 @@ class CreateDatabaseHereTest(unittest.TestCase):
             "17af68b3-8f78-4c32-ba76-8ba88caeb9bd", {str(r) for r in roots}
         )
 
+    def test_its_dates_are_the_creation_time(self):
+        # Live check: KeePassXC showed "Database created: 12/01/2020",
+        # pykeepass's template date.
+        import datetime
+
+        from pykeepass import PyKeePass
+
+        before = datetime.datetime.now(datetime.timezone.utc)
+        self.create()
+        database = PyKeePass(str(self.path), password="new-password")
+        root = database.root_group
+        for when in (root.ctime, root.mtime, root.atime):
+            self.assertGreaterEqual(
+                when, before - datetime.timedelta(seconds=1)
+            )
+        meta = database.kdbx.body.payload.xml.find("Meta")
+        changed = [e for e in meta if e.tag.endswith("Changed")]
+        self.assertTrue(changed)
+        for element in changed:
+            self.assertGreaterEqual(
+                database._decode_time(element.text),
+                before - datetime.timedelta(seconds=1),
+            )
+
     def test_with_a_key_file_it_needs_both(self):
         from kp_sync.keyfile import create_key_file
         from kp_sync.verify import VerificationError, _verify_with_keepassxc

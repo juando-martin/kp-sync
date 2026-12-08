@@ -1302,7 +1302,8 @@ class NewProfilePage(QWizardPage):
             tr(
                 "A new database gets its own profile and its own places: "
                 "never the cloud, history or drive folder of another "
-                "database. KeePassXC creates the database in a later step."
+                "database. The database is created in a later step, here "
+                "or with KeePassXC."
             )
         )
         self._exists = exists

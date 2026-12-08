@@ -594,6 +594,7 @@ def create_database_here(
             password is empty or has a line break, or KeePassXC cannot
             open the result. Nothing is left behind then.
     """
+    import datetime
     import os
     import secrets
     import uuid
@@ -634,6 +635,18 @@ def create_database_here(
     # database made here would share one root group UUID, which is how
     # kp-sync tells databases apart ("Database identity").
     database.root_group.uuid = uuid.uuid4()
+    # The template's dates (2020) too: KeePassXC shows the root group's
+    # creation time as the database's.
+    now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+    root = database.root_group
+    root.ctime = root.mtime = root.atime = now
+    stamp = database._encode_time(now)
+    for element in database.kdbx.body.payload.xml.find("Meta"):
+        if element.tag.endswith("Changed"):
+            element.text = stamp
+    times = root._element.find("Times/LocationChanged")
+    if times is not None:
+        times.text = stamp
     content = io.BytesIO()
     database.save(content)
     del database
