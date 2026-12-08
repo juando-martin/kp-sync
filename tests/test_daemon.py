@@ -1940,7 +1940,7 @@ class DaemonTest(unittest.TestCase):
         two.start()
         for _ in range(500):
             with turn._turn:
-                if turn._waiting:
+                if turn._queued:
                     break
             time.sleep(0.01)
         else:
@@ -1948,21 +1948,129 @@ class DaemonTest(unittest.TestCase):
         release.set()
         one.join(5)
         two.join(5)
-        self.assertIsNone(turn._done)
+        self.assertEqual(turn._done, {})
+        self.assertEqual(turn._waiting, {})
         return answers, shown, open_now[1]
 
     def test_a_run_reaching_the_same_question_takes_its_answer(self):
         # Live check: setup's sync and the daemon's own trigger both
         # showed "review now?"; one window was left over.
-        answers, shown, most = self._two_runs_ask("Review now?", "Review now?")
+        from kp_sync.engine import REVIEW_NOW
+
+        answers, shown, most = self._two_runs_ask(REVIEW_NOW, REVIEW_NOW)
         self.assertEqual(answers, {"first": True, "second": True})
-        self.assertEqual(shown, ["Review now?"])
+        self.assertEqual(shown, [REVIEW_NOW])
+        self.assertEqual(most, 1)
+
+    def test_a_safety_confirmation_is_asked_of_each_run(self):
+        # Review: "Candidate has N fewer entries; promote?" names no
+        # candidate, so a shared answer would approve another run's.
+        prompt = "Candidate has 9 fewer entries (-45%); promote?"
+        answers, shown, most = self._two_runs_ask(prompt, prompt)
+        self.assertEqual(shown, [prompt, prompt])
         self.assertEqual(most, 1)
 
     def test_a_different_question_waits_for_the_open_window(self):
         answers, shown, most = self._two_runs_ask("Review now?", "Record it?")
         self.assertEqual(shown, ["Review now?", "Record it?"])
         self.assertEqual(most, 1)
+
+    def test_a_waiting_run_keeps_its_answer_past_another_question(self):
+        # Review: B and C wait while A asks Q; C (question R) woke first
+        # and cleared A's answer, so B asked Q again.
+        from kp_sync.daemon.server import QuestionTurn
+        from kp_sync.engine import REVIEW_NOW
+
+        turn = QuestionTurn()
+        gate = threading.Lock()
+        release = {name: threading.Event() for name in ("Q", "R", "Q2")}
+        opened = []
+        lock = threading.Lock()
+
+        def confirm(prompt, *, default=False):
+            name = "Q" if prompt == REVIEW_NOW else "R"
+            with lock:
+                if name == "Q" and "Q" in opened:
+                    name = "Q2"
+                opened.append(name)
+            release[name].wait(5)
+            return name
+
+        backend = Mock()
+        backend.confirm.side_effect = confirm
+        answers = {}
+
+        def run(name, prompt):
+            with gate:
+                answers[name] = UnlockedUI(backend, gate, turn=turn).confirm(
+                    prompt
+                )
+
+        def waiting(count):
+            for _ in range(500):
+                with turn._turn:
+                    if turn._queued >= count:
+                        return
+                time.sleep(0.01)
+            self.fail("runs did not wait")
+
+        threads = [threading.Thread(target=run, args=("A", REVIEW_NOW))]
+        threads[0].start()
+        for _ in range(500):
+            if opened:
+                break
+            time.sleep(0.01)
+        threads.append(threading.Thread(target=run, args=("B", REVIEW_NOW)))
+        threads[1].start()
+        waiting(1)
+        threads.append(threading.Thread(target=run, args=("C", "Other?")))
+        threads[2].start()
+        time.sleep(0.1)
+        release["Q"].set()
+        for _ in range(500):
+            if "R" in opened:
+                break
+            time.sleep(0.01)
+        # A run arriving now, after Q was answered, is asked itself.
+        threads.append(threading.Thread(target=run, args=("D", REVIEW_NOW)))
+        threads[3].start()
+        time.sleep(0.1)
+        release["R"].set()
+        release["Q2"].set()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(answers["A"], "Q")
+        self.assertEqual(answers["B"], "Q")
+        self.assertEqual(answers["C"], "R")
+        self.assertEqual(answers["D"], "Q2")
+        self.assertEqual(opened, ["Q", "R", "Q2"])
+        self.assertEqual(turn._done, {})
+
+    def test_launch_and_warning_windows_wait_for_a_sync_question(self):
+        from kp_sync.daemon.server import QuestionTurn, _TakingTurns
+
+        turn = QuestionTurn()
+        backend = Mock()
+        backend.confirm.return_value = True
+        ui = _TakingTurns(backend, turn)
+        with turn._turn:
+            turn._asking = 1
+        result = []
+        thread = threading.Thread(
+            target=lambda: result.append(ui.confirm("Launch?"))
+        )
+        thread.start()
+        time.sleep(0.05)
+        backend.confirm.assert_not_called()
+        with turn._turn:
+            turn._asking = None
+            turn._turn.notify_all()
+        thread.join(5)
+        self.assertEqual(result, [True])
+        controller = self.controller()
+        desktop = controller._desktop_ui()
+        self.assertIsInstance(desktop, _TakingTurns)
+        self.assertIs(desktop.turn, controller.question_turn)
 
     def test_a_later_question_is_asked_again(self):
         from kp_sync.daemon.server import QuestionTurn
@@ -1975,7 +2083,7 @@ class DaemonTest(unittest.TestCase):
             ui = UnlockedUI(backend, gate, turn=turn)
             self.assertEqual(ui.password("Password?"), "first")
             # Nobody waited: the password was not kept.
-            self.assertIsNone(turn._done)
+            self.assertEqual(turn._done, {})
             self.assertIsNone(ui.password("Password?"))
         self.assertEqual(backend.password.call_count, 2)
 

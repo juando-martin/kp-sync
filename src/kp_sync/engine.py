@@ -5272,6 +5272,11 @@ class _ForeignPending(Exception):
         self.reason = reason
 
 
+#: The ``ask_first`` opener; its answer holds for every run waiting
+#: for it (``daemon.server.QuestionTurn``).
+REVIEW_NOW = "KeePass copies need verification or merge; review now?"
+
+
 class _UnlockedUI(UI):
     """Ask the UI without holding the synchronization flock."""
 
@@ -5295,12 +5300,7 @@ class _UnlockedUI(UI):
         if not self.ask_first:
             return True
         if self._approved is None:
-            self._approved = (
-                self.confirm(
-                    "KeePass copies need verification or merge; review now?"
-                )
-                is True
-            )
+            self._approved = self.confirm(REVIEW_NOW) is True
         return self._approved
 
     def _call(self, method, *args, **kwargs):

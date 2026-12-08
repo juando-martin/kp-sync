@@ -71,9 +71,10 @@ hold the details; design decisions live in the `design/` chapters.
   (exit status 78) instead of being restarted every two seconds; the
   next request tries again. Units are refreshed by `kp-sync upgrade`.
 - The daemon shows one desktop question at a time. A synchronization
-  that reaches the question another one is already asking (setup's
-  first sync and the daemon's own, say) waits and takes that answer,
-  instead of opening a second window that is left over.
+  that reaches the "review now?" opener or the password question while
+  another one asks it (setup's first sync and the daemon's own, say)
+  waits and takes that answer, instead of opening a second window that
+  is left over; any other question is asked of each in turn.
 - `kp-sync upgrade`, `post-install` and the window's daemon restart no
   longer refuse because of an application that has just exited: the
   daemon looks for applications before answering (an older daemon is

@@ -52,6 +52,7 @@ from kp_sync.drives import (
 )
 from kp_sync.engine import (
     HUB_VERSION_FILE,
+    REVIEW_NOW,
     SyncEngine,
     endpoints_from_config,
 )
@@ -217,39 +218,48 @@ class RemoteUI(UI):
 class QuestionTurn:
     """One desktop question at a time for all of a daemon's runs.
 
-    A question releases the sync gate, so another run can reach the
-    same question meanwhile (the daemon's own trigger and a client's
-    sync, say). That run waits for the open question instead of showing
-    a second window; if it would ask the same, it takes that answer:
-    the decision is already made. Answers are kept only while runs
-    wait for them, never for a later question.
+    A question releases the sync gate, so another run can reach a
+    question meanwhile (the daemon's own trigger and a client's sync,
+    say). That run waits for the open window instead of showing a
+    second one. Only a question asked with a ``key`` (``UnlockedUI``
+    gives one to questions whose answer holds for every run: the
+    "review now?" opener and the password, which each run still checks
+    against its own copies) takes the answer just given to the same key,
+    and only while runs wait for it. Safety confirmations (entry or
+    size drops, foreign copies, a copy's key file) name no copy, so
+    each run asks its own.
     """
 
     def __init__(self):
         self._turn = threading.Condition()
         self._asking = False
-        self._waiting = 0
-        self._done = None
+        self._waiting = {}  # key -> runs waiting that may share it
+        self._queued = 0  # every run waiting for the window
+        self._done = {}  # key -> answer, while runs wait for it
 
     def ask(self, key, call):
         """Return ``call()``, or the answer just given to ``key``."""
         with self._turn:
-            waited = False
-            while self._asking:
-                waited = True
-                self._waiting += 1
-                try:
+            share = key is not None and self._asking
+            if share:
+                self._waiting[key] = self._waiting.get(key, 0) + 1
+            self._queued += 1
+            try:
+                while self._asking:
                     self._turn.wait()
-                finally:
-                    self._waiting -= 1
-            if waited and self._done is not None and self._done[0] == key:
-                answer = self._done[1]
-                if not self._waiting:
-                    self._done = None
-                debug("question answered in another run's window")
-                return answer
+                    # Kept per key: another question starting first
+                    # does not take this one's answer away.
+                    if share and key in self._done:
+                        debug("question answered in another run's window")
+                        return self._done[key]
+            finally:
+                self._queued -= 1
+                if share:
+                    self._waiting[key] -= 1
+                    if not self._waiting[key]:
+                        del self._waiting[key]
+                        self._done.pop(key, None)
             self._asking = True
-            self._done = None
         answered = False
         try:
             answer = call()
@@ -258,10 +268,45 @@ class QuestionTurn:
         finally:
             with self._turn:
                 self._asking = False
-                self._done = (
-                    (key, answer) if answered and self._waiting else None
-                )
+                if answered and key is not None and key in self._waiting:
+                    self._done[key] = answer
                 self._turn.notify_all()
+
+
+class _TakingTurns(UI):
+    """A desktop backend whose questions wait for the open window."""
+
+    def __init__(self, backend, turn):
+        self.backend = backend
+        self.turn = turn
+
+    def confirm(self, prompt, *, default=False):
+        return self.turn.ask(
+            None, lambda: self.backend.confirm(prompt, default=default)
+        )
+
+    def choose(self, prompt, options):
+        options = list(options)
+        return self.turn.ask(
+            None, lambda: self.backend.choose(prompt, options)
+        )
+
+    def password(self, prompt, *, slot=None):
+        return self.turn.ask(
+            None, lambda: self.backend.password(prompt, slot=slot)
+        )
+
+    def file_path(self, prompt):
+        return self.turn.ask(None, lambda: self.backend.file_path(prompt))
+
+    def review(self, conflicts):
+        return self.turn.ask(None, lambda: self.backend.review(conflicts))
+
+    def warn(self, message):
+        return self.turn.ask(None, lambda: self.backend.warn(message))
+
+    def notify(self, message):
+        return self.backend.notify(message)
 
 
 class UnlockedUI(UI):
@@ -296,7 +341,12 @@ class UnlockedUI(UI):
 
             if self.turn is None:
                 return call()
-            key = (method, repr(args), repr(sorted(kwargs.items())))
+            key = None
+            if method == "password" or (
+                method == "confirm" and args[:1] == (REVIEW_NOW,)
+            ):
+                # The same for every run (see QuestionTurn).
+                key = (method, repr(args), repr(sorted(kwargs.items())))
             return self.turn.ask(key, call)
         finally:
             self.gate.acquire()
@@ -900,15 +950,19 @@ class Controller:
         }
 
     def _desktop_ui(self):
-        return create_ui(
-            (
-                "gui"
-                if os.environ.get("DISPLAY")
-                or os.environ.get("WAYLAND_DISPLAY")
-                else "none"
+        # Waits for an open sync question: one window at a time.
+        return _TakingTurns(
+            create_ui(
+                (
+                    "gui"
+                    if os.environ.get("DISPLAY")
+                    or os.environ.get("WAYLAND_DISPLAY")
+                    else "none"
+                ),
+                timeout=self.config.ui["dialog_timeout"],
+                gui=self.config.ui["gui"],
             ),
-            timeout=self.config.ui["dialog_timeout"],
-            gui=self.config.ui["gui"],
+            self.question_turn,
         )
 
     @staticmethod

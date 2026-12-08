@@ -193,10 +193,13 @@ send a request to the daemon, and in time-limited contexts return at once
     entry UUID and the hashes of both versions), so the user is asked only
     about new conflicts.
   With the slot released, another run can reach a question too: the
-  daemon shows one desktop question at a time, and a run that waited
-  for an identical question (same kind and text) takes its answer
-  instead of asking again. The answer is kept only for runs already
-  waiting, never for a later question.
+  daemon shows one desktop question at a time (its launch question and
+  cloud warning included). A run that waited for the "review now?"
+  opener or the password takes the answer given in that window instead
+  of asking again; the password is still checked against its own
+  copies. Every other question, safety confirmations above all (they
+  name no copy), is asked of each run. An answer is kept only while
+  runs wait for it, never for a later question.
 - **Idempotent triggers.** udevmon fires `startup` again on every restart.
   `attach` of an attached drive and `up` or `run` with the application
   already running only cause a sync.
