@@ -11,6 +11,7 @@ import os
 import select
 import shutil
 import signal
+import secrets
 import socket
 import stat
 import threading
@@ -2243,7 +2244,9 @@ class Server:
             # Ready before it has its name: a client finding the path
             # must never see it before its mode (and refuse it) or
             # before it listens.
-            staged = self.path.with_name(f".control-{uuid.uuid4().hex}.sock")
+            # Shorter than "control.sock": a path that fits for the
+            # socket also fits while it is staged (108-byte limit).
+            staged = self.path.with_name(f".c-{secrets.token_hex(4)}")
             self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
                 self.listener.bind(str(staged))

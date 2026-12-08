@@ -264,18 +264,24 @@ class DaemonTest(unittest.TestCase):
         seen = []
         chmod = os.chmod
 
+        staged = []
+
         def watched(target, mode, *args, **kwargs):
             # When its mode is set, the name clients look for is absent.
             seen.append(os.path.lexists(path))
+            staged.append(Path(target).name)
             return chmod(target, mode, *args, **kwargs)
 
         with patch("kp_sync.daemon.server.os.chmod", watched):
             self.server(controller)
         self.assertEqual(seen, [False])
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        # Review: a staged name longer than "control.sock" made paths
+        # that fit for the socket too long to bind (108 bytes).
+        self.assertLessEqual(len(staged[0]), len("control.sock"))
         # Nothing left under the name it was bound with.
         self.assertEqual(
-            [entry.name for entry in path.parent.glob(".control-*")], []
+            [entry.name for entry in path.parent.glob(".c-*")], []
         )
         result = Client(self.config).request("status", activate=False)
         self.assertIn("leases", result)

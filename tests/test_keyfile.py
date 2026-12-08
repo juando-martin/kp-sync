@@ -57,6 +57,24 @@ class KeyFileTest(unittest.TestCase):
                 create_key_file(path)
         self.assertFalse(path.exists())
 
+    def test_a_folder_that_cannot_be_synced_leaves_nothing(self):
+        # Review: the folder's fsync escaped as a plain OSError after
+        # the file was written; the window then showed nothing.
+        path = self.root / "new.keyx"
+        real = os.fsync
+        calls = []
+
+        def second_fails(descriptor):
+            calls.append(descriptor)
+            if len(calls) == 2:
+                raise OSError("folder not synced")
+            return real(descriptor)
+
+        with patch("kp_sync.keyfile.os.fsync", second_fails):
+            with self.assertRaisesRegex(KeyFileError, "cannot save"):
+                create_key_file(path)
+        self.assertFalse(path.exists())
+
     @unittest.skipUnless(
         shutil.which("keepassxc-cli"), "keepassxc-cli is not installed"
     )

@@ -69,9 +69,14 @@ def create_key_file(path: str | Path) -> Path:
     except OSError as exc:
         target.unlink(missing_ok=True)
         raise KeyFileError(f"cannot write {target}: {exc}") from exc
-    directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
+        directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except OSError as exc:
+        # Not used by anything yet, and it might not survive a crash.
+        target.unlink(missing_ok=True)
+        raise KeyFileError(f"cannot save {target}: {exc}") from exc
     return target

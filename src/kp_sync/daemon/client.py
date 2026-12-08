@@ -46,7 +46,7 @@ WATCH_INTERVAL = 2.0
 _NEWER_THAN_DEBUG = frozenset({"refresh"})
 
 
-def daemon_gone(directory, service, *, runner=subprocess.run):
+def daemon_gone(directory, service, *, runner=None):
     """Whether a daemon is there to answer: ``False`` when one holds its
     lock, ``True`` when none does and systemd has given up on its
     service or is restarting it after a failure, ``None`` otherwise
@@ -57,6 +57,7 @@ def daemon_gone(directory, service, *, runner=subprocess.run):
     """
     from kp_sync.upgrade import lock_held
 
+    runner = runner or logged(subprocess.run)
     try:
         if lock_held(Path(directory) / "daemon.lock"):
             return False
