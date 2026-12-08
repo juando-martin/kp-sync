@@ -592,7 +592,9 @@ def create_database_here(
     Raises:
         CommandError: ``path`` exists, the key file is missing, the
             password is empty or has a line break, or KeePassXC cannot
-            open the result. Nothing is left behind then.
+            open the result: nothing is left behind then. Or the folder
+            could not be synced once the database was in place: the
+            message says it was created.
     """
     import datetime
     import os
@@ -677,6 +679,12 @@ def create_database_here(
         try:
             _rename_noreplace(temporary, path)
         except (EndpointChanged, FileExistsError) as exc:
+            if not os.path.lexists(path):
+                # ENOENT: the temporary file went, not a file appearing.
+                raise CommandError(
+                    f"the new database's temporary file beside {path} "
+                    "disappeared; nothing was created"
+                ) from exc
             raise CommandError(
                 f"{path} appeared meanwhile; it is left alone"
             ) from exc
@@ -684,7 +692,14 @@ def create_database_here(
             # A filesystem without no-replace renames: never fall back
             # to a rename that could replace a file.
             raise CommandError(f"cannot create {path} there: {exc}") from exc
-        _fsync_directory(path.parent)
+        try:
+            _fsync_directory(path.parent)
+        except OSError as exc:
+            # In place already: say so, never "cannot create".
+            raise CommandError(
+                f"Created {path}, but its folder could not be synced "
+                f"({exc}): it may not survive a crash"
+            ) from exc
     except OSError as exc:
         raise CommandError(f"cannot create {path}: {exc}") from exc
     finally:

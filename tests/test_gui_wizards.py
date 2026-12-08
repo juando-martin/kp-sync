@@ -3479,6 +3479,40 @@ class CreateDatabaseHereTest(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), b"saved meanwhile")
         self.assertEqual(self.leftovers(), [])
 
+    def test_a_vanished_temporary_file_is_not_called_a_new_file(self):
+        # Review: ENOENT from the rename was reported as the database
+        # file appearing.
+        from kp_sync.endpoints import file as endpoint_file
+        from kp_sync.gui.commands import CommandError
+
+        real = endpoint_file._rename_noreplace
+
+        def vanished(first, second):
+            Path(first).unlink()
+            real(first, second)
+
+        with patch.object(endpoint_file, "_rename_noreplace", vanished):
+            with self.assertRaisesRegex(CommandError, "nothing was created"):
+                self.create()
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_an_unsynced_folder_says_the_database_was_created(self):
+        # Review: the file was in place while the error said "cannot
+        # create".
+        from kp_sync.endpoints import file as endpoint_file
+        from kp_sync.gui.commands import CommandError
+
+        with patch.object(
+            endpoint_file, "_fsync_directory", side_effect=OSError("EIO")
+        ):
+            with self.assertRaisesRegex(
+                CommandError, "^Created .*could not be synced"
+            ):
+                self.create()
+        self.assertTrue(self.path.exists())
+        self.assertEqual(self.leftovers(), [])
+
 
 class NewDatabaseWizardTest(QtCase):
     wait_for = SessionsPageTest.wait_for
@@ -3600,6 +3634,81 @@ class NewDatabaseWizardTest(QtCase):
         self.assertTrue(
             wizard.button(wizard.WizardButton.CancelButton).isEnabled()
         )
+
+    def test_back_during_creation_names_the_database_on_return(self):
+        # Review: creation ending while the user was on an earlier page
+        # said plainly "Created"; the page then waited for another
+        # profile's path without a word about the first database.
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def create(path, password, key_file, *, name):
+            release.wait(5)
+
+        wizard = self.wizard(create=create)
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        page = wizard.database_page
+        first = page.path
+        page._ask_password = lambda parent: "new-password"
+        page.create.click()
+        wizard.back()
+        wizard.back()
+        release.set()
+        self.wait_for(lambda: page.creating_path is None)
+        self.fill(wizard, profile="other")
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        self.assertIs(wizard.currentPage(), page)
+        self.assertNotEqual(page.path, first)
+        self.assertIn(f"Created {first}", page.create_state.text())
+        self.assertIn(f"now waits for {page.path}", page.create_state.text())
+        # Back on the first profile, the database is the page's own.
+        wizard.back()
+        wizard.back()
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        self.assertEqual(page.create_state.text(), f"Created {first}.")
+        # A path that cannot be worked out is not named "None".
+        page.path = None
+        page.show_created()
+        self.assertNotIn("None", page.create_state.text())
+        self.assertIn("remove it if", page.create_state.text())
+
+    def test_a_creation_ending_during_setup_keeps_cancel_off(self):
+        # Review: the file is visible before creation ends; Set up could
+        # start, and creation's end then let Cancel back in.
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def create(path, password, key_file, *, name):
+            self.present = True
+            release.wait(5)
+
+        wizard = self.wizard(create=create)
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        page = wizard.database_page
+        page._ask_password = lambda parent: "new-password"
+        page.create.click()
+        self.wait_for(lambda: page.found)
+        self.assertFalse(page.isComplete())
+        self.assertFalse(page.validatePage())
+        cancel = wizard.button(wizard.WizardButton.CancelButton)
+        wizard.busy(True)  # as the apply page does
+        release.set()
+        self.wait_for(lambda: page.creating_path is None)
+        self.assertTrue(page.isComplete())
+        self.assertFalse(cancel.isEnabled())
+        wizard.busy(False)
+        self.assertTrue(cancel.isEnabled())
 
     def test_without_create_only_keepassxc_is_offered(self):
         wizard = self.wizard()

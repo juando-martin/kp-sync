@@ -52,6 +52,10 @@ rules live in the chapters indexed by DESIGN; current work is in PLAN.
   Structural checks still reject truncation and trailing data.
 - Structural KDBX fixtures are not databases PyKeePass can decrypt.
   Never reuse live staging for synthetic fixtures.
+- A page's result shown once can go stale: what it names must be
+  checked again when the page is entered (Back and Next change its
+  inputs), and a wizard's busy state shared by pages must be counted,
+  not a flag one page's late result clears for another.
 - An optional value must stay `None` down to the library: `str(None)`
   became a key file named "None", whose failure passed for an
   unreadable copy and accepted any password. Run whole suites again for
@@ -149,5 +153,6 @@ confirmation could be answered for another run; also per-question
 answers and the launch question taking turns), `GUI: creation messages
 that stay, and no unseen database`, `Small review fixes: key file
 folder, socket name, logged systemctl` and the CLAUDE.md update. Those
-fix commits are not reviewed yet: the next review starts after
-`3385290`.
+fix commits were reviewed on 2026-12-08 too (`3385290..c720dd5`):
+seven findings, all fixed in `GUI: creation results that hold across
+Back and setup`; the next review starts after that commit.

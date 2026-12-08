@@ -13,7 +13,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, create_autospec, patch
 
 from kp_sync.config import load_config
 from kp_sync.daemon.client import Client, ClientError, LeaseConnection
@@ -27,6 +27,7 @@ from kp_sync.daemon.protocol import (
 from kp_sync.daemon.server import Controller, RemoteUI, Server, UnlockedUI
 from kp_sync.daemon.triggers import HubWatch, Triggers
 from kp_sync.engine import SyncResult
+from kp_sync.ui.base import UI
 from kp_sync.ui.none import NoneUI
 from kp_sync.ui.fake import FakeUI
 
@@ -1887,7 +1888,7 @@ class DaemonTest(unittest.TestCase):
     def test_progress_is_hidden_while_question_releases_sync_slot(self):
         gate = threading.Lock()
         gate.acquire()
-        backend = Mock()
+        backend = create_autospec(UI, instance=True)
         progress = Mock()
         progress.paused.return_value = contextlib.nullcontext()
 
@@ -1930,7 +1931,7 @@ class DaemonTest(unittest.TestCase):
                 open_now[0] -= 1
             return True
 
-        backend = Mock()
+        backend = create_autospec(UI, instance=True)
         backend.confirm.side_effect = confirm
         answers = {}
 
@@ -2002,7 +2003,7 @@ class DaemonTest(unittest.TestCase):
             release[name].wait(5)
             return name
 
-        backend = Mock()
+        backend = create_autospec(UI, instance=True)
         backend.confirm.side_effect = confirm
         answers = {}
 
@@ -2056,7 +2057,7 @@ class DaemonTest(unittest.TestCase):
         from kp_sync.daemon.server import QuestionTurn, _TakingTurns
 
         turn = QuestionTurn()
-        backend = Mock()
+        backend = create_autospec(UI, instance=True)
         backend.confirm.return_value = True
         ui = _TakingTurns(backend, turn)
         with turn._turn:
@@ -2083,7 +2084,7 @@ class DaemonTest(unittest.TestCase):
 
         turn = QuestionTurn()
         gate = threading.Lock()
-        backend = Mock()
+        backend = create_autospec(UI, instance=True)
         backend.password.side_effect = ["first", None]
         with gate:
             ui = UnlockedUI(backend, gate, turn=turn)

@@ -235,7 +235,9 @@ class QuestionTurn:
         self._turn = threading.Condition()
         self._asking = False
         self._waiting = {}  # key -> runs waiting that may share it
-        self._queued = 0  # every run waiting for the window
+        # Every run waiting for the window; only tests read it, to
+        # know a run waits before they let the open question end.
+        self._queued = 0
         self._done = {}  # key -> answer, while runs wait for it
 
     def ask(self, key, call):

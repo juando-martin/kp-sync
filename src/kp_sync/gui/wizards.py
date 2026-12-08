@@ -1594,6 +1594,7 @@ class NewDatabasePage(QWizardPage):
         layout.addStretch(1)
         self.path = None
         self.creating_path = None
+        self.created_path = None
         self.found = False
         self.timer = QTimer(self)
         self.timer.setInterval(interval)
@@ -1607,6 +1608,7 @@ class NewDatabasePage(QWizardPage):
         except CommandError as exc:
             self.path = None
             self.state.setText(str(exc))
+            self.show_created()
             return
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.answers = answers
@@ -1640,6 +1642,8 @@ class NewDatabasePage(QWizardPage):
             )
         )
         self.found = False
+        # Back and Next may have changed the path since a creation.
+        self.show_created()
         self.look()
         self.timer.start()
 
@@ -1673,22 +1677,38 @@ class NewDatabasePage(QWizardPage):
 
     def created(self, _result, error):
         self.create.setEnabled(True)
+        # Balances create_here's: the apply page's own stays.
         self.wizard().busy(False)
         path, self.creating_path = self.creating_path, None
         if error:
             self.create_state.setText(error)
-        elif path != self.path:
-            # Back was used meanwhile: say where it went, never leave
-            # a database behind unseen.
-            self.create_state.setText(
-                tr(
-                    "Created {path}, but this page now waits for {new}; "
-                    "remove {path} if it is not needed."
-                ).format(path=path, new=self.path)
+        else:
+            self.created_path = path
+            self.show_created()
+        self.completeChanged.emit()
+        self.look()
+
+    def show_created(self):
+        """Name the database created here, wherever the page now is.
+
+        Back may have changed the path meanwhile: the file is named
+        then, never left behind unseen.
+        """
+        path = self.created_path
+        if self.creating_path is not None or path is None:
+            return
+        if path == self.path:
+            text = tr("Created {path}.").format(path=path)
+        elif self.path is None:
+            text = tr("Created {path}; remove it if it is not needed.").format(
+                path=path
             )
         else:
-            self.create_state.setText(tr("Created {path}.").format(path=path))
-        self.look()
+            text = tr(
+                "Created {path}, but this page now waits for {new}; "
+                "remove {path} if it is not needed."
+            ).format(path=path, new=self.path)
+        self.create_state.setText(text)
 
     def copy_path(self):
         from PySide6.QtWidgets import QApplication
@@ -1708,12 +1728,14 @@ class NewDatabasePage(QWizardPage):
             self.state.setText(tr("Waiting for the database to be saved..."))
 
     def isComplete(self):
-        return self.found
+        # Not while creating: the file is visible before its folder is
+        # synced and the result is shown.
+        return self.found and self.creating_path is None
 
     def validatePage(self):
         # Checked again: the file may have changed since it was found.
         self.found = self.path is not None and self._is_database(self.path)
-        return self.found
+        return self.found and self.creating_path is None
 
 
 class NewApplyPage(QWizardPage):
@@ -1823,7 +1845,7 @@ class NewDatabaseWizard(QWizard):
             self.apply_page,
         ):
             self.addPage(page)
-        self._busy = False
+        self._busy = 0
         self.resize(720, 560)
 
     def back(self):
@@ -1832,8 +1854,12 @@ class NewDatabaseWizard(QWizard):
         super().back()
 
     def busy(self, busy: bool) -> None:
-        self._busy = busy
-        self.button(QWizard.WizardButton.CancelButton).setEnabled(not busy)
+        # Counted: a creation ending while setup runs must not let
+        # Cancel back in (each busy(True) has its own busy(False)).
+        self._busy = max(0, self._busy + (1 if busy else -1))
+        self.button(QWizard.WizardButton.CancelButton).setEnabled(
+            not self._busy
+        )
 
     def reject(self):
         if self._busy:
