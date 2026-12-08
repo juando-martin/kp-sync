@@ -64,6 +64,12 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- The window's History page gave the versions table two rows; the
+  versions, backups and restore controls now share the page through a
+  splitter, the versions taking most of it. The Settings record windows
+  say what they take: the key field's meaning (a drive alias's is the
+  drive identity) and an example of the JSON.
+
 - For a database without a key file, a mistyped password is rejected
   when typed (it was accepted at first), a password typed wrong twice is
   forgotten instead of being blamed on a key file, and restoring a
