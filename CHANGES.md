@@ -53,6 +53,8 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- The tray icon starts grey ("reading the status") until the first
+  status reading, rather than appearing without an icon.
 - A command waiting for a daemon that cannot start (setup's first sync,
   say) stops with an error naming the service's journal, instead of
   waiting without end; the New database window says what is running

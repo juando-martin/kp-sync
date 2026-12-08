@@ -717,6 +717,45 @@ class EventWindowTest(QtCase):
         self.wait_for(lambda: window.state == model.ERROR)
         self.assertIn("Synchronization failed", self.activity(window))
 
+    def test_the_tray_has_a_grey_mark_before_the_first_reading(self):
+        # Live check: Qt warned "QSystemTrayIcon::setVisible: No Icon
+        # set" as the tray was shown before the first status reading.
+        import threading
+
+        from PySide6.QtCore import QSettings
+        from PySide6.QtGui import QColor
+
+        from kp_sync.gui.app import MainWindow
+        from kp_sync.gui.style import STATE_COLOURS
+
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def read():
+            release.wait(5)
+            return model.Snapshot(status(), True)
+
+        window = MainWindow(
+            read,
+            profile="t",
+            settings=QSettings(
+                str(self.root / "gui.ini"), QSettings.Format.IniFormat
+            ),
+        )
+        self.addCleanup(window.deleteLater)
+        self.assertFalse(window.tray.icon().isNull())
+        self.assertEqual(
+            badge(window.tray.icon()), QColor(STATE_COLOURS["offline"])
+        )
+        self.assertIn("reading the status", window.tray.toolTip())
+        release.set()
+        window.show()
+        self.wait_for(lambda: window.snapshot.status)
+        self.wait_for(lambda: "reading" not in window.tray.toolTip())
+        self.assertEqual(
+            badge(window.tray.icon()), QColor(STATE_COLOURS["synced"])
+        )
+
     def test_the_tray_shows_the_sync_mark_in_the_state_colour(self):
         from PySide6.QtGui import QColor
 

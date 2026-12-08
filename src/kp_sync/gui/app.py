@@ -3018,6 +3018,16 @@ class MainWindow(QMainWindow):
 
     def _tray(self) -> QSystemTrayIcon:
         tray = QSystemTrayIcon(self)
+        # Shown before the first status reading: never without an icon
+        # (Qt warns, and the tray shows an empty slot), and grey, not a
+        # state it does not know yet.
+        tray.setIcon(sync_icon(model.OFFLINE))
+        tray.setToolTip(
+            tr("KeePass sync")
+            + (f" ({self.profile})" if self.profile else "")
+            + ": "
+            + tr("reading the status")
+        )
         menu = QMenu(self)
         menu.addAction(self.sync_action)
         menu.addAction(self.open_keepassxc)
