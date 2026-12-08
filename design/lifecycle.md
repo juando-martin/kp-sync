@@ -250,12 +250,14 @@ command is a short client that sends it a request over a Unix socket.
   `RestartPreventExitStatus=78` keeps from restarting it every two
   seconds; the next request through the socket tries again. A client
   waiting for a reply checks every two seconds that a daemon is there
-  to answer; when twice running none holds `daemon.lock` and systemd
-  reports the service failed or inactive (both, since a daemon in
-  another PID namespace is missing from the lock table and a private
-  daemon has no unit), it stops waiting with an error naming the
-  service's journal. systemd would otherwise hold the connection
-  without end.
+  to answer: when it twice finds no process holding `daemon.lock`
+  while systemd reports the service failed, inactive or restarting
+  after a failure (`auto-restart`), with no daemon holding the lock in
+  between, it stops waiting with an error naming the service's journal
+  (both sources, since a daemon in another PID namespace is missing
+  from the lock table and a private daemon has no unit). systemd would
+  otherwise hold the connection without end, for instance for a daemon
+  that crashes at start and is restarted every two seconds.
 - **Periodic tick failures**: each refresh step is isolated and logged.
   Transient adapter failures (drive discovery, application/session refresh,
   hub watch or inhibitor update) back off exponentially up to

@@ -47,12 +47,13 @@ _NEWER_THAN_DEBUG = frozenset({"refresh"})
 
 
 def daemon_gone(directory, service, *, runner=subprocess.run):
-    """Whether no daemon is there to answer: none holds its lock and
-    systemd has given up on its service (failed or inactive).
+    """Whether a daemon is there to answer: ``False`` when one holds its
+    lock, ``True`` when none does and systemd has given up on its
+    service or is restarting it after a failure, ``None`` otherwise
+    (starting, or not known).
 
-    Either alone can mislead: a daemon in another PID namespace does not
-    show in the lock table, and a private daemon has no unit. Unknown
-    (no systemctl) counts as there.
+    Either source alone can mislead: a daemon in another PID namespace
+    does not show in the lock table, and a private daemon has no unit.
     """
     from kp_sync.upgrade import lock_held
 
@@ -65,7 +66,7 @@ def daemon_gone(directory, service, *, runner=subprocess.run):
                 "--user",
                 "show",
                 "--property=ActiveState",
-                "--value",
+                "--property=SubState",
                 service,
             ],
             capture_output=True,
@@ -74,11 +75,21 @@ def daemon_gone(directory, service, *, runner=subprocess.run):
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0 and result.stdout.strip() in {
-        "failed",
-        "inactive",
-    }
+        return None
+    if result.returncode != 0:
+        return None
+    state = dict(
+        line.split("=", 1)
+        for line in result.stdout.splitlines()
+        if "=" in line
+    )
+    if state.get("ActiveState") in {"failed", "inactive"}:
+        return True
+    # Between the failures of a daemon that cannot start (systemd
+    # restarts it every RestartSec): "activating", sub-state this.
+    if state.get("SubState") == "auto-restart":
+        return True
+    return None
 
 
 class Client:
@@ -141,20 +152,25 @@ class Client:
         return daemon_gone(self.directory, self._service())
 
     def _watch(self, connection, stop, gave_up):
-        """Close ``connection`` once the daemon is gone twice running.
+        """Close ``connection`` once the daemon is found gone twice
+        with no daemon holding its lock in between.
 
         systemd holds a connection to a socket-activated daemon that
-        never starts (a profile it cannot load) without end: the client
-        would wait for ever. A daemon that starts, works or stops and is
-        started again is never gone twice in a row.
+        never starts without end (one restarted after each failure,
+        say): the client would wait for ever. A daemon that starts
+        takes its lock within a second, which starts the count again;
+        one only starting (``None``) neither counts nor resets it.
         """
         misses = 0
         while not stop.wait(self.watch_interval):
             try:
                 gone = self.daemon_gone()
             except Exception:
-                gone = False
-            misses = misses + 1 if gone else 0
+                gone = None
+            if gone is False:
+                misses = 0
+            elif gone:
+                misses += 1
             if misses >= 2:
                 gave_up.set()
                 try:
