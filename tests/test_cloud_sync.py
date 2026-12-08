@@ -1707,6 +1707,47 @@ class PasswordOnlyCloudSyncTest(CloudSyncTest):
     def test_wrong_key_file_keeps_the_confirmed_cached_password(self):
         self.skipTest("no key file is configured, so none is consulted")
 
+    def test_a_password_typed_wrong_twice_is_forgotten(self):
+        # Live recheck (finding 5): with no key file the password alone
+        # can be wrong; it was blamed on the key file and kept cached.
+        (self.remote / "new").mkdir()
+        ui = FakeUI(passwords=["wrong-password"], confirmations=[True])
+        notes = []
+        ui.notify = notes.append
+        engine = self.hub_first("left", "new", ui=ui)
+        engine.credentials = CachingCredentials(None, "wrong-password")
+        result = engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertNotIn("key file", result.pending)
+        self.assertIn("not the right one", result.pending)
+        self.assertIsNone(engine.credentials.cached)
+        self.assertIn(
+            "The cached password does not open the database copy.",
+            notes,
+        )
+        self.assertFalse((self.remote / "new" / "pass.kdbx").exists())
+
+    def test_a_mistyped_password_is_rejected_before_it_is_used(self):
+        # Live recheck: the check of a newly typed password tried a key
+        # file named "None", which passed for an unreadable copy, so any
+        # password was accepted at first.
+        (self.remote / "new").mkdir()
+        ui = FakeUI(
+            passwords=["wrong-password", "test-password"],
+            confirmations=[True],
+        )
+        notes = []
+        ui.notify = notes.append
+        engine = self.hub_first("left", "new", ui=ui)
+        engine.credentials = CachingCredentials(None)
+        result = engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+        self.assertIn(
+            "The password does not open any copy of the database.",
+            notes,
+        )
+        self.assertEqual(engine.credentials.cached, "test-password")
+
 
 class BatchedBaseTransferTest(unittest.TestCase):
     """Base uploads, downloads and deletes take one rclone call each."""

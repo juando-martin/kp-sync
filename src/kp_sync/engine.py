@@ -2870,12 +2870,14 @@ class SyncEngine:
         current_database = PyKeePass(
             str(current_path),
             current_password,
-            keyfile=str(current_key_file),
+            keyfile=(
+                str(current_key_file) if current_key_file is not None else None
+            ),
         )
         candidate_database = PyKeePass(
             str(candidate_path),
             password,
-            keyfile=str(key_file),
+            keyfile=str(key_file) if key_file is not None else None,
         )
         current_maps = _entity_maps(current_database)
         candidate_maps = _entity_maps(candidate_database)
@@ -3257,13 +3259,26 @@ class SyncEngine:
             ):
                 return reason
             self.ui.notify(
-                "The cached password and the key file do not open the "
+                "The cached password does not open the database copy."
+                if self.config.key_file is None
+                else "The cached password and the key file do not open the "
                 "database copy."
             )
             typed = self.ui.password("KeePass database password")
             if typed is None:
                 return reason
             if typed == cached:
+                if self.config.key_file is None:
+                    # No key file to blame: the password is wrong, and
+                    # must not stay cached until the keyring times out.
+                    forget = getattr(self.credentials, "forget", None)
+                    if forget is not None:
+                        forget()
+                    return (
+                        f"{reason}; the same password was typed again, "
+                        "and this database needs only its password, so "
+                        "that password is not the right one"
+                    )
                 return (
                     f"{reason}; the password was confirmed, so the key "
                     "file may not be this database's"
@@ -3317,7 +3332,13 @@ class SyncEngine:
             return not strict
         for path in paths:
             try:
-                PyKeePass(str(path), password=password, keyfile=str(key_file))
+                # Not str(None): a key file named "None" fails to open,
+                # which would pass for an unreadable copy.
+                PyKeePass(
+                    str(path),
+                    password=password,
+                    keyfile=str(key_file) if key_file is not None else None,
+                )
             except CredentialsError:
                 continue
             except Exception:

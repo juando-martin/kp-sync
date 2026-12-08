@@ -53,6 +53,10 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- For a database without a key file, a mistyped password is rejected
+  when typed (it was accepted at first), a password typed wrong twice is
+  forgotten instead of being blamed on a key file, and restoring a
+  version no longer fails.
 - The tray icon starts grey ("reading the status") until the first
   status reading, rather than appearing without an icon.
 - A command waiting for a daemon that cannot start (setup's first sync,

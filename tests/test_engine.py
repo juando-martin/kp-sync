@@ -2497,10 +2497,23 @@ class EngineTest(unittest.TestCase):
     def test_restore_commits_both_parents_and_resists_stale_copy(
         self,
     ):
-        key_file = self.config.key_file
-        key_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        key_file.write_bytes(b"synthetic-key-file")
-        key_file.chmod(0o600)
+        self._restore_both_modes(password_only=False)
+
+    def test_restore_of_a_database_without_a_key_file(self):
+        # Review of PLAN 26: the restore preview opened both versions
+        # with a key file named "None".
+        self._restore_both_modes(password_only=True)
+
+    def _restore_both_modes(self, *, password_only):
+        if password_only:
+            key_file = None
+            self.config = replace(self.config, key_file=None)
+            self.engine.config = self.config
+        else:
+            key_file = self.config.key_file
+            key_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            key_file.write_bytes(b"synthetic-key-file")
+            key_file.chmod(0o600)
         create_database(str(self.hub_path), "test-password", keyfile=key_file)
         database = PyKeePass(
             str(self.hub_path), "test-password", keyfile=key_file

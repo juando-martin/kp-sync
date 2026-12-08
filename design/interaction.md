@@ -392,6 +392,10 @@ send a request to the daemon, and in time-limited contexts return at once
   and a cancelled question is told by the missing password. A copy that
   does not open is asked for as below, with "no key file" first and
   "choose a key file" instead of "configured key file".
+  With no key file to blame, a cached password that does not open a
+  first version and is typed again unchanged is wrong: it is forgotten,
+  not kept as confirmed, and the reason says so. Every check of a
+  password opens the copy with no key file, never one named "None".
 - Creating a key file (PLAN 26, owner 2026-12-07) is the one case where
   kp-sync writes one, and only as an explicit action at a path the user
   chooses: KeePassXC's XML v2.0 format (32 random bytes as lowercase
