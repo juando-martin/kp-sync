@@ -214,20 +214,72 @@ class RemoteUI(UI):
         return self._ask("review", conflicts)
 
 
+class QuestionTurn:
+    """One desktop question at a time for all of a daemon's runs.
+
+    A question releases the sync gate, so another run can reach the
+    same question meanwhile (the daemon's own trigger and a client's
+    sync, say). That run waits for the open question instead of showing
+    a second window; if it would ask the same, it takes that answer:
+    the decision is already made. Answers are kept only while runs
+    wait for them, never for a later question.
+    """
+
+    def __init__(self):
+        self._turn = threading.Condition()
+        self._asking = False
+        self._waiting = 0
+        self._done = None
+
+    def ask(self, key, call):
+        """Return ``call()``, or the answer just given to ``key``."""
+        with self._turn:
+            waited = False
+            while self._asking:
+                waited = True
+                self._waiting += 1
+                try:
+                    self._turn.wait()
+                finally:
+                    self._waiting -= 1
+            if waited and self._done is not None and self._done[0] == key:
+                answer = self._done[1]
+                if not self._waiting:
+                    self._done = None
+                debug("question answered in another run's window")
+                return answer
+            self._asking = True
+            self._done = None
+        answered = False
+        try:
+            answer = call()
+            answered = True
+            return answer
+        finally:
+            with self._turn:
+                self._asking = False
+                self._done = (
+                    (key, answer) if answered and self._waiting else None
+                )
+                self._turn.notify_all()
+
+
 class UnlockedUI(UI):
     """Call a local UI backend without holding the sync gate."""
 
-    def __init__(self, backend, gate, progress=None, notifier=None):
+    def __init__(self, backend, gate, progress=None, notifier=None, turn=None):
         """Wrap a backend and pause progress while asking.
 
         ``notifier`` (the daemon's log-and-desktop notification) takes
         the engine's ``notify`` messages: no local backend shows them,
-        and nobody watches the daemon's log.
+        and nobody watches the daemon's log. ``turn`` (the daemon's
+        ``QuestionTurn``) keeps its runs to one window at a time.
         """
         self.backend = backend
         self.gate = gate
         self.progress = progress
         self.notifier = notifier
+        self.turn = turn
 
     def _call(self, method, *args, **kwargs):
         if self.progress is not None:
@@ -238,7 +290,14 @@ class UnlockedUI(UI):
     def _unlocked_call(self, method, *args, **kwargs):
         self.gate.release()
         try:
-            return getattr(self.backend, method)(*args, **kwargs)
+
+            def call():
+                return getattr(self.backend, method)(*args, **kwargs)
+
+            if self.turn is None:
+                return call()
+            key = (method, repr(args), repr(sorted(kwargs.items())))
+            return self.turn.ask(key, call)
         finally:
             self.gate.acquire()
 
@@ -328,6 +387,7 @@ class Controller:
         )
         self.guard = threading.RLock()
         self.sync_gate = threading.Lock()
+        self.question_turn = QuestionTurn()
         self.lifecycle_gate = threading.RLock()
         self.app_gate = threading.RLock()
         # Discoveries are numbered: an older one never replaces the
@@ -539,6 +599,7 @@ class Controller:
             self.sync_gate,
             progress,
             notifier=self._notify,
+            turn=self.question_turn,
         )
 
     def sync(self, request=None, connection=None, *, queued=None):

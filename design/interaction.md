@@ -192,6 +192,11 @@ send a request to the daemon, and in time-limited contexts return at once
   - inputs changed: merge again, reusing the choices already made (keyed by
     entry UUID and the hashes of both versions), so the user is asked only
     about new conflicts.
+  With the slot released, another run can reach a question too: the
+  daemon shows one desktop question at a time, and a run that waited
+  for an identical question (same kind and text) takes its answer
+  instead of asking again. The answer is kept only for runs already
+  waiting, never for a later question.
 - **Idempotent triggers.** udevmon fires `startup` again on every restart.
   `attach` of an attached drive and `up` or `run` with the application
   already running only cause a sync.

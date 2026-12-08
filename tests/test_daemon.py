@@ -1768,6 +1768,89 @@ class DaemonTest(unittest.TestCase):
         self.assertTrue(gate.locked())
         gate.release()
 
+    def _two_runs_ask(self, first, second):
+        """Run ``first`` and ``second`` questions as two daemon runs.
+
+        The first run's window stays open until the second run is
+        waiting for it. Returns (answers, windows shown, most windows
+        open at once).
+        """
+        from kp_sync.daemon.server import QuestionTurn
+
+        turn = QuestionTurn()
+        gate = threading.Lock()
+        opened = threading.Event()
+        release = threading.Event()
+        lock = threading.Lock()
+        shown = []
+        open_now = [0, 0]
+
+        def confirm(prompt, *, default=False):
+            with lock:
+                shown.append(prompt)
+                open_now[0] += 1
+                open_now[1] = max(open_now)
+            opened.set()
+            release.wait(5)
+            with lock:
+                open_now[0] -= 1
+            return True
+
+        backend = Mock()
+        backend.confirm.side_effect = confirm
+        answers = {}
+
+        def run(name, prompt):
+            with gate:
+                ui = UnlockedUI(backend, gate, turn=turn)
+                answers[name] = ui.confirm(prompt)
+
+        one = threading.Thread(target=run, args=("first", first))
+        one.start()
+        self.assertTrue(opened.wait(5))
+        two = threading.Thread(target=run, args=("second", second))
+        two.start()
+        for _ in range(500):
+            with turn._turn:
+                if turn._waiting:
+                    break
+            time.sleep(0.01)
+        else:
+            self.fail("the second run did not wait for the open window")
+        release.set()
+        one.join(5)
+        two.join(5)
+        self.assertIsNone(turn._done)
+        return answers, shown, open_now[1]
+
+    def test_a_run_reaching_the_same_question_takes_its_answer(self):
+        # Live check: setup's sync and the daemon's own trigger both
+        # showed "review now?"; one window was left over.
+        answers, shown, most = self._two_runs_ask("Review now?", "Review now?")
+        self.assertEqual(answers, {"first": True, "second": True})
+        self.assertEqual(shown, ["Review now?"])
+        self.assertEqual(most, 1)
+
+    def test_a_different_question_waits_for_the_open_window(self):
+        answers, shown, most = self._two_runs_ask("Review now?", "Record it?")
+        self.assertEqual(shown, ["Review now?", "Record it?"])
+        self.assertEqual(most, 1)
+
+    def test_a_later_question_is_asked_again(self):
+        from kp_sync.daemon.server import QuestionTurn
+
+        turn = QuestionTurn()
+        gate = threading.Lock()
+        backend = Mock()
+        backend.password.side_effect = ["first", None]
+        with gate:
+            ui = UnlockedUI(backend, gate, turn=turn)
+            self.assertEqual(ui.password("Password?"), "first")
+            # Nobody waited: the password was not kept.
+            self.assertIsNone(turn._done)
+            self.assertIsNone(ui.password("Password?"))
+        self.assertEqual(backend.password.call_count, 2)
+
     def test_attach_clears_only_its_own_pending_marker_after_registration(
         self,
     ):

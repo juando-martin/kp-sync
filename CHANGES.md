@@ -53,6 +53,10 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- The daemon shows one desktop question at a time. A synchronization
+  that reaches the question another one is already asking (setup's
+  first sync and the daemon's own, say) waits and takes that answer,
+  instead of opening a second window that is left over.
 - `kp-sync upgrade`, `post-install` and the window's daemon restart no
   longer refuse because of an application that has just exited: the
   daemon looks for applications before answering (an older daemon is
