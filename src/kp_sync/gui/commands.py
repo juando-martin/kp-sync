@@ -596,6 +596,7 @@ def create_database_here(
     """
     import os
     import secrets
+    import uuid
 
     from pykeepass import create_database
 
@@ -629,6 +630,10 @@ def create_database_here(
         keyfile=str(key) if key is not None else None,
     )
     database.database_name = name
+    # pykeepass copies a fixed blank template: without this every
+    # database made here would share one root group UUID, which is how
+    # kp-sync tells databases apart ("Database identity").
+    database.root_group.uuid = uuid.uuid4()
     content = io.BytesIO()
     database.save(content)
     del database

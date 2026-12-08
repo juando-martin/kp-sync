@@ -3354,6 +3354,23 @@ class CreateDatabaseHereTest(unittest.TestCase):
         _verify_with_keepassxc(self.path, "new-password", None)
         self.assertEqual(self.leftovers(), [])
 
+    def test_every_database_has_its_own_identity(self):
+        # Review: pykeepass's blank template gave every created database
+        # the root group UUID 17af68b3-..., kp-sync's database identity.
+        from pykeepass import PyKeePass
+
+        other = self.root / "new" / "other.kdbx"
+        self.create()
+        self.create(path=other)
+        roots = {
+            PyKeePass(str(path), password="new-password").root_group.uuid
+            for path in (self.path, other)
+        }
+        self.assertEqual(len(roots), 2)
+        self.assertNotIn(
+            "17af68b3-8f78-4c32-ba76-8ba88caeb9bd", {str(r) for r in roots}
+        )
+
     def test_with_a_key_file_it_needs_both(self):
         from kp_sync.keyfile import create_key_file
         from kp_sync.verify import VerificationError, _verify_with_keepassxc

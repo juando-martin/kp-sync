@@ -479,7 +479,9 @@ command printed is shown.
   dialog of its own and creates an empty database there
   (`commands.create_database_here`: pykeepass builds it in memory,
   KDBX 4 with Argon2d as KeePassXC's own New database, since
-  `keepassxc-cli` writes KDBX 3.1 with AES key derivation; it is written
+  `keepassxc-cli` writes KDBX 3.1 with AES key derivation; its root
+  group gets a random UUID, since pykeepass's template has a fixed one
+  and that UUID is the database's identity; it is written
   to a private 0600 temporary file beside the target, taken only once
   `keepassxc-cli db-info` opens it with the password and key file, and
   installed by a no-replace rename, never over an existing file).
