@@ -600,7 +600,7 @@ def create_database_here(
 
     from pykeepass import create_database
 
-    from kp_sync.endpoints.base import EndpointChanged
+    from kp_sync.endpoints.base import EndpointChanged, EndpointError
     from kp_sync.endpoints.file import _fsync_directory, _rename_noreplace
     from kp_sync.verify import VerificationError, verify_candidate
 
@@ -667,6 +667,10 @@ def create_database_here(
             raise CommandError(
                 f"{path} appeared meanwhile; it is left alone"
             ) from exc
+        except EndpointError as exc:
+            # A filesystem without no-replace renames: never fall back
+            # to a rename that could replace a file.
+            raise CommandError(f"cannot create {path} there: {exc}") from exc
         _fsync_directory(path.parent)
     except OSError as exc:
         raise CommandError(f"cannot create {path}: {exc}") from exc

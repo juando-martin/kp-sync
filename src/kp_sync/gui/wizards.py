@@ -1584,10 +1584,15 @@ class NewDatabasePage(QWizardPage):
         row.addWidget(self.copy)
         row.addStretch(1)
         layout.addLayout(row)
+        # Creation's own line: the file check rewrites ``state`` each
+        # time it looks, which would hide a creation error.
+        self.create_state = _label("")
+        layout.addWidget(self.create_state)
         self.state = _label("")
         layout.addWidget(self.state)
         layout.addStretch(1)
         self.path = None
+        self.creating_path = None
         self.found = False
         self.timer = QTimer(self)
         self.timer.setInterval(interval)
@@ -1657,16 +1662,31 @@ class NewDatabasePage(QWizardPage):
         key_file = self.answers.key_file
         name = self.answers.profile
         self.create.setEnabled(False)
-        self.state.setText(tr("Creating the database..."))
+        self.creating_path = path
+        # Its result must be seen (as setup's): Cancel waits for it.
+        self.wizard().busy(True)
+        self.create_state.setText(tr("Creating the database..."))
         self.creating.start(
             lambda: create(path, password, key_file, name=name)
         )
 
     def created(self, _result, error):
         self.create.setEnabled(True)
+        self.wizard().busy(False)
+        path, self.creating_path = self.creating_path, None
         if error:
-            self.state.setText(error)
-            return
+            self.create_state.setText(error)
+        elif path != self.path:
+            # Back was used meanwhile: say where it went, never leave
+            # a database behind unseen.
+            self.create_state.setText(
+                tr(
+                    "Created {path}, but this page now waits for {new}; "
+                    "remove {path} if it is not needed."
+                ).format(path=path, new=self.path)
+            )
+        else:
+            self.create_state.setText(tr("Created {path}.").format(path=path))
         self.look()
 
     def copy_path(self):

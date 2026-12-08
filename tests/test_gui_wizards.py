@@ -3421,6 +3421,24 @@ class CreateDatabaseHereTest(unittest.TestCase):
         self.assertFalse(self.path.exists())
         self.assertEqual(self.leftovers(), [])
 
+    def test_a_filesystem_without_no_replace_renames_is_refused(self):
+        # Review: the unsupported-rename error escaped as a raw one.
+        from kp_sync.endpoints import file as endpoint_file
+        from kp_sync.gui.commands import CommandError
+
+        def unsupported(first, second):
+            raise endpoint_file._RenameUnsupported(
+                "filesystem does not support no-replace file installation"
+            )
+
+        with patch.object(endpoint_file, "_rename_noreplace", unsupported):
+            with self.assertRaisesRegex(
+                CommandError, "cannot create .* there"
+            ):
+                self.create()
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.leftovers(), [])
+
     def test_a_file_appearing_meanwhile_is_never_replaced(self):
         from kp_sync.endpoints import file as endpoint_file
         from kp_sync.gui.commands import CommandError
@@ -3520,9 +3538,44 @@ class NewDatabaseWizardTest(QtCase):
         page = wizard.database_page
         page._ask_password = lambda parent: "new-password"
         page.create.click()
-        self.wait_for(lambda: "does not exist" in page.state.text())
+        self.wait_for(lambda: "does not exist" in page.create_state.text())
+        # The file check, which rewrites its own line, keeps it shown.
+        self.settle(None, 0.1)
+        self.assertIn("does not exist", page.create_state.text())
         self.assertTrue(page.create.isEnabled())
         self.assertFalse(page.isComplete())
+
+    def test_a_database_created_for_an_earlier_path_is_named(self):
+        # Review: going Back during creation left the database at the
+        # old path unseen.
+        from pathlib import Path
+
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def create(path, password, key_file, *, name):
+            release.wait(5)
+
+        wizard = self.wizard(create=create)
+        self.fill(wizard)
+        wizard.next()
+        self.wait_for(wizard.plan_page.isComplete)
+        wizard.next()
+        page = wizard.database_page
+        first = page.path
+        page._ask_password = lambda parent: "new-password"
+        page.create.click()
+        self.assertFalse(
+            wizard.button(wizard.WizardButton.CancelButton).isEnabled()
+        )
+        page.path = Path("/elsewhere/pass.kdbx")
+        release.set()
+        self.wait_for(lambda: page.creating_path is None)
+        self.assertIn(f"Created {first}", page.create_state.text())
+        self.assertIn("remove", page.create_state.text())
+        self.assertTrue(
+            wizard.button(wizard.WizardButton.CancelButton).isEnabled()
+        )
 
     def test_without_create_only_keepassxc_is_offered(self):
         wizard = self.wizard()
