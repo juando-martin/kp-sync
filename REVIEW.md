@@ -148,5 +148,6 @@ UUID), `Daemon: share only safe answers between runs` (a safety
 confirmation could be answered for another run; also per-question
 answers and the launch question taking turns), `GUI: creation messages
 that stay, and no unseen database`, `Small review fixes: key file
-folder, socket name, logged systemctl` and the CLAUDE.md update. The
-next review starts after `326ebf7`.
+folder, socket name, logged systemctl` and the CLAUDE.md update. Those
+fix commits are not reviewed yet: the next review starts after
+`3385290`.
