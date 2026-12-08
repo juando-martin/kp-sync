@@ -318,7 +318,12 @@ architecture chapter).
   must never replace the main key; passed to `keepassxc-cli` on stdin, asked only when a
   step needs it; it never crosses the daemon socket (clients write the
   keyring; daemon unit uses `KeyringMode=shared`). Key file path
-  configurable (default `~/data/Personal/pass.keyx`).
+  configurable (default `~/data/Personal/pass.keyx`), or none:
+  `key_file = false` means the password alone opens the database
+  (`Config.key_file` is `None`; never pass `str(None)` as a key file).
+  The New database window's **Create it here...** is the one place a
+  database password is typed into the window: pykeepass in memory and
+  `keepassxc-cli` stdin only, never cached.
   The socket protocol is versioned and limited to 1 MiB per JSON line,
   with strict field/argument validation. Mask protected conflict values
   before socket serialization; a password reply acknowledges local
@@ -429,7 +434,9 @@ architecture chapter).
   explicit `hub_persistent` hub on an encrypted disk, plus session lines in
   `~/.ssh/authorized_keys` (public keys only), and private KeePassXC
   association metadata under `$XDG_STATE_HOME/kp-sync/` (default
-  `~/.local/state/kp-sync/`; no database/password/key-file bytes).
+  `~/.local/state/kp-sync/`; no database/password/key-file bytes), and
+  a key file the user explicitly creates at a path they choose
+  (`keyfile.create_key_file`: 0600, never over an existing file).
   An unsynced runtime
   hub is rescued only to a pendrive the user inserts.
   Reuse `paths.ensure_private_directory` and `paths.atomic_write` for
