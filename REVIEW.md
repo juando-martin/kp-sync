@@ -25,6 +25,13 @@ rules live in the chapters indexed by DESIGN; current work is in PLAN.
   pending-up reservation through daemon acknowledgement.
 - Releasing locks for user interaction requires observation revalidation.
   Cleanup must also account for in-flight work paused at a question.
+- Runs paused at questions can meet at the same question. Share an
+  answer between runs only when it holds for every run (the review
+  opener, a password each run re-checks); a confirmation whose text
+  names no copy (entry or size drop) is always asked of each run.
+- A waiting client needs a way out: systemd holds a connection to a
+  daemon that never starts. "Restarting after a failure"
+  (`auto-restart`) is gone too, not starting.
 - Own-write filtering must use committed hashes without swallowing late
   saves or explicit triggers. Session completion must not duplicate sync.
 - Keep staged/recovery data after incomplete synchronization, cleanup or
@@ -45,6 +52,13 @@ rules live in the chapters indexed by DESIGN; current work is in PLAN.
   Structural checks still reject truncation and trailing data.
 - Structural KDBX fixtures are not databases PyKeePass can decrypt.
   Never reuse live staging for synthetic fixtures.
+- An optional value must stay `None` down to the library: `str(None)`
+  became a key file named "None", whose failure passed for an
+  unreadable copy and accepted any password. Run whole suites again for
+  the optional case (`PasswordOnlyCloudSyncTest`).
+- pykeepass's `create_database` copies a fixed template: randomize the
+  root group UUID (the database identity), and save to a stream (with a
+  path it writes `NAME.tmp` with the default mode first).
 
 ## Integration and validation
 
@@ -123,3 +137,16 @@ elsewhere; a pairing reported that disconnect could not remove; and in
 blocked store counted twice, an empty window name, the Default profile
 checked for a `--config` window and Join's Preview re-enabled with a
 required field empty.
+
+### 2026-12-08 review of `98510f6..3385290` (`/code-review high`)
+
+Everything since the previous review: its fix commits, the flaky-test
+and status fixes, PLAN 26/27, G6.2/G6.3, the live-check findings and
+PLAN 28. All ten findings are fixed, in `GUI: a database made in the
+window gets its own identity` (every created database shared a root
+UUID), `Daemon: share only safe answers between runs` (a safety
+confirmation could be answered for another run; also per-question
+answers and the launch question taking turns), `GUI: creation messages
+that stay, and no unseen database`, `Small review fixes: key file
+folder, socket name, logged systemctl` and the CLAUDE.md update. The
+next review starts after `326ebf7`.
