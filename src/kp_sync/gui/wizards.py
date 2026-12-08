@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
-"""Guided setup windows: a new key drive, retiring a drive.
+"""The window's wizards and dialogs that change something.
 
-Each wizard shows what kp-sync's own command will do (its ``--json``
-preview) before running it, then runs it (:mod:`kp_sync.gui.commands`)
-and shows what it printed. Slow steps run in a thread; while a change
-is being applied the window cannot be closed, so its result is always
-shown. Text from commands, drives and configuration is shown as plain
-text.
+A new key drive and retiring one, a new or joined database, SSH
+sessions, doctor fixes, restores, maintenance, upgrades and settings
+records. Each shows what kp-sync's own command will do (its ``--json``
+preview, or its ``--dry-run``) before running it, then runs it
+(:mod:`kp_sync.gui.commands`) and shows what it printed; only **Create
+it here...** works in process (``create_database_here``). Slow steps
+run in a thread; while a change is being applied the window cannot be
+closed, so its result is always shown. Text from commands, drives and
+configuration is shown as plain text.
 """
 
 from __future__ import annotations
@@ -221,6 +224,8 @@ def retire_text(preview: dict) -> str:
 
 
 class ChooseDrivePage(QWizardPage):
+    """The removable drives mounted now; one is chosen."""
+
     def __init__(self, list_drives):
         super().__init__()
         self.setTitle(tr("Insert the key drive"))
@@ -285,6 +290,8 @@ class ChooseDrivePage(QWizardPage):
 
 
 class NamePage(QWizardPage):
+    """The drive's alias, and whether it holds the rclone setup."""
+
     def __init__(self):
         super().__init__()
         self.setTitle(tr("Name the drive"))
@@ -317,6 +324,8 @@ class NamePage(QWizardPage):
 
 
 class PreviewPage(QWizardPage):
+    """``drive-setup --dry-run --json``, shown before any change."""
+
     def __init__(self, preview):
         super().__init__()
         self.setTitle(tr("What will be done"))
@@ -368,6 +377,8 @@ class PreviewPage(QWizardPage):
 
 
 class ApplyPage(QWizardPage):
+    """Runs ``drive-setup`` once; the wizard cannot close meanwhile."""
+
     def __init__(self, apply):
         super().__init__()
         self.setTitle(tr("Setting up the drive"))
@@ -1544,7 +1555,15 @@ def ask_new_password(parent=None) -> str | None:
 
 
 class NewDatabasePage(QWizardPage):
-    """KeePassXC creates the database; the page waits for the file."""
+    """The new database is made here or in KeePassXC; the page waits.
+
+    **Create it here...** (``create``, PLAN 28) asks for the password
+    and creates it in a thread: the page is not complete and Cancel
+    waits until that ends, and its result keeps a line of its own,
+    naming the file it made even after Back changed the path. Otherwise
+    **Open KeePassXC**; either way the page looks for a complete KDBX
+    file at the path every ``interval`` milliseconds.
+    """
 
     def __init__(
         self,
@@ -1801,7 +1820,7 @@ class NewApplyPage(QWizardPage):
 
 
 class NewDatabaseWizard(QWizard):
-    """A new database and its profile: answers, plan, KeePassXC, set up.
+    """A new database and its profile: answers, plan, database, set up.
 
     Args:
         exists: ``(profile)`` -> whether that profile exists.

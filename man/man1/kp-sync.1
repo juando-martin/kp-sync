@@ -1265,6 +1265,11 @@ do not count.
 .B 10
 .B status
 reports that synchronization would change something.
+.TP
+.B 78
+.B daemon
+could not load its profile (EX_CONFIG): it logs why, and its unit does
+not restart it; the next request tries again.
 .SH FILES
 .TP
 .I ~/.config/kp-sync/config.toml

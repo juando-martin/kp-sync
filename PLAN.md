@@ -349,7 +349,7 @@ join this list as one line and wait their turn.
     a udevmon `apply` bug (reported to udevmon). G4's session self-test
     is implemented with an exact `doctor --self-test --json` command, a
     No-default authorization and a dialog that cannot close in flight.
-    Left in G4: a live run of the new database wizard. Closing
+    The new database wizard was run live on 2026-12-08. Closing
     the window now quits (keeping it in the tray is an option). Daemon
     page (state, start/stop/restart, turn on/off, journal); the GUI no
     longer wakes a stopped daemon through its socket. Owner
@@ -420,13 +420,6 @@ join this list as one line and wait their turn.
     file; where a created key file may be written (today kp-sync never
     writes a key file to permanent storage) and its format (KeePassXC's
     XML v2). Medium.
-28. **Create the new database in the window.** Done 2026-12-08
-    (`gui/commands.py` `create_database_here`, `NewPasswordDialog`;
-    GUI chapter, interaction chapter "Credentials"). Owner: a button in
-    the New database window that creates the database with a password
-    the user types, besides KeePassXC. Owner chose KDBX 4 through
-    pykeepass, checked by `keepassxc-cli`, over `keepassxc-cli`'s own
-    KDBX 3.1 with AES key derivation. Small.
 27. **A tray icon of its own.** Done 2026-12-07
     (`gui/style.py` `sync_icon`; GUI chapter). Owner (live check): the
     tray icon is mistaken for KeePassXC's (seen with an older
@@ -434,6 +427,13 @@ join this list as one line and wait their turn.
     as now, and paint two arrows pointing inwards over it for
     synchronization (no icon files bundled, so no licence question);
     the status colours still apply. Small.
+28. **Create the new database in the window.** Done 2026-12-08
+    (`gui/commands.py` `create_database_here`, `NewPasswordDialog`;
+    GUI chapter, interaction chapter "Credentials"). Owner: a button in
+    the New database window that creates the database with a password
+    the user types, besides KeePassXC. Owner chose KDBX 4 through
+    pykeepass, checked by `keepassxc-cli`, over `keepassxc-cli`'s own
+    KDBX 3.1 with AES key derivation. Small.
 
 ## Deferred and supervised work
 

@@ -486,6 +486,14 @@ command printed is shown.
   to a private 0600 temporary file beside the target, taken only once
   `keepassxc-cli db-info` opens it with the password and key file, and
   installed by a no-replace rename, never over an existing file).
+  Creation runs in a thread: meanwhile **Set up** waits and Cancel is
+  off (the wizard counts its busy steps, so creation ending during
+  setup does not turn Cancel back on). Its result has a line of its
+  own, which the file check does not overwrite: an error, or "Created
+  PATH." When Back has changed the path since, entering the page again
+  names the file made and says to remove it if it is not needed. A
+  folder that cannot be synced once the database is in place is
+  reported as created, not as failed.
   Or **Open KeePassXC** starts it; the user creates the database there
   with its password and key file, saves it at that path and closes it.
   The wizard waits until a complete KDBX is there (`inspect_kdbx`, no

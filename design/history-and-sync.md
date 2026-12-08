@@ -521,7 +521,8 @@ that host too.
    - its own filtered listing of the remote root succeeded (rclone exit
      0) and named no database file. A root folder that does not exist
      (exit 3 on Google Drive and other backends with real folders) is
-     not proof: kp-sync never creates the remote's root folder, so a
+     not proof: synchronization never creates the remote's root folder
+     (only the GUI's New database wizard does, after checking it), so a
      mistyped `remote` (`GoogleDrive:kp-wrok`) is reported as "remote
      folder does not exist: create it with `rclone mkdir REMOTE` or
      correct `remote`" and the endpoint stays unreachable. Bucket

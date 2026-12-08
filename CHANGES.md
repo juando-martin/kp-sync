@@ -5,6 +5,13 @@ hold the details; design decisions live in the `design/` chapters.
 
 ## Unreleased
 
+### Changed
+
+- The graphical window is no longer a preview: it covers most of the
+  command-line workflow. The kp-access service, ad hoc `session TARGET`
+  and the content differences of a history version stay in the
+  terminal.
+
 ### Added
 
 - The New database window can create the database itself (**Create it
@@ -93,6 +100,11 @@ hold the details; design decisions live in the `design/` chapters.
   miss a running daemon (or another profile's) while other programs take
   or release file locks: `/proc/locks` is read again until two readings
   agree.
+- `status` (and the window) reports a sync as running while it is
+  queued, not only once it runs.
+- A client could refuse the socket of a daemon started without socket
+  activation as not private, if it connected while the daemon was still
+  setting it up; the socket now appears only when it is ready.
 - A daemon being stopped (its final sync running) is no longer started
   again by an open window or `kp-sync status`: it marks itself as
   stopping, and they read its files instead of connecting.

@@ -6,8 +6,10 @@ One instance per profile: the first holds ``gui.lock`` in the profile's
 runtime directory and listens on ``gui.sock`` beside it; a second start
 asks it to show its window and exits. Pages show cached, local state
 (:mod:`kp_sync.gui.model`) and never contact an endpoint by themselves.
-The window's size and last page go to
-``$XDG_CONFIG_HOME/kp-sync/gui.ini``, nothing else.
+The window's own state, its size and last page, goes to
+``$XDG_CONFIG_HOME/kp-sync/gui.ini`` and nowhere else; a page changes
+something only on a button press (a command, a daemon request, or a
+Settings save).
 """
 
 from __future__ import annotations
@@ -301,6 +303,8 @@ class Page(QWidget):
 
 
 class StatusPage(Page):
+    """The synchronization state, the last result and any problem."""
+
     title = "Status"
 
     def __init__(self):
@@ -383,6 +387,8 @@ class StatusPage(Page):
 
 
 class CopiesPage(Page):
+    """Every persistent copy and the version it last held."""
+
     title = "Copies"
 
     def __init__(self):
@@ -430,6 +436,8 @@ class CopiesPage(Page):
 
 
 class MachinesPage(Page):
+    """Hubs in the shared history; a new, joined or other machine."""
+
     title = "Machines"
 
     def __init__(self):
@@ -487,6 +495,8 @@ class MachinesPage(Page):
 
 
 class DecisionsPage(Page):
+    """Pending decisions; **Resolve now** asks them again."""
+
     title = "Pending decisions"
 
     def __init__(self):
@@ -518,6 +528,8 @@ class DecisionsPage(Page):
 
 
 class DrivesPage(Page):
+    """Key drives recorded or attached; set up, retire or remove one."""
+
     title = "Drives"
 
     def __init__(self):
@@ -2319,6 +2331,8 @@ class SettingsPage(Page):
 
 
 class PasswordPage(Page):
+    """The password cache and KeePassXC pairing; never the password."""
+
     title = "Password"
 
     def __init__(self, credentials=None):
@@ -2486,6 +2500,8 @@ class PasswordPage(Page):
 
 
 class ActivityPage(Page):
+    """Lines for the daemon's events and the window's own requests."""
+
     title = "Activity"
 
     def __init__(self):
@@ -3467,6 +3483,7 @@ def daemon_request(config, run_directory):
 
 
 def application() -> QApplication:
+    """The one ``QApplication``, with kp-sync's name and look."""
     app = QApplication.instance()
     if app is None:
         app = QApplication(["kp-sync"])

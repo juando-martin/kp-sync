@@ -44,7 +44,8 @@ def create_key_file(path: str | Path) -> Path:
 
     Raises:
         KeyFileError: If the path exists (or is a link), its folder is
-            missing, or writing fails. A partly written file is removed.
+            missing, or writing or syncing its folder fails. A file
+            written in part, or not synced, is removed.
     """
     target = Path(path).expanduser()
     if not target.parent.is_dir():

@@ -69,7 +69,8 @@ maintenance, upgrades, settings, pending decisions, the password cache
 and activity, plus a tray icon showing the synchronization state. It
 sends the same daemon requests and runs the same kp-sync commands as the
 command line, which stays equivalent; destructive steps ask first, with
-No as the default. Install the optional dependencies
+No as the default. Only its New database wizard goes further: it can
+create the database itself, with the password typed twice. Install the optional dependencies
 with `pip install 'kp-sync[gui]'` (or the equivalent pipx command), then
 copy [`examples/kp-sync-gui.desktop`](examples/kp-sync-gui.desktop) into
 `~/.local/share/applications/` and fill in the profile; see `man

@@ -155,9 +155,11 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
 preview). Owner, 2026-12-04: no interim 0.13.0 or 0.14.0; the next
 release comes when everything planned is implemented:
 
-- the rest of this route: G4's live checks, G6.2 (documentation: the
-  window is no longer a preview) and G6.3 (accessibility); G6.1 is
-  decided (owner, 2026-12-07: the desktop entry stays manual);
+- the rest of this route: G4's live checks (the New database wizard
+  done 2026-12-08, with KeePassXC and with Create it here), G6.2
+  (documentation: the window is no longer a preview) and G6.3
+  (accessibility), both done 2026-12-08; G6.1 is decided (owner,
+  2026-12-07: the desktop entry stays manual);
 - PLAN 25 (kp-access replaced by a kp-sync access server).
 
 G5 (all eight items) is done, reviewed and merged into `main` with the
@@ -230,7 +232,8 @@ sessions page (add/remove, check login, start/stop, end, old records),
 "Set up another machine", the Daemon page, closing that quits.
 
 1. **Live verification with the owner** (none can be done unattended):
-   the new database wizard with KeePassXC on the display; the Daemon
+   the new database wizard (done 2026-12-08: with KeePassXC, without a
+   key file, and with Create it here); the Daemon
    page on the test profile with its socket unit enabled (Start, Stop,
    Turn off/on, and that the open window no longer starts a stopped
    daemon: watch `systemctl --user is-active` for a minute); closing

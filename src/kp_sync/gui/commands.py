@@ -6,7 +6,9 @@ The wizards run the same commands a terminal user runs, as this
 installation (``python -m kp_sync``) with this profile's arguments, so
 they take the same locks, make the same checks and refuse the same way.
 Previews use the commands' ``--json`` output. Nothing secret is passed:
-no command here needs a password, and standard input is closed.
+no command here needs a password, and standard input is closed. The
+exception is ``create_database_here``, which works in process: the
+password it is given goes to ``keepassxc-cli`` on standard input only.
 """
 
 from __future__ import annotations
@@ -473,7 +475,7 @@ class NewDatabase:
         return arguments + ["--", self.profile]
 
     def save_path(self, environ=None) -> Path:
-        """Where KeePassXC saves the new database.
+        """Where the new database is saved (in KeePassXC, or here).
 
         The persistent hub itself; with a hub in RAM, a private folder
         in runtime storage, from where it is uploaded to the cloud.
@@ -583,18 +585,21 @@ def create_database_here(
     """Create a new, empty database at ``path`` (PLAN 28).
 
     pykeepass writes it (KDBX 4, Argon2d, as KeePassXC's own New
-    database) to a private temporary file beside ``path``; it is taken
+    database; named ``name``, with a random root group UUID and dated
+    now, not as pykeepass's template) to a private temporary file
+    beside ``path``; it is taken
     only once ``keepassxc-cli`` opens it with ``password`` (given on its
     standard input, never its command line) and ``key_file``, and is
     moved into place by a rename that never replaces a file. The
     password is not cached: the first sync asks for it again.
 
     Raises:
-        CommandError: ``path`` exists, the key file is missing, the
-            password is empty or has a line break, or KeePassXC cannot
-            open the result: nothing is left behind then. Or the folder
-            could not be synced once the database was in place: the
-            message says it was created.
+        CommandError: ``path`` exists or appears meanwhile, its folder
+            or the key file is missing, the password is empty or has a
+            line break, KeePassXC cannot open the result, or the
+            filesystem has no no-replace rename: nothing is left behind
+            then. Or the folder could not be synced once the database
+            was in place: the message says it was created.
     """
     import datetime
     import os

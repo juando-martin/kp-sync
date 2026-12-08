@@ -166,7 +166,9 @@ the previous version.
 
 ## Starting a new database or adopting an existing one
 
-kp-sync never creates a database. Create it with KeePassXC, put it in one
+The command line never creates a database. Create it with KeePassXC, or
+with the window's **New database** wizard (**Create it here...**, which
+also creates the cloud folder and runs the steps below), put it in one
 place, and the first sync records that copy as the first version of the
 history, publishes the history and fills the other places.
 
@@ -182,9 +184,10 @@ history, publishes the history and fills the other places.
    (`key_file = false` for a database its password alone opens; `db_name`
    if the file is not `pass.kdbx`). The GUI's **New database** wizard
    can also create a new key file at a path you choose.
-3. Create the cloud folder (`rclone mkdir GoogleDrive:kp-work`): kp-sync
-   never creates it, so a mistyped `remote` is reported instead of
-   starting a second history. Put the file in one place: the hub path on
+3. Create the cloud folder (`rclone mkdir GoogleDrive:kp-work`):
+   synchronization never creates it, so a mistyped `remote` is reported
+   instead of starting a second history (the New database wizard creates
+   it only after checking that it is missing or empty). Put the file in one place: the hub path on
    a laptop with a persistent hub, or the new cloud folder
    (`rclone copyto work.kdbx GoogleDrive:kp-work/pass.kdbx`).
 4. `kp-sync --profile beta-work sync` on a terminal: with no history and

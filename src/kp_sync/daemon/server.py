@@ -321,7 +321,9 @@ class UnlockedUI(UI):
         ``notifier`` (the daemon's log-and-desktop notification) takes
         the engine's ``notify`` messages: no local backend shows them,
         and nobody watches the daemon's log. ``turn`` (the daemon's
-        ``QuestionTurn``) keeps its runs to one window at a time.
+        ``QuestionTurn``) keeps its runs to one window at a time; only
+        the "review now?" opener and the password are answered once
+        for runs waiting at the same question.
         """
         self.backend = backend
         self.gate = gate
