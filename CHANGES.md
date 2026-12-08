@@ -53,6 +53,10 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- A command waiting for a daemon that cannot start (setup's first sync,
+  say) stops with an error naming the service's journal, instead of
+  waiting without end; the New database window says what is running
+  instead of staying blank.
 - A daemon whose profile cannot be loaded logs why and stays stopped
   (exit status 78) instead of being restarted every two seconds; the
   next request tries again. Units are refreshed by `kp-sync upgrade`.

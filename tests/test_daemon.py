@@ -5,6 +5,7 @@ import io
 import json
 import os
 import socket
+import subprocess
 import tempfile
 import threading
 import time
@@ -278,6 +279,111 @@ class DaemonTest(unittest.TestCase):
         )
         result = Client(self.config).request("status", activate=False)
         self.assertIn("leases", result)
+
+    def _unanswered_socket(self):
+        """A socket nobody accepts, as systemd's for a daemon that never
+        starts: connecting succeeds, no reply ever comes."""
+        directory = self.root / "kp-sync"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(str(directory / "control.sock"))
+        os.chmod(directory / "control.sock", 0o600)
+        listener.listen(4)
+        return directory, listener
+
+    def test_a_client_gives_up_on_a_daemon_that_never_starts(self):
+        # Live check: setup waited without end on the socket of a daemon
+        # that could not load its profile.
+        directory, _ = self._unanswered_socket()
+        checks = []
+        client = Client(
+            self.config,
+            directory=directory,
+            daemon_gone=lambda: checks.append(1) or True,
+            watch_interval=0.01,
+        )
+        started = time.monotonic()
+        with self.assertRaisesRegex(ClientError, "did not start.*journalctl"):
+            client.request("sync", ui="none", activate=False)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertGreaterEqual(len(checks), 2)
+
+    def test_a_client_waits_for_a_daemon_gone_only_once(self):
+        directory, listener = self._unanswered_socket()
+        answers = iter([True, False, True, False, True, False])
+
+        def reply():
+            connection, _ = listener.accept()
+            with connection:
+                connection.makefile("rb").readline()
+                time.sleep(0.2)
+                connection.sendall(
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "type": "result",
+                            "result": {"action": "unchanged"},
+                        }
+                    ).encode()
+                    + b"\n"
+                )
+
+        server = threading.Thread(target=reply)
+        server.start()
+        client = Client(
+            self.config,
+            directory=directory,
+            daemon_gone=lambda: next(answers, False),
+            watch_interval=0.02,
+        )
+        result = client.request("status", activate=False)
+        server.join(5)
+        self.assertEqual(result, {"action": "unchanged"})
+
+    def test_a_daemon_is_gone_only_without_lock_and_with_a_stopped_unit(self):
+        from kp_sync.daemon.client import daemon_gone
+        from kp_sync.lock import file_lock
+
+        directory = self.root / "gone"
+        directory.mkdir()
+        asked = []
+
+        def systemctl(state, code=0):
+            def run(argv, **_):
+                asked.append(argv)
+                return subprocess.CompletedProcess(argv, code, state + "\n")
+
+            return run
+
+        for state, code, gone in (
+            ("failed", 0, True),
+            ("inactive", 0, True),
+            ("activating", 0, False),
+            ("active", 0, False),
+            ("", 1, False),
+        ):
+            with self.subTest(state=state):
+                self.assertEqual(
+                    daemon_gone(
+                        directory,
+                        "kp-sync@p.service",
+                        runner=systemctl(state, code),
+                    ),
+                    gone,
+                )
+        self.assertEqual(asked[0][-1], "kp-sync@p.service")
+
+        def missing(argv, **_):
+            raise FileNotFoundError("systemctl")
+
+        self.assertFalse(daemon_gone(directory, "x", runner=missing))
+        asked.clear()
+        with file_lock(directory / "daemon.lock", 1):
+            self.assertFalse(
+                daemon_gone(directory, "x", runner=systemctl("failed"))
+            )
+        self.assertEqual(asked, [])
 
     def test_a_stopping_daemon_is_not_asked(self):
         from kp_sync.gui.model import daemon_running as window_sees

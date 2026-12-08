@@ -58,3 +58,10 @@ _reach.PROBES = _reach.Probes(
     connectivity=lambda timeout: "unknown",
     connect=lambda host, port, timeout: None,
 )
+
+# Never ask the real systemd whether a test daemon's service failed:
+# a client waiting for a reply counts the daemon as there. Tests of the
+# watch inject their own check.
+from kp_sync.daemon import client as _client  # noqa: E402
+
+_client.Client._daemon_gone = lambda self: False

@@ -1586,6 +1586,15 @@ class NewApplyPage(QWizardPage):
                 "first version."
             )
         )
+        # Not a blank page while it runs; the output replaces this.
+        self.view.setPlainText(
+            tr(
+                "Placing the database, then running kp-sync setup and "
+                "recording the database. Their output appears here when "
+                "they end; if the daemon cannot start, setup stops with "
+                "an error rather than waiting."
+            )
+        )
         wizard = self.wizard()
         wizard.busy(True)
         answers = wizard.profile_page.answers()

@@ -248,7 +248,14 @@ command is a short client that sends it a request over a Unix socket.
   A profile the daemon cannot load is not a crash: it logs the error
   and exits with status 78 (`EX_CONFIG`), which the unit's
   `RestartPreventExitStatus=78` keeps from restarting it every two
-  seconds; the next request through the socket tries again.
+  seconds; the next request through the socket tries again. A client
+  waiting for a reply checks every two seconds that a daemon is there
+  to answer; when twice running none holds `daemon.lock` and systemd
+  reports the service failed or inactive (both, since a daemon in
+  another PID namespace is missing from the lock table and a private
+  daemon has no unit), it stops waiting with an error naming the
+  service's journal. systemd would otherwise hold the connection
+  without end.
 - **Periodic tick failures**: each refresh step is isolated and logged.
   Transient adapter failures (drive discovery, application/session refresh,
   hub watch or inhibitor update) back off exponentially up to

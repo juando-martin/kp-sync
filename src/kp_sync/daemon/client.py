@@ -8,6 +8,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -36,10 +37,48 @@ class DaemonUnavailable(ClientError):
     pass
 
 
+#: Seconds between checks that a daemon is still there to answer.
+WATCH_INTERVAL = 2.0
+
 #: Request fields younger than ``debug``: a daemon refusing one of them
 #: did not refuse ``debug``, so repeating without it would only blame
 #: the wrong field and cost a connection; the caller falls back.
 _NEWER_THAN_DEBUG = frozenset({"refresh"})
+
+
+def daemon_gone(directory, service, *, runner=subprocess.run):
+    """Whether no daemon is there to answer: none holds its lock and
+    systemd has given up on its service (failed or inactive).
+
+    Either alone can mislead: a daemon in another PID namespace does not
+    show in the lock table, and a private daemon has no unit. Unknown
+    (no systemctl) counts as there.
+    """
+    from kp_sync.upgrade import lock_held
+
+    try:
+        if lock_held(Path(directory) / "daemon.lock"):
+            return False
+        result = runner(
+            [
+                "systemctl",
+                "--user",
+                "show",
+                "--property=ActiveState",
+                "--value",
+                service,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip() in {
+        "failed",
+        "inactive",
+    }
 
 
 class Client:
@@ -57,6 +96,8 @@ class Client:
         starter=None,
         clock=time.monotonic,
         sleep=time.sleep,
+        daemon_gone=None,
+        watch_interval=WATCH_INTERVAL,
     ):
         """Create a client bound to the configured profile.
 
@@ -68,6 +109,9 @@ class Client:
             starter: Optional daemon activation callback.
             clock: Monotonic clock used for connection deadlines.
             sleep: Injectable delay while waiting for socket readiness.
+            daemon_gone: ``()`` -> whether no daemon serves the socket
+                (``_daemon_gone``), checked while a reply is awaited.
+            watch_interval: Seconds between those checks.
 
         Notes:
             Ensures the profile's private runtime directory when
@@ -83,6 +127,41 @@ class Client:
         self.starter = starter or self._start
         self.clock = clock
         self.sleep = sleep
+        self.daemon_gone = daemon_gone or self._daemon_gone
+        self.watch_interval = watch_interval
+
+    def _service(self):
+        return (
+            f"kp-sync@{self.config.profile}.service"
+            if self.config.profile
+            else "kp-sync.service"
+        )
+
+    def _daemon_gone(self):
+        return daemon_gone(self.directory, self._service())
+
+    def _watch(self, connection, stop, gave_up):
+        """Close ``connection`` once the daemon is gone twice running.
+
+        systemd holds a connection to a socket-activated daemon that
+        never starts (a profile it cannot load) without end: the client
+        would wait for ever. A daemon that starts, works or stops and is
+        started again is never gone twice in a row.
+        """
+        misses = 0
+        while not stop.wait(self.watch_interval):
+            try:
+                gone = self.daemon_gone()
+            except Exception:
+                gone = False
+            misses = misses + 1 if gone else 0
+            if misses >= 2:
+                gave_up.set()
+                try:
+                    connection.socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                return
 
     def _start(self):
         unit = (
@@ -284,10 +363,27 @@ class Client:
             **fields,
         }
         connection = self.connect(activate=activate)
+        stop = threading.Event()
+        gave_up = threading.Event()
+        watch = threading.Thread(
+            target=self._watch,
+            args=(connection, stop, gave_up),
+            name="kp-sync-client-watch",
+            daemon=True,
+        )
+        watch.start()
         try:
             connection.send(message)
             while True:
-                reply = connection.receive()
+                try:
+                    reply = connection.receive()
+                except (EOFError, OSError):
+                    if gave_up.is_set():
+                        raise ClientError(
+                            "the daemon did not start; see journalctl "
+                            f"--user -u {self._service()}"
+                        ) from None
+                    raise
                 if reply.get("type") == "question":
                     if not wait or selected_ui != "tty":
                         raise ProtocolError("unexpected terminal UI request")
@@ -313,6 +409,7 @@ class Client:
                 else:
                     raise ProtocolError("unexpected daemon reply")
         finally:
+            stop.set()
             connection.close()
 
     def subscribe(self):

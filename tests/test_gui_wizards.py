@@ -3449,6 +3449,10 @@ class NewDatabaseWizardTest(QtCase):
         self.assertFalse(
             wizard.button(QWizard.WizardButton.CancelButton).isEnabled()
         )
+        # Live check: the page stayed blank while setup ran.
+        self.assertIn(
+            "running kp-sync setup", wizard.apply_page.view.toPlainText()
+        )
         wizard.reject()
         self.assertTrue(wizard.isVisible())
         self.release.set()
