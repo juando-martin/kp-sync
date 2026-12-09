@@ -401,10 +401,11 @@ join this list as one line and wait their turn.
     2026-12-09 (kp-access deprecated and removed in the release that
     ships the relay; no kp-access code used). Design:
     [relay chapter](design/relay.md). Phases, each on its own branch:
-    - P0 design text in the chapters: **in progress** (2026-12-09).
+    - P0 design text in the chapters: done (2026-12-09).
     - P1 `remote_bootstrap.py` (sending a program to
       `python3 -c 'eval(input())'`) with its tests and one real
-      `ssh localhost` test.
+      `ssh localhost` test (`tests/sshd_harness.py`, an isolated sshd):
+      done 2026-12-09, 3 mutations killed.
     - P2 the relay program (`relay/remote.py`, Python 3.7 stdlib),
       tested locally without ssh: config errors, PROXY and byte-exact
       copy, allow-list with injected DNS, key placement, renewal,
