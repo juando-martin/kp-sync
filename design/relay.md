@@ -143,7 +143,7 @@ Two behaviours of the access core, kept (as with `access-owner`):
   first, so Windows gets fresh data, but a pending decision or incomplete
   pre-sync refuses that GET with the daemon's reason. Because the lease
   can expire under a running relay, `upgrade` and `post-install` check
-  relay units, not only leases.
+  running relays (a held `relay.lock`), not only leases.
 - The access lease's in-transit marker covers a save between DELETE and
   MOVE for a minute; GETs are refused meanwhile.
 
@@ -479,8 +479,9 @@ path, so a server that forbids unix-socket forwarding is reported as
 such, then a probe for Python, `shred`, `/proc`, `key_dir` and its lock,
 `/tmp`, and whether each port can be bound. `doctor` checks each relay
 locally (configuration, `ssh`/`openssl`, certificate and key, users file,
-key file size, the warnings above, unit state). `upgrade` and
-`post-install` refuse while any `kp-sync-relay-*` unit is active.
+key file size, the warnings above); `service status relay NAME` shows
+the unit. `upgrade` and `post-install` refuse while any profile's relay
+holds its `relay.lock` (read from `/proc/locks`, like the daemon's).
 
 ## Safety invariants
 
@@ -516,7 +517,7 @@ Each has a test.
     or reported, never hidden by a refill from the hub.
 16. The names that never change are never renamed.
 17. The relay never asks the daemon for terminal questions.
-18. `upgrade`/`post-install` refuse while a relay unit is active.
+18. `upgrade`/`post-install` refuse while a relay runs (`relay.lock`).
 19. A `put-key` the laptop gave up on is followed by `remove-key`.
 20. Dialogs and credential checks are bounded globally.
 21. The relay program touches `key_dir` only after binding and locking,

@@ -430,6 +430,10 @@ join this list as one line and wait their turn.
       the start-time recovery.
     - P4 channel, service, commands, `[relays.NAME]`, `doctor`, the
       upgrade refusal; fake ssh, and one isolated-sshd end-to-end GET.
+      Done 2026-12-10 (`relay/channel.py`, `service.py`, `commands.py`,
+      `settings.py`, `doctor.py`; 20 tests, one over a real ssh -R
+      unix-socket forward; 7 mutations killed). `upgrade` checks a held
+      `relay.lock` rather than systemd units.
     - P5 live acceptance on `kp-test` and the test host, then the real
       Windows KeePass with the owner (open, save, reopen; which KeePass
       settings save). Needs the owner's approval each time.

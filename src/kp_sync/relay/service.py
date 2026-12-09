@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Juan Domingo Martín
+"""``kp-sync relay-serve NAME``: one relay, in the foreground.
+
+Order: the profile's relay lock, checks, completion of a save cut
+between DELETE and MOVE, BEGIN, the laptop server, the ssh channel;
+on a stop signal, finish saves in progress, ``bye``, END ("Laptop
+server" in the relay chapter).
+"""
+
+import fcntl
+import os
+import signal
+import ssl
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from kp_sync import log
+from kp_sync.access_ops import AccessOperationError, access_paths, in_transit
+from kp_sync.daemon.client import ClientError
+from kp_sync.daemon.protocol import ProtocolError
+from kp_sync.paths import ensure_private_directory
+from kp_sync.relay import daemon_ops, users
+from kp_sync.relay.channel import Channel
+from kp_sync.relay.http import RelayServer, RelayState
+from kp_sync.relay.settings import MAX_KEY_FILE
+
+SAVE_WAIT = 60
+POLL = 5
+RECOVERY_USER = "relay-recovery"
+_DAEMON_ERRORS = (AccessOperationError, ClientError, ProtocolError)
+
+
+class RelayError(RuntimeError):
+    """The relay cannot start."""
+
+
+def ssl_context(settings):
+    """The server TLS context (TLS 1.2 or newer) from the settings."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        context.load_cert_chain(
+            str(settings["tls_cert"]), str(settings["tls_key"])
+        )
+    except (OSError, ssl.SSLError) as exc:
+        raise RelayError(
+            f"cannot load the TLS certificate {settings['tls_cert']} and "
+            f"key {settings['tls_key']}: {exc}"
+        ) from exc
+    return context
+
+
+def read_key_file(config):
+    """The key file's bytes, or None when the profile has none."""
+    if config.key_file is None:
+        return None
+    try:
+        if config.key_file.stat().st_size > MAX_KEY_FILE:
+            raise RelayError(
+                f"key file {config.key_file} is larger than 512 KiB"
+            )
+        return config.key_file.read_bytes()
+    except OSError as exc:
+        raise RelayError(f"cannot read key file: {exc}") from exc
+
+
+def _take_lock(run_dir):
+    fd = os.open(run_dir / "relay.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise RelayError("another relay of this profile is running") from None
+    return fd
+
+
+def _check_access_owner(config, units):
+    from kp_sync.services import ServiceError, unit_glob
+
+    try:
+        active = units(unit_glob(config, "access-owner"))
+    except ServiceError as exc:
+        log.info(f"cannot check for kp-access owner units: {exc}")
+        return
+    if active:
+        raise RelayError(
+            "a kp-access owner of this profile is running "
+            f"({', '.join(active)}); stop it first: both would share "
+            "the one access lifecycle"
+        )
+
+
+def recover_interrupted_save(config, client):
+    """Complete a save cut between DELETE and MOVE before BEGIN.
+
+    A staged database missing beside one temporary sibling is that
+    save's upload: MOVE it onto the database, since BEGIN would refill
+    the database from the hub and hide it.
+
+    Raises:
+        RelayError: The upload cannot be moved (nothing was changed).
+    """
+    staging, database, virtual = access_paths(config, client.directory)
+    if database.exists() or database.is_symlink():
+        return False
+    uploads = sorted(
+        path
+        for path in staging.iterdir()
+        if path.name.startswith(database.name + ".")
+    )
+    if not uploads:
+        return False
+    if len(uploads) > 1:
+        raise RelayError(
+            "the staged database is missing beside several unfinished "
+            f"uploads ({', '.join(p.name for p in uploads)} in {staging}); "
+            "recover the right one with kp-sync restore --merge --file "
+            "PATH, then remove them"
+        )
+    source = f"{virtual.rsplit('/', 1)[0]}/{uploads[0].name}"
+    try:
+        daemon_ops.perform(
+            config,
+            client,
+            operation="MOVE",
+            file_path=source,
+            destination=virtual,
+            identified_user=RECOVERY_USER,
+        )
+    except _DAEMON_ERRORS as exc:
+        raise RelayError(
+            f"cannot complete an interrupted save ({exc}); its upload "
+            f"{uploads[0]} was kept; recover it with kp-sync restore "
+            f"--merge --file {uploads[0]}, then remove the file"
+        ) from exc
+    log.info("relay: completed a save Windows KeePass left unfinished")
+    return True
+
+
+def _unfinished(state, staging, run_dir):
+    """What a stop waits for: a request or a save in progress."""
+    if state.in_progress or state.saves.pending is not None:
+        return True
+    database = state.database.rsplit("/", 1)[-1]
+    for path in staging.iterdir():
+        if path.name.startswith(".kp-sync-upload-") or path.name.startswith(
+            database + "."
+        ):
+            return True
+    try:
+        return in_transit(run_dir, now=time.time())
+    except AccessOperationError:
+        return False
+
+
+def _desktop_notice(config):
+    def notice(text):
+        try:
+            from kp_sync.ui.factory import create_ui
+
+            create_ui(
+                "gui",
+                timeout=config.ui["dialog_timeout"],
+                gui=config.ui["gui"],
+            ).warn(text)
+        except Exception as exc:
+            log.error(f"cannot show a desktop notice: {exc}")
+
+    return notice
+
+
+def _confirm(config, settings):
+    def confirm(text):
+        if not (
+            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        ):
+            return None
+        from kp_sync.ui.factory import create_ui
+
+        return create_ui(
+            "gui", timeout=settings["approve_timeout"], gui=config.ui["gui"]
+        ).confirm(text)
+
+    return confirm
+
+
+def run_relay(
+    config,
+    name,
+    *,
+    client=None,
+    stop=None,
+    install_signals=True,
+    units=None,
+    confirm=None,
+    notice=None,
+    channel_options=None,
+    save_wait=SAVE_WAIT,
+    poll=POLL,
+):
+    """Run relay ``name`` until a stop signal; return its status."""
+    settings = config.relays.get(name)
+    if settings is None:
+        log.error(f"no configured relay named {name!r}")
+        return 1
+    if client is None:
+        from kp_sync.daemon.client import Client
+
+        client = Client(config)
+    if units is None:
+        from kp_sync.services import active_units
+
+        units = active_units
+    stop = stop or threading.Event()
+    run_dir = Path(client.directory)
+    try:
+        lock = _take_lock(run_dir)
+    except RelayError as exc:
+        log.error(f"relay {name}: {exc}")
+        return 1
+    try:
+        return _run_locked(
+            config,
+            name,
+            settings,
+            client,
+            stop,
+            install_signals,
+            units,
+            confirm or _confirm(config, settings),
+            notice or _desktop_notice(config),
+            channel_options or {},
+            save_wait,
+            poll,
+        )
+    finally:
+        os.close(lock)
+
+
+def _run_locked(
+    config,
+    name,
+    settings,
+    client,
+    stop,
+    install_signals,
+    units,
+    confirm,
+    notice,
+    channel_options,
+    save_wait,
+    poll,
+):
+    run_dir = Path(client.directory)
+    try:
+        _check_access_owner(config, units)
+        context = ssl_context(settings) if settings["https_port"] else None
+        users_file = settings["users_file"] if settings["https_port"] else None
+        if users_file is not None and os.path.lexists(users_file):
+            users.load(users_file)
+        key = read_key_file(config)
+        staging, _, _ = access_paths(config, run_dir)
+        recover_interrupted_save(config, client)
+    except (RelayError, users.UsersError, AccessOperationError) as exc:
+        log.error(f"relay {name}: {exc}")
+        return 1
+    if install_signals:
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(number, lambda *_: stop.set())
+    try:
+        daemon_ops.perform(config, client, operation="BEGIN")
+    except _DAEMON_ERRORS as exc:
+        log.error(f"relay {name}: BEGIN failed: {exc}")
+        return 1
+    status = 0
+    server = None
+    socket_path = ensure_private_directory(run_dir / "relay") / "http.sock"
+    try:
+        if os.path.lexists(socket_path):
+            socket_path.unlink()
+        state = RelayState(
+            config,
+            name,
+            settings,
+            client,
+            ssl_context=context,
+            users_file=users_file,
+            confirm=confirm,
+            notice=notice,
+        )
+        server = RelayServer(socket_path, state)
+        os.chmod(socket_path, 0o600)
+        threading.Thread(
+            target=server.serve_forever, args=(0.2,), daemon=True
+        ).start()
+        channel = Channel(
+            name,
+            settings,
+            socket_path,
+            key=key,
+            on_ports=state.set_ports,
+            **channel_options,
+        )
+        if key is not None:
+            state.deliver_key = channel.deliver_key
+        result = {}
+
+        def connect():
+            result["status"] = channel.run()
+            if result["status"]:
+                stop.set()
+
+        connection = threading.Thread(target=connect, daemon=True)
+        connection.start()
+        while not stop.wait(poll):
+            state.complete_interrupted_save()
+        log.info(f"relay {name}: stopping")
+        state.stopping = True
+        channel.stop_reconnecting()
+        deadline = time.monotonic() + save_wait
+        while time.monotonic() < deadline:
+            state.complete_interrupted_save(force=True)
+            if not _unfinished(state, staging, run_dir):
+                break
+            time.sleep(0.2)
+        else:
+            log.error(
+                f"relay {name}: a save is still unfinished; END keeps its "
+                "files in the staging directory"
+            )
+        channel.close()
+        connection.join(30)
+        status = result.get("status", 0)
+    except OSError as exc:
+        log.error(f"relay {name}: {exc}")
+        status = 1
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        try:
+            daemon_ops.perform(config, client, operation="END")
+        except _DAEMON_ERRORS as exc:
+            log.error(f"relay {name}: END failed: {exc}")
+        try:
+            socket_path.unlink()
+        except OSError:
+            pass
+    log.info(f"relay {name}: stopped")
+    return status

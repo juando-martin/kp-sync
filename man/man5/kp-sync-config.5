@@ -910,6 +910,71 @@ command = ["/path/to/venv/bin/kp-access-owner", "\-\-config", "/path/to/owner.to
 The owner must still be configured to use
 .B kp-sync access-op
 as its file-operation hook when synchronization integration is desired.
+.SS [relays.NAME]
+A relay to a Windows KeePass through an intermediary host, managed with
+.BR "kp-sync service start|stop|status relay NAME" .
+It needs
+.B [access] db_path
+(the URL path KeePass opens). Only one relay of a profile runs at a time.
+.TP
+.BR host " (string, required)"
+The intermediary, as an ssh destination.
+.TP
+.BR allowed_hosts " (array of strings, required)"
+Clients that may connect:
+.BR * ,
+addresses, CIDR networks, IPv4 patterns such as
+.BR 10.1.*.* ,
+.BI *. SUFFIX
+(one more label),
+.BI **. SUFFIX
+(one or more) and host names. Names count only when the client's reverse
+DNS name resolves back to its address.
+.TP
+.BR key_dir ", " key_name " (strings, required with a key file)"
+Directory on the intermediary (usually its file share) and name of the
+key file placed there; the directory is created 0700.
+.TP
+.BR key_wait " (integer, default 60)"
+Seconds the key file stays after the last delivery.
+.TP
+.BR https_port " (integer, default 8443), " http_port " (integer, default 0)"
+Ports on the intermediary; 0 turns one off. Plain HTTP sends the
+encrypted database in clear and never accepts credentials.
+.TP
+.BR listen_address " (string, default \(dq0.0.0.0\(dq), " remote_python " (string, default \(dqpython3\(dq)"
+Address the relay listens on and the intermediary's Python.
+.TP
+.BR anonymous_get " (\(dqask\(dq or \(dqdeny\(dq, default \(dqask\(dq), " approve_timeout " (integer, default 30)"
+Whether a client without credentials is asked about in a desktop dialog,
+and how long the dialog waits.
+.TP
+.BR reapprove_window " (integer, default 0)"
+Seconds an approval of an address is reused. The address is the one the
+intermediary reports, which it could forge; keep 0 unless the
+intermediary is trusted.
+.TP
+.BR challenge_basic_auth " (boolean, default false), " challenge_window " (integer, default 10)"
+Ask an anonymous HTTPS client for credentials once per window before the
+dialog.
+.TP
+.BR max_put_bytes " (integer, default 67108864)"
+Largest upload.
+.TP
+.BR tls_cert ", " tls_key ", " users_file " (paths)"
+Defaults
+.BR ~/.config/kp-sync/relay/NAME.crt ,
+.B NAME.key
+and
+.BR users .
+.PP
+.nf
+[relays.office]
+host = "me@intermediary"
+allowed_hosts = ["10.0.0.0/8", "**.corp.example"]
+key_dir = "/srv/share/keys"
+key_name = "pass.keyx"
+.fi
 .SH EXAMPLE
 A second laptop with a persistent hub on an encrypted disk:
 .PP

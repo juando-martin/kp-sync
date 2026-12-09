@@ -1322,6 +1322,10 @@ def doctor(
     )
     if config.sessions["enabled"]:
         checks.extend(session_checks(config, runtime_dir=runtime_dir))
+    if config.relays:
+        from kp_sync.relay.doctor import relay_checks
+
+        checks.extend(Check(*item) for item in relay_checks(config))
     if history:
         # Opt-in: it reads every history store ("Database identity").
         from kp_sync.history_command import history_store_checks

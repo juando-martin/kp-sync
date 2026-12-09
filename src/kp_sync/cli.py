@@ -37,7 +37,8 @@ COMMANDS = (
     ("drive-setup", "Register a key drive with udevmon and fill it"),
     ("drive-retire", "Decommission a key drive, present or not"),
     ("session", "Start a confined remote session"),
-    ("service", "Manage the daemon, named SSH sessions and kp-access owners"),
+    ("service", "Manage the daemon, named SSH sessions, owners and relays"),
+    ("relay", "Manage relay users, certificates and remote checks"),
     ("access-op", "Handle a kp-access file operation"),
     ("sftp-serve", "Serve a confined session directory"),
     ("restore", "Restore older database content"),
@@ -520,6 +521,8 @@ def _build_parser() -> argparse.ArgumentParser:
                 command_parser.add_argument(
                     "app_args", nargs=argparse.REMAINDER
                 )
+        elif name == "relay":
+            _add_relay_arguments(command_parser)
         elif name == "service":
             service_actions = command_parser.add_subparsers(
                 dest="service_action",
@@ -539,7 +542,7 @@ def _build_parser() -> argparse.ArgumentParser:
                 action_parser = service_actions.add_parser(action)
                 action_parser.add_argument(
                     "resource",
-                    choices=("ssh-session", "access-owner", "daemon"),
+                    choices=("ssh-session", "access-owner", "relay", "daemon"),
                 )
                 name_argument = action_parser.add_argument(
                     "name", metavar="NAME", nargs="?"
@@ -562,9 +565,37 @@ def _build_parser() -> argparse.ArgumentParser:
     internal = subparsers.add_parser(
         "service-run", help=internal_help, description=internal_help
     )
-    internal.add_argument("resource", choices=("ssh-session", "access-owner"))
+    internal.add_argument(
+        "resource", choices=("ssh-session", "access-owner", "relay")
+    )
     internal.add_argument("name")
+    serve_help = "Run a configured relay in the foreground (internal use)"
+    serve = subparsers.add_parser(
+        "relay-serve", help=serve_help, description=serve_help
+    )
+    serve.add_argument("name")
     return parser
+
+
+def _add_relay_arguments(command_parser) -> None:
+    actions = command_parser.add_subparsers(
+        dest="relay_action", required=True, metavar="ACTION"
+    )
+    users = actions.add_parser("users", help="manage the relay users file")
+    users.add_argument("users_action", choices=("add", "remove", "list"))
+    users.add_argument("user", nargs="?", metavar="USER")
+    users.add_argument("--file", metavar="PATH")
+    cert = actions.add_parser(
+        "cert", help="create a self-signed certificate for a relay"
+    )
+    cert.add_argument("name", metavar="NAME")
+    cert.add_argument("--hostname", required=True)
+    cert.add_argument("--days", type=int, default=825)
+    cert.add_argument("--force", action="store_true")
+    check = actions.add_parser(
+        "check", help="probe a relay's host over ssh (contacts it)"
+    )
+    check.add_argument("name", metavar="NAME")
 
 
 def _service_name_completer(prefix, parsed_args, **_):
@@ -575,11 +606,10 @@ def _service_name_completer(prefix, parsed_args, **_):
             )
     except (ConfigError, OSError, ValueError):
         return []
-    services = (
-        config.ssh_sessions
-        if parsed_args.resource == "ssh-session"
-        else config.access_owners
-    )
+    services = {
+        "ssh-session": config.ssh_sessions,
+        "relay": config.relays,
+    }.get(parsed_args.resource, config.access_owners)
     return [name for name in services if name.startswith(prefix)]
 
 
@@ -588,6 +618,7 @@ def _service_name_completer(prefix, parsed_args, **_):
 _LOGGING_COMMANDS = {
     "daemon",
     "service-run",
+    "relay-serve",
     "sftp-serve",
     "access-op",
     "drive-sync",
@@ -1293,6 +1324,31 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 unconfined=args.unconfined,
                 ui=args.ui,
             )
+        except (ConfigError, OSError, RuntimeError, ValueError) as exc:
+            error(str(exc))
+            return 1
+    if args.command in {"relay", "relay-serve"}:
+        try:
+            config = load_config(args.config, profile=args.profile)
+            if args.command == "relay-serve":
+                from kp_sync.relay.service import run_relay
+
+                return run_relay(config, args.name)
+            from kp_sync.relay import commands
+
+            if args.relay_action == "users":
+                return commands.users_command(
+                    config, args.users_action, args.user, args.file
+                )
+            if args.relay_action == "cert":
+                return commands.cert_command(
+                    config,
+                    args.name,
+                    args.hostname,
+                    days=args.days,
+                    force=args.force,
+                )
+            return commands.check_command(config, args.name)
         except (ConfigError, OSError, RuntimeError, ValueError) as exc:
             error(str(exc))
             return 1

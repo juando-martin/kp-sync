@@ -47,6 +47,7 @@ _TOP_LEVEL = {
     "apps",
     "ssh_sessions",
     "access_owners",
+    "relays",
 }
 _TABLE_KEYS = {
     "sessions": {
@@ -179,6 +180,8 @@ class Config:
     apps: dict[str, dict[str, Any]] = field(default_factory=dict)
     ssh_sessions: dict[str, dict[str, Any]] = field(default_factory=dict)
     access_owners: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: ``[relays.NAME]`` with defaults (``relay/settings.py``).
+    relays: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def baseline_store_problems(
@@ -856,6 +859,19 @@ def load_config(
     ):
         raise ConfigError("db_name must be a single file name")
 
+    from kp_sync.relay.settings import parse_relay
+
+    relays = _parse_named_services(raw.get("relays", {}), "relays")
+    for name, options in relays.items():
+        try:
+            relays[name] = parse_relay(
+                name, options, home=home_path, has_key_file=bool(key_file)
+            )
+        except ValueError as exc:
+            raise ConfigError(f"relays.{name}: {exc}") from None
+    if relays and not defaults["access"].get("db_path"):
+        raise ConfigError("[access].db_path is required with [relays]")
+
     return Config(
         source=source,
         profile=profile,
@@ -870,6 +886,7 @@ def load_config(
         apps=apps,
         ssh_sessions=ssh_sessions,
         access_owners=access_owners,
+        relays=relays,
     )
 
 

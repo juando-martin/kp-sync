@@ -325,6 +325,14 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
         self.client_address = (self.peer, source_port)
 
+    def finish(self):
+        """Flush the response and close the TLS layer as well."""
+        try:
+            super().finish()
+        finally:
+            if self.scheme == "https":
+                self.request.close()
+
     def handle(self):
         state = self.server.state
         with state.count_lock:

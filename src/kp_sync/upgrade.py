@@ -469,6 +469,20 @@ def refusals(
     runtime = ensure_run_dir()
     if any(runtime.glob("keydisk-up-*.pending")):
         reasons.append("a key drive's attachment is not finished")
+    # A relay's access lease can expire while it still serves, so its
+    # lock, held for its whole run, is what shows it (relay chapter).
+    for lock in sorted(
+        {
+            runtime / "relay.lock",
+            directory / "relay.lock",
+            *runtime.parent.glob("kp-sync-*/relay.lock"),
+        }
+    ):
+        if lock_held(lock):
+            reasons.append(
+                f"a relay is running ({lock.parent.name}): stop it with "
+                "kp-sync service stop relay NAME"
+            )
     if stopped:
         return reasons
     for lock in sorted(

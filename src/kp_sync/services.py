@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
-"""Manage named SSH-session and access-owner transient services."""
+"""Manage named SSH-session, access-owner and relay transient units."""
 
 import hashlib
 import os
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from kp_sync.log import error, info, logged
 
-_RESOURCE_KINDS = {"ssh-session", "access-owner"}
+_RESOURCE_KINDS = {"ssh-session", "access-owner", "relay"}
 _ACTIVE_STATES = {"active", "activating", "deactivating", "reloading"}
 _DAEMON_READINESS_TIMEOUT = 10
 _DAEMON_SOCKET_TIMEOUT = 2
@@ -28,18 +28,59 @@ class ServiceError(RuntimeError):
     pass
 
 
+def _configured(config, resource: str) -> dict:
+    if resource == "ssh-session":
+        return config.ssh_sessions
+    if resource == "relay":
+        return config.relays
+    return config.access_owners
+
+
+def relay_stop_timeout(config) -> int:
+    """Seconds systemd waits for a relay to stop (relay chapter).
+
+    Saves (60), ssh (10), END's possible question and a margin.
+    """
+    return 60 + 10 + int(config.ui["dialog_timeout"]) + 30
+
+
+def active_units(pattern: str, *, runner=subprocess.run) -> list[str]:
+    """Active user units matching a ``systemctl`` glob ``pattern``."""
+    result = _systemctl(
+        [
+            "list-units",
+            "--plain",
+            "--no-legend",
+            "--state=active,activating,deactivating,reloading",
+            pattern,
+        ],
+        runner=runner,
+    )
+    if result.returncode != 0:
+        raise ServiceError(
+            result.stderr.strip() or "systemctl list-units failed"
+        )
+    return [
+        line.split()[0] for line in result.stdout.splitlines() if line.strip()
+    ]
+
+
 def service_unit(config, resource: str, name: str) -> str:
     """Return the transient systemd unit name for a resource."""
     if resource not in _RESOURCE_KINDS:
         raise ServiceError(f"unknown service type: {resource}")
-    services = (
-        config.ssh_sessions
-        if resource == "ssh-session"
-        else config.access_owners
-    )
-    if name not in services:
+    if name not in _configured(config, resource):
         raise ServiceError(f"no configured {resource} named {name!r}")
+    return f"kp-sync-{resource}-{_profile_part(config)}-{name}.service"
 
+
+def unit_glob(config, resource: str) -> str:
+    """A ``systemctl`` pattern for every unit of ``resource`` of this
+    profile, configured or not."""
+    return f"kp-sync-{resource}-{_profile_part(config)}-*.service"
+
+
+def _profile_part(config) -> str:
     profile = f"profile-{config.profile}" if config.profile else "default"
     if config.profile is None and config.source is not None:
         digest = hashlib.sha256(
@@ -50,7 +91,7 @@ def service_unit(config, resource: str, name: str) -> str:
     if len(profile) > 32:
         digest = hashlib.sha256(profile.encode()).hexdigest()[:8]
         profile = f"{profile[:23]}-{digest}"
-    return f"kp-sync-{resource}-{profile}-{name}.service"
+    return profile
 
 
 def _systemctl(args, *, runner=subprocess.run):
@@ -529,6 +570,15 @@ def manage_service(
         elif config.source is not None:
             command.extend(("--config", str(config.source)))
         command.extend(("service-run", resource, name))
+        properties = ["--property=TimeoutStopSec=180"]
+        if resource == "relay":
+            from kp_sync.integration import unit_names
+
+            properties = [
+                f"--property=TimeoutStopSec={relay_stop_timeout(config)}",
+                f"--property=After={unit_names(config)['service']}",
+                "--property=StandardInput=null",
+            ]
         result = logged(runner)(
             [
                 "systemd-run",
@@ -538,7 +588,7 @@ def manage_service(
                 f"--description=kp-sync {resource} {name}",
                 "--property=Type=exec",
                 "--property=KillMode=mixed",
-                "--property=TimeoutStopSec=180",
+                *properties,
                 "--property=StandardOutput=null",
                 "--property=StandardError=journal",
                 "--",
@@ -573,12 +623,7 @@ def manage_service(
 
 def run_service(config, resource: str, name: str) -> int:
     """Run one configured service owner in the foreground."""
-    services = (
-        config.ssh_sessions
-        if resource == "ssh-session"
-        else config.access_owners
-    )
-    settings = services.get(name)
+    settings = _configured(config, resource).get(name)
     if settings is None:
         error(f"no configured {resource} named {name!r}")
         return 1
@@ -597,6 +642,10 @@ def run_service(config, resource: str, name: str) -> int:
             )
         if resource == "access-owner":
             return _run_owner(name, settings["command"])
+        if resource == "relay":
+            from kp_sync.relay.service import run_relay
+
+            return run_relay(config, name)
         error(f"unknown service type: {resource}")
         return 1
     except (OSError, RuntimeError, ValueError) as exc:

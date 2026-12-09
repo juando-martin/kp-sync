@@ -773,6 +773,42 @@ post-sync. See
 .B NAMED SERVICES
 below.
 .TP
+\fBservice\fR \fBstart\fR|\fBstop\fR|\fBstatus\fR \fBrelay\fR \fINAME\fR
+Manage a relay
+.RB ( [relays.NAME] ,
+see
+.BR kp-sync-config (5)):
+it serves the staged database to a Windows KeePass through an
+intermediary reached by ssh, over HTTPS (TLS ends on this machine), and
+places the key file on the intermediary's file share for a limited
+time. Nothing is installed on the intermediary; it needs Python 3.7 or
+newer. Stopping it first lets a save in progress finish (up to a minute).
+.TP
+\fBrelay users\fR \fBadd\fR|\fBremove\fR|\fBlist\fR [\fIUSER\fR] [\fB\-\-file\fR \fIPATH\fR]
+Manage the relay users file (the format of kp-access's
+.BR users.ini ).
+.B add
+asks the password twice on the terminal. Users with a password can save
+from KeePass; opening without one needs approval in a desktop dialog.
+.TP
+\fBrelay cert\fR \fINAME\fR \fB\-\-hostname\fR \fIHOST\fR [\fB\-\-days\fR \fIN\fR] [\fB\-\-force\fR]
+Create a self-signed certificate and key for relay
+.I NAME
+with
+.BR openssl (1).
+Copying kp-access's certificate and key instead keeps Windows trusting
+the same certificate.
+.TP
+\fBrelay check\fR \fINAME\fR
+Probe the relay's intermediary over ssh (this contacts it): unix-socket
+forwarding, Python version,
+.BR shred ,
+the key directory and whether the ports are free.
+.TP
+\fBrelay\-serve\fR \fINAME\fR
+The relay itself, in the foreground; what the relay service runs.
+Internal; not for direct use.
+.TP
 .B access\-op
 Handle one authenticated kp-access file operation (upload, delete, move)
 and its BEGIN/END lease. Intended only as the

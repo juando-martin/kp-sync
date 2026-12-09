@@ -96,8 +96,8 @@ class SkeletonTest(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 0)
                 text = " ".join(output.getvalue().split())
                 self.assertIn(
-                    "Manage the daemon, named SSH sessions and "
-                    "kp-access owners",
+                    "Manage the daemon, named SSH sessions, owners and "
+                    "relays",
                     text,
                 )
 
@@ -152,6 +152,7 @@ class SkeletonTest(unittest.TestCase):
                 "service",
                 "sftp-serve",
                 "access-op",
+                "relay",
                 "restore",
                 "history",
                 "retire-session",

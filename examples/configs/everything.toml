@@ -87,6 +87,18 @@ mode = "rw"
 # Windows access through kp-access; the client sees this virtual path.
 db_path = "/vault/pass.kdbx"
 
+[relays.office]
+# kp-sync service start|stop|status relay office (replaces kp-access).
+host = "me@intermediary"
+allowed_hosts = ["10.0.0.0/8", "**.corp.example"]
+key_dir = "/srv/share/keys"
+key_name = "pass.keyx"
+# https_port = 8443
+# http_port = 0          # plain HTTP is off by default
+# key_wait = 60
+# anonymous_get = "ask"  # or "deny"
+# reapprove_window = 0
+
 [access_owners.windows]
 # kp-sync service start|stop|status access-owner windows
 # Run without a shell; use absolute paths if the systemd user manager's

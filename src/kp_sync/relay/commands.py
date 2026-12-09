@@ -1,0 +1,316 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Juan Domingo Martín
+"""``kp-sync relay users|cert|check``."""
+
+import getpass
+import ipaddress
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from kp_sync import log, remote_bootstrap
+from kp_sync.paths import ensure_private_directory
+from kp_sync.relay import users
+from kp_sync.relay.channel import ssh_argv
+from kp_sync.relay.settings import relay_directory
+
+
+def users_command(config, action, name=None, file=None, *, ask=None):
+    """Add, remove or list users of the users file; return the status.
+
+    ``add`` asks the password twice on the terminal, never in argv.
+    """
+    path = Path(file).expanduser() if file else None
+    if path is None:
+        relays = list(config.relays.values())
+        path = (
+            relays[0]["users_file"]
+            if relays
+            else relay_directory(Path.home()) / "users"
+        )
+    try:
+        if action == "list":
+            for user in users.load(path):
+                print(user)
+            return 0
+        if not name:
+            raise users.UsersError(f"{action} needs a user name")
+        if action == "remove":
+            if not users.remove(path, name):
+                log.error(f"no user {name!r} in {path}")
+                return 1
+            log.info(f"removed {name} from {path}")
+            return 0
+        ask = ask or getpass.getpass
+        password = ask(f"Password for {name}: ")
+        if password != ask("Repeat it: "):
+            log.error("the passwords differ")
+            return 1
+        users.add(path, name, password)
+        log.info(f"saved {name} in {path}")
+        return 0
+    except users.UsersError as exc:
+        log.error(str(exc))
+        return 1
+
+
+def cert_command(
+    config, name, hostname, *, days=825, force=False, runner=subprocess.run
+):
+    """Create a self-signed certificate and key for relay ``name``."""
+    settings = config.relays.get(name)
+    if settings is None:
+        log.error(f"no configured relay named {name!r}")
+        return 1
+    cert, key = Path(settings["tls_cert"]), Path(settings["tls_key"])
+    if not force and (os.path.lexists(cert) or os.path.lexists(key)):
+        log.error(f"{cert} or {key} exists; add --force to replace them")
+        return 1
+    if (
+        not hostname
+        or hostname.startswith("-")
+        or any(c.isspace() or c in ",/" for c in hostname)
+    ):
+        log.error(f"invalid host name: {hostname!r}")
+        return 1
+    try:
+        ipaddress.ip_address(hostname)
+        alternative = f"IP:{hostname}"
+    except ValueError:
+        alternative = f"DNS:{hostname}"
+    for path in (cert, key):
+        if not path.parent.exists():
+            ensure_private_directory(path.parent)
+    with tempfile.TemporaryDirectory(dir=key.parent) as work:
+        new_cert, new_key = Path(work) / "cert", Path(work) / "key"
+        result = log.logged(runner)(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "ec",
+                "-pkeyopt",
+                "ec_paramgen_curve:P-256",
+                "-nodes",
+                "-days",
+                str(int(days)),
+                "-subj",
+                f"/CN={hostname}",
+                "-addext",
+                f"subjectAltName={alternative}",
+                "-keyout",
+                str(new_key),
+                "-out",
+                str(new_cert),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            log.error(f"openssl failed: {result.stderr.strip()}")
+            return 1
+        os.chmod(new_key, 0o600)
+        os.chmod(new_cert, 0o600)
+        os.replace(new_key, key)
+        os.replace(new_cert, cert)
+    log.info(f"wrote {cert} and {key} for {hostname}")
+    return 0
+
+
+# The remote probe: reads one JSON line of what to check, answers one.
+PROBE = r"""
+import json, os, shutil, socket, sys
+request = json.loads(sys.stdin.buffer.readline())
+result = {"python": sys.version.split()[0],
+          "shred": bool(shutil.which("shred")),
+          "proc": os.path.exists("/proc/self/stat")}
+try:
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    probe.settimeout(5)
+    probe.connect(request["socket"])
+    probe.close()
+    result["forward"] = "ok"
+except OSError as exc:
+    result["forward"] = str(exc)
+try:
+    os.unlink(request["socket"])
+except OSError:
+    pass
+result["tmp"] = os.access("/tmp", os.W_OK)
+ports = {}
+for port in request["ports"]:
+    family = socket.AF_INET6 if ":" in request["address"] else socket.AF_INET
+    s = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind((request["address"], port))
+        ports[str(port)] = "free"
+    except OSError as exc:
+        ports[str(port)] = exc.strerror or str(exc)
+    finally:
+        s.close()
+result["ports"] = ports
+key_dir = request.get("key_dir")
+if key_dir:
+    try:
+        st = os.lstat(key_dir)
+        import stat, fcntl
+        if not stat.S_ISDIR(st.st_mode):
+            result["key_dir"] = "not a directory"
+        elif st.st_uid != os.getuid():
+            result["key_dir"] = "not owned by this user"
+        elif not os.access(key_dir, os.W_OK):
+            result["key_dir"] = "not writable"
+        else:
+            lock = os.path.join(key_dir, ".kp-sync-relay.lock")
+            if os.path.exists(lock):
+                fd = os.open(lock, os.O_RDONLY | os.O_NOFOLLOW)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    result["key_dir"] = "ok"
+                except OSError:
+                    result["key_dir"] = "in use by a running relay"
+                finally:
+                    os.close(fd)
+            else:
+                result["key_dir"] = "ok"
+    except FileNotFoundError:
+        parent = os.path.dirname(key_dir.rstrip("/")) or "/"
+        result["key_dir"] = ("missing (will be created)"
+                             if os.access(parent, os.W_OK)
+                             else "missing and cannot be created")
+    except OSError as exc:
+        result["key_dir"] = str(exc)
+sys.stdout.buffer.write(json.dumps(result).encode() + b"\n")
+sys.stdout.buffer.flush()
+"""
+
+
+def check_command(
+    config,
+    name,
+    *,
+    ssh_prefix=("ssh",),
+    remote_dir="/tmp",
+    popen=subprocess.Popen,
+    out=None,
+):
+    """Probe relay ``name``'s host over ssh; print a table; 0 if OK."""
+    out = out or sys.stdout
+    settings = config.relays.get(name)
+    if settings is None:
+        log.error(f"no configured relay named {name!r}")
+        return 1
+    import secrets
+
+    work = tempfile.mkdtemp(dir=os.environ.get("XDG_RUNTIME_DIR"))
+    local = Path(work) / "probe.sock"
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(str(local))
+    listener.listen(1)
+    remote = (
+        f"{remote_dir.rstrip('/')}/kp-sync-relay-{secrets.token_hex(16)}.sock"
+    )
+    argv = ssh_argv(
+        ssh_prefix, settings["host"], remote, local, settings["remote_python"]
+    )
+    rows = []
+    try:
+        proc = log.logged(popen)(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            remote_bootstrap.send_code(proc, PROBE, "kp-sync-relay-check.py")
+            ports = [
+                p for p in (settings["https_port"], settings["http_port"]) if p
+            ]
+            request = {
+                "socket": remote,
+                "address": settings["listen_address"],
+                "ports": ports,
+            }
+            if config.key_file is not None:
+                request["key_dir"] = settings["key_dir"]
+            proc.stdin.write(json.dumps(request).encode() + b"\n")
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+            result = json.loads(line) if line else None
+        except (remote_bootstrap.BootstrapError, ValueError, OSError):
+            result = None
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                errors = proc.stderr.read().decode("utf-8", "replace")
+            except OSError:
+                errors = ""
+            proc.wait(30)
+            proc.stdout.close()
+            proc.stderr.close()
+    except OSError as exc:
+        log.error(f"cannot run ssh: {exc}")
+        return 1
+    finally:
+        listener.close()
+        local.unlink(missing_ok=True)
+        os.rmdir(work)
+    if result is None:
+        detail = errors.strip().splitlines()
+        reason = detail[-1] if detail else "no answer"
+        if "forward" in errors.lower():
+            reason += " (the server may forbid unix-socket forwarding)"
+        rows.append(("connection", False, reason))
+    else:
+        version = tuple(int(x) for x in result["python"].split(".")[:2])
+        rows.append(
+            ("ssh forward", result["forward"] == "ok", result["forward"])
+        )
+        rows.append(("python", version >= (3, 7), result["python"]))
+        rows.append(
+            (
+                "shred",
+                True,
+                (
+                    "yes"
+                    if result["shred"]
+                    else "no (keys are overwritten with zeros)"
+                ),
+            )
+        )
+        rows.append(
+            (
+                "/proc",
+                True,
+                (
+                    "yes"
+                    if result["proc"]
+                    else "no (a reconnect cannot supersede the old relay)"
+                ),
+            )
+        )
+        rows.append(("/tmp writable", result["tmp"], str(result["tmp"])))
+        for port, state in result["ports"].items():
+            rows.append((f"port {port}", state == "free", state))
+        if "key_dir" in result:
+            state = result["key_dir"]
+            rows.append(
+                (
+                    "key_dir",
+                    state == "ok" or state == "missing (will be created)",
+                    state,
+                )
+            )
+    for label, ok, detail in rows:
+        print(f"{label}: {'OK' if ok else 'ERROR'}: {detail}", file=out)
+    return 0 if all(ok for _, ok, _ in rows) else 1

@@ -325,8 +325,8 @@ it sends nothing but the requests for its package. Steps:
    (applications, drives, sessions, access); a synchronization the
    running daemon has queued or is running (its `status` `syncing`,
    such as the post-sync for an application its refresh found exited);
-   a `keydisk-up-*.pending` marker; another profile's daemon running; an
-   active relay unit (`kp-sync-relay-*`, any profile: its access lease
+   a `keydisk-up-*.pending` marker; another profile's daemon running; a
+   running relay (its `relay.lock` held, any profile: its access lease
    can expire while it still serves, see the [relay chapter](relay.md)).
    A running daemon is asked;
    whether one runs is read from `/proc/locks`, because connecting would
