@@ -39,7 +39,10 @@ it is handled.
   cloud and attached configured pendrives for offline use; see "Baseline
   store"), a machine may explicitly keep its hub on an encrypted disk
   (`hub_persistent`), and sshfs sessions add a restricted, expiring
-  public-key line to `~/.ssh/authorized_keys` (see "Remote hosts").
+  public-key line to `~/.ssh/authorized_keys` (see "Remote hosts"), and
+  a relay keeps its TLS certificate and key and its users file in
+  `~/.config/kp-sync/relay/` (0700/0600; never database, key-file or
+  password bytes; see the [relay chapter](relay.md)).
 - Replace `keepassdb_ops.sh` and `kp-ssh-access.sh` with feature parity (see
   "Feature parity"); reuse `kp-access` unchanged, the kernel keyring
   through `linux-keyctl` and `udevmon` (0.7.0+ for kp-sync's drive

@@ -159,7 +159,8 @@ Verified tool pitfalls (see "Writing with pykeepass" in
 `kp-sync` (Python package, TOML config) synchronises one KeePass
 database (`pass.kdbx`, used mostly with KeePassXC) between machines,
 several pendrives, a cloud remote (rclone) and remote systems (sshfs
-sessions, Windows via `kp-access`). It replaces the shell scripts
+sessions, Windows via the relay, replacing `kp-access`). It replaces the
+shell scripts
 `keepassdb_ops.sh` and `kp-ssh-access.sh` (see "Existing pieces" in the
 architecture chapter).
 
@@ -185,6 +186,15 @@ architecture chapter).
   `--profile kp`. Restore orchestration lives in `engine.py` and selective
   recovery in `merge.py`; `history_command.py` loads retained baseline
   history and displays versions/backups, so it can contact baseline stores.
+- **Relay** (`design/relay.md`, PLAN 25, package `kp_sync.relay`): the
+  laptop serves the staged database over HTTPS on a unix socket,
+  reverse-forwarded by `ssh -R` to a stdlib relay program sent each
+  session to `python3 -c 'eval(input())'` on the intermediary, which
+  applies the allow-list, writes PROXY lines and owns the key file's
+  lifetime. It reuses the access core above through the daemon protocol
+  and never imports or changes the kp-access glue (`access_op.py`,
+  `access-owner`, `[access_owners]`); persisted and wire `access` names
+  (relay chapter, "Names that never change") are never renamed.
 - **Hub + endpoints**: each machine running `kp-sync` has its own hub, the
   only place merging happens. The default is `$XDG_RUNTIME_DIR/pass.kdbx`
   (named profiles: `$XDG_RUNTIME_DIR/PROFILE/pass.kdbx`). A hub can
@@ -393,10 +403,13 @@ architecture chapter).
   for future integrations. Separating rclone provisioning into udevmon
   requires an agreed provider/consumer lifetime contract and coordinated
   migration; do not remove cleanup/attachment safeguards independently.
-- `kp-access`: separate package, used **unchanged**; its `file-ops`
-  feature (`PUT`/`DELETE`/`MOVE`, gated only by `--file-op-cmd`) already
-  handles uploads. `kp-sync access-op` is that `--file-op-cmd` and must
-  re-validate paths itself. Do not move `kp-access` into this repo.
+- `kp-access`: separate package, **deprecated**: the relay replaces it
+  and the glue is removed in the release that ships the relay. Until
+  then it is used unchanged; its `file-ops` feature (`PUT`/`DELETE`/
+  `MOVE`, gated only by `--file-op-cmd`) handles uploads, and
+  `kp-sync access-op` is that `--file-op-cmd` and must re-validate paths
+  itself. kp-access is a behaviour and file-format reference only: **no
+  kp-access code is taken into kp-sync** (owner, 2026-12-09).
 - `keepass-attr` (`kdbx-merge-review`): 2-way tool whose diff/masking/
   conflict UI is reused in `kp_sync/merge.py`; the 3-way merge is new.
   `kdbx-url-sync` stays there.
@@ -436,7 +449,10 @@ architecture chapter).
   association metadata under `$XDG_STATE_HOME/kp-sync/` (default
   `~/.local/state/kp-sync/`; no database/password/key-file bytes), and
   a key file the user explicitly creates at a path they choose
-  (`keyfile.create_key_file`: 0600, never over an existing file).
+  (`keyfile.create_key_file`: 0600, never over an existing file), and
+  a relay's TLS certificate/key and users file in
+  `~/.config/kp-sync/relay/` (0700/0600; no database/password/key-file
+  bytes).
   An unsynced runtime
   hub is rescued only to a pendrive the user inserts.
   Reuse `paths.ensure_private_directory` and `paths.atomic_write` for

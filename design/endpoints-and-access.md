@@ -359,7 +359,13 @@
   (`--legacy` selects `keepass-legacy`), keeping the name existing
   launchers use. The desktop menu entry and autostart call `kp-sync run`
   too (see "Applications").
-- **kp-access (Windows)**: unchanged. Run `kp-access-owner` with
+- **Relay (Windows)**: replaces kp-access; the whole design is in the
+  [relay chapter](relay.md). It reuses the access operations below
+  (BEGIN/GET/PUT/DELETE/MOVE/END, staging, transit) through the daemon,
+  without the `access-op` bridge.
+- **kp-access (Windows)**: deprecated; removed in the release that ships
+  the relay (relay chapter, "Decisions"). Until then unchanged. Run
+  `kp-access-owner` with
   `--file-op-cmd "kp-sync access-op"` and `--db-path` pointing at
   `staging/pass.kdbx`. A `--path-name` with a directory component (e.g.
   `/vault/pass.kdbx`) is preferred to limit server-side file operations;

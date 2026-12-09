@@ -397,16 +397,37 @@ join this list as one line and wait their turn.
     restart, a failed or reset unit, a daemon started meanwhile or an
     unreadable state still fails. Tested with 6 mutations killed. Not
     run live yet (the next release's `test`).
-25. **Replace kp-access with a kp-sync access server.** Decided
-    2026-12-03 (kp-access deprecated); waits until after the GUI route
-    (23). The laptop serves the staged database over HTTPS (HTTP for
-    dialog-approved GET only, never with credentials), reverse-forwarded
-    by `ssh -R` to a unix socket; a stdlib relay sent each session to
-    `python3 -c 'eval(input())'` on the intermediary listens on the LAN,
-    applies the allow-list (IP and forward-confirmed host names), passes
-    the client address in a PROXY line and owns the key file's limited
-    lifetime. Nothing is installed remotely; the daemon protocol is
-    unchanged. First phase: record the design in its chapters. Large.
+25. **Replace kp-access with the relay.** Decided 2026-12-03 and
+    2026-12-09 (kp-access deprecated and removed in the release that
+    ships the relay; no kp-access code used). Design:
+    [relay chapter](design/relay.md). Phases, each on its own branch:
+    - P0 design text in the chapters: **in progress** (2026-12-09).
+    - P1 `remote_bootstrap.py` (sending a program to
+      `python3 -c 'eval(input())'`) with its tests and one real
+      `ssh localhost` test.
+    - P2 the relay program (`relay/remote.py`, Python 3.7 stdlib),
+      tested locally without ssh: config errors, PROXY and byte-exact
+      copy, allow-list with injected DNS, key placement, renewal,
+      expiry, removal on every exit path, sweep and adoption, the
+      SIGKILL cleaner, supersede and the key-directory lock, 3.7 syntax
+      and attribute allow-lists. Mutation checks: skip the allow-list,
+      skip forward confirmation, skip removal on EOF.
+    - P3 the laptop HTTP server (`http.py`, `auth.py`, `users.py`,
+      `daemon_ops.py`, `DaemonRefused`) against the relay program and
+      a fake daemon socket: every response rule, approval, rate limits,
+      HTTP rules, key ordering. Mutation checks: credentials over HTTP,
+      body before key, credentialed approval cached, PUT credential
+      check dropped, error reply mapped to 502, back-off skipped.
+    - P4 channel, service, commands, `[relays.NAME]`, `doctor`, the
+      upgrade refusal; fake ssh, and one isolated-sshd end-to-end GET.
+    - P5 live acceptance on `kp-test` and the test host, then the real
+      Windows KeePass with the owner (open, save, reopen; which KeePass
+      settings save). Needs the owner's approval each time.
+    - P6 (after P5) remove the kp-access glue; `[access_owners]` ignored
+      with a warning for one release; upgrade refuses while an
+      `access-owner` unit runs; migration notes.
+    - P7 rename the access core's code names only; the persisted and
+      wire names stay.
 26. **Databases without a key file, or with a new one.** Done
     2026-12-08 (`key_file = false`, `setup --no-key-file`,
     `kp_sync/keyfile.py`, wizards' key file field; password-only rerun

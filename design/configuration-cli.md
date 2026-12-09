@@ -73,8 +73,28 @@ mistake. Keys:
   `kp-sync service start|stop|status access-owner NAME`; the child runs
   without a shell, and its stdout/stderr are discarded so logs contain only
   lifecycle events and errors.
-- `[access]`: `staging_dir`, `db_path` (the `--path-name` as seen by
-  `kp-access`, normalized and absolute). A directory component is preferred
+- `[relays.NAME]`: a relay to a Windows KeePass through an intermediary
+  ([relay chapter](relay.md)). `host` (ssh destination, required),
+  `remote_python` (default `python3`), `listen_address` (default
+  `0.0.0.0`), `https_port` (default 8443), `http_port` (default 0 = off;
+  no credentials over it), `allowed_hosts` (required: `*`, addresses,
+  CIDR networks, IPv4 octet globs, `*.SUFFIX` for one label, `**.SUFFIX`
+  for one or more, exact host names), `key_dir` and `key_name` (required
+  with a key file; the profile's key file at most 512 KiB), `key_wait`
+  (60 s after the last delivery), `approve_timeout` (30),
+  `reapprove_window` (0; the reported peer can be forged, see the relay
+  chapter), `anonymous_get` (`ask` or `deny`), `challenge_basic_auth`
+  (false; HTTPS GET only), `challenge_window` (10), `max_put_bytes`
+  (64 MiB), `tls_cert`/`tls_key` (default
+  `~/.config/kp-sync/relay/NAME.crt`/`.key`, required with HTTPS) and
+  `users_file` (default `~/.config/kp-sync/relay/users`, read only with
+  HTTPS). Ports are 0 or 1024–65535, at least one non-zero and distinct;
+  HTTP only with `anonymous_get = "deny"` is rejected as serving
+  nothing; `[access].db_path` is required. Several relays may be
+  configured; one runs at a time per profile. Manage it with
+  `kp-sync service start|stop|status relay NAME`.
+- `[access]`: `staging_dir`, `db_path` (the URL path as seen by
+  `kp-access` or the relay, normalized and absolute). A directory component is preferred
   because it narrows the server's file-operation scope. A legacy root-level
   path such as `/pass.kdbx` is also supported: `kp-sync` independently
   restricts operations to that exact database name and its temporary siblings.
@@ -199,7 +219,11 @@ source = "runtime"
 | `kp-sync down [--drive-id ID]` | `detach`; when no drive is left and `quit_on_last_drive` is set (default on the main laptop, as today), quit the applications started by `up` (their leases end, which runs the post-sync), then remove the hub and the run-dir files, including kp-sync's private rclone copy (only after that post-sync, since the cloud needs it; the externally provided config is never removed, see Integration points). A persistent hub is never touched. A hub whose content is not on at least one other copy (reachable now or confirmed by the last commit) is never deleted: it, `pending.json` and the copies a pending merge needs are kept (0600, tmpfs) and the user is warned |
 | `kp-sync session [-w] [USER@]HOST[:PATH]` | stage the current local hub DB and key file without a cloud pre-sync, create a per-session key, open ssh (without agent forwarding) with a reverse tunnel, and have the remote mount the staged directory with sshfs through a confined SFTP server (see "Remote hosts"); hold a lease for the session; normal daemon polling continues while it is open; its end runs the post-sync and removes the session key and its `authorized_keys` line |
 | `kp-sync upgrade [VERSION] [--check] [--check --json] [--yes] [--sha256 HEX]`, `kp-sync post-install` | install a release from PyPI, then refresh the units and restart the daemon (see "Upgrading an installation") |
-| `kp-sync service start\|stop\|status ssh-session\|access-owner NAME` | manage a named SSH session or configured `kp-access-owner` process as a transient systemd user service; see Configuration |
+| `kp-sync service start\|stop\|status ssh-session\|access-owner\|relay NAME` | manage a named SSH session, configured `kp-access-owner` process or relay as a transient systemd user service; see Configuration and the [relay chapter](relay.md) for the relay's unit properties |
+| `kp-sync relay users add\|remove\|list [--file PATH]` | manage the relay users file (format of kp-access's `users.ini`); `add` asks the password twice on the terminal, never in argv; written 0600 atomically in a 0700 directory |
+| `kp-sync relay cert NAME --hostname H [--days 825] [--force]` | a self-signed P-256 certificate and key (0600) for the relay's `tls_cert`/`tls_key` through `openssl`, `subjectAltName` DNS or IP; never overwrites without `--force`. Copying kp-access's certificate and key instead keeps Windows trusting the same certificate |
+| `kp-sync relay check NAME` | explicit remote probe of the relay's host (contacts it; never part of plain `doctor`): unix-socket forwarding allowed, Python version, `shred`, `/proc`, `key_dir` and its lock, `/tmp`, and whether each port can be bound; a table, exit 1 on failure |
+| `kp-sync relay-serve NAME` | the relay's foreground laptop server; what the `relay` service runs, not for direct use |
 | `kp-sync access-op` | `--file-op-cmd` for `kp-access` (see Integration) |
 | `kp-sync sftp-serve ID` | forced command of a session key: `sftp-server` confined to `sessions/<id>/` (see "Remote hosts"); not for direct use |
 | `kp-sync restore [--merge \| --replace] (--version SHA \| --backup NAME \| --file PATH) [--dry-run]` | bring back old content (see "Restoring an old version"); `--merge` is the default |
@@ -301,7 +325,10 @@ it sends nothing but the requests for its package. Steps:
    (applications, drives, sessions, access); a synchronization the
    running daemon has queued or is running (its `status` `syncing`,
    such as the post-sync for an application its refresh found exited);
-   a `keydisk-up-*.pending` marker; another profile's daemon running. A running daemon is asked;
+   a `keydisk-up-*.pending` marker; another profile's daemon running; an
+   active relay unit (`kp-sync-relay-*`, any profile: its access lease
+   can expire while it still serves, see the [relay chapter](relay.md)).
+   A running daemon is asked;
    whether one runs is read from `/proc/locks`, because connecting would
    start one and taking its lock would make a starting one fail. The
    kernel serves that table a page per read, so a lock changing

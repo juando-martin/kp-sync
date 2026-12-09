@@ -80,7 +80,8 @@ command is a short client that sends it a request over a Unix socket.
   - an attached pendrive, from `attach` to `detach`, so the drive is kept
     current and can be removed at any moment;
   - an sshfs session, for the life of the `kp-sync session` client;
-  - a kp-access client, from `BEGIN` to `END`, renewed by every operation
+  - a kp-access client or a relay ([relay chapter](relay.md)), from
+    `BEGIN` to `END`, renewed by every operation
     and expiring after `access_lease_ttl` (default 1 h) without
     operations; expiry only stops it from keeping the daemon running
     (`staging/` stays until `END`, and the next operation takes the lease
@@ -102,7 +103,9 @@ command is a short client that sends it a request over a Unix socket.
   stop signals and suppressing child stdout/stderr; lifecycle messages and
   errors go to the journal. These units survive terminal closure, but are
   not enabled to survive logout or reboot. They do not replace or modify the
-  daemon's installed units.
+  daemon's installed units. `[relays.NAME]` entries run the same way as
+  `relay` services, with their own stop timeout and ordering after the
+  daemon unit (relay chapter, "Lifecycle").
 - **Daemon service controls**: `kp-sync service start|stop|restart|status
   daemon` addresses the installed default/profile unit directly through
   systemd. It does not send its lifecycle request through daemon IPC.
@@ -298,8 +301,11 @@ rclone/        `<endpoint>.conf`: private copy of the externally provided
                rclone config, removed under the draining rules in
                "Integration points" (approved, not yet implemented); the
                external file itself is never touched
-staging/       kp-access ops dir (access-op); holds only the database, its
-               temporary upload names and nothing else
+relay/         `http.sock`, the relay laptop server's socket (the ssh
+               forward's local end; no TCP listener on the laptop)
+relay.lock     held by a running relay laptop server (one per profile)
+staging/       kp-access and relay ops dir (access-op); holds only the
+               database, its temporary upload names and nothing else
 tmp/           fetched copies during a run (removed afterwards)
 control.sock   the daemon's socket (0600)
 daemon.stopping  written by a daemon as it begins to stop (before its

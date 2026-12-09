@@ -22,6 +22,7 @@ structure-only reorganization.
 | [History, synchronization and restore](design/history-and-sync.md) | [Baseline store](design/history-and-sync.md#baseline-store), [sync algorithm](design/history-and-sync.md#sync-algorithm-kp-sync-sync), [restoring an old version](design/history-and-sync.md#restoring-an-old-version) |
 | [Daemon and runtime lifecycle](design/lifecycle.md) | [Daemon and leases](design/lifecycle.md#daemon-and-leases), [runtime state](design/lifecycle.md#runtime-state-all-under-xdg_runtime_dirkp-sync) |
 | [Endpoints and remote access](design/endpoints-and-access.md) | [Machines and pendrives](design/endpoints-and-access.md#machines-and-pendrives), [integration points](design/endpoints-and-access.md#integration-points) |
+| [Relay: Windows access through an intermediary](design/relay.md) | [Decisions](design/relay.md#decisions), [laptop server](design/relay.md#laptop-server), [relay program](design/relay.md#the-relay-program), [control channel](design/relay.md#control-channel), [bootstrap](design/relay.md#bootstrap), [safety invariants](design/relay.md#safety-invariants), [migration](design/relay.md#migration-from-kp-access) |
 | [Applications, interaction and credentials](design/interaction.md) | [Applications](design/interaction.md#applications-keepassxc-and-others), [user interaction](design/interaction.md#user-interaction), [credentials](design/interaction.md#credentials) |
 | [Qt GUI client](design/gui.md) | [Decisions](design/gui.md#decisions), [process model](design/gui.md#process-model), [dialog helper protocol](design/gui.md#dialog-helper-protocol), [conflict review window](design/gui.md#conflict-review-window), [configuration changes](design/gui.md#configuration-changes-and-the-running-daemon), [pages and wizards](design/gui.md#pages-wizards-and-what-they-call), [safety rules](design/gui.md#safety-rules) |
 | [Configuration and command contracts](design/configuration-cli.md) | [Configuration](design/configuration-cli.md#configuration-toml), [commands](design/configuration-cli.md#commands) |
@@ -45,6 +46,7 @@ This is a navigation aid, not a second specification of the rules.
 | Safe deferral, pending decisions and question/progress lifecycle | [User interaction](design/interaction.md#user-interaction), [dialog helper protocol](design/gui.md#dialog-helper-protocol) |
 | GUI: secrets outside argv/logs, masked protected values, close/timeout/crash defer, no bypassing refusals | [GUI safety rules](design/gui.md#safety-rules), [credentials](design/interaction.md#credentials) |
 | SSH confinement, revocation, staged-copy retention and access uploads | [Integration points](design/endpoints-and-access.md#integration-points) |
+| Relay: key-file lifetime, approval and credentials, PROXY trust, names that never change | [Relay safety invariants](design/relay.md#safety-invariants), [approval and credentials](design/relay.md#approval-and-credentials) |
 | Synthetic validation and safety mutations | [Testing](design/development.md#testing) |
 
 ## Task reading guide
@@ -56,6 +58,7 @@ This is a navigation aid, not a second specification of the rules.
 | Disposable session retirement | Baseline store, lifecycle, integration points, command/status contracts, testing |
 | Key drive decommissioning | Baseline store, unknown copies, endpoints/access (udevmon actions), command/status contracts, testing |
 | Endpoints, pendrives, SSH or kp-access | Endpoints/access, lifecycle, history/sync, configuration, testing |
+| Relay (Windows access) | Relay, endpoints/access (integration points), lifecycle, configuration/commands, interaction, testing |
 | udevmon integration (drive setup/retire, doctor) | Endpoints/access (integration points), configuration/commands, baseline store (decommissioned drives), testing |
 | Cloud reachability and offline launch warnings | Endpoints/access (rclone, cloud reach check), lifecycle (launch), configuration/commands (`doctor`), interaction, testing |
 | UI, applications or credentials | Interaction, lifecycle, configuration/commands, testing |

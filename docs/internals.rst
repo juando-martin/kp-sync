@@ -15,6 +15,7 @@ Source decision records and manuals
 * :download:`History, synchronization and restore <../design/history-and-sync.md>`
 * :download:`Daemon and runtime lifecycle <../design/lifecycle.md>`
 * :download:`Endpoints and remote access <../design/endpoints-and-access.md>`
+* :download:`Relay: Windows access through an intermediary <../design/relay.md>`
 * :download:`Applications, interaction and credentials <../design/interaction.md>`
 * :download:`Qt GUI client <../design/gui.md>`
 * :download:`Configuration and command contracts <../design/configuration-cli.md>`
