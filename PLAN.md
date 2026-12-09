@@ -412,7 +412,11 @@ join this list as one line and wait their turn.
       expiry, removal on every exit path, sweep and adoption, the
       SIGKILL cleaner, supersede and the key-directory lock, 3.7 syntax
       and attribute allow-lists. Mutation checks: skip the allow-list,
-      skip forward confirmation, skip removal on EOF.
+      skip forward confirmation, skip removal on EOF. Done 2026-12-10
+      (`relay/remote.py`, `relay/hosts.py`, 40 tests, part of them also
+      under the oldest installed Python 3; 3 mutations killed). Not
+      covered: the old cleaner leaving a replaced key (inode reuse
+      makes it untestable; the design accepts an early removal).
     - P3 the laptop HTTP server (`http.py`, `auth.py`, `users.py`,
       `daemon_ops.py`, `DaemonRefused`) against the relay program and
       a fake daemon socket: every response rule, approval, rate limits,

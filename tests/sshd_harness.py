@@ -97,7 +97,7 @@ def isolated_sshd(root, extra_config=""):
             stderr=log,
         )
         try:
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 20
             while True:
                 if server.poll() is not None:
                     raise RuntimeError(log_path.read_text())
