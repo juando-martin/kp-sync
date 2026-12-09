@@ -422,7 +422,12 @@ join this list as one line and wait their turn.
       a fake daemon socket: every response rule, approval, rate limits,
       HTTP rules, key ordering. Mutation checks: credentials over HTTP,
       body before key, credentialed approval cached, PUT credential
-      check dropped, error reply mapped to 502, back-off skipped.
+      check dropped, error reply mapped to 502, back-off skipped. Done
+      2026-12-10 (`relay/http.py`, `auth.py`, `users.py`,
+      `daemon_ops.py`; 35 tests, one through the real relay program;
+      7 mutations killed). The interrupted-save completion is in
+      `RelayState.complete_interrupted_save`; P4 schedules it and adds
+      the start-time recovery.
     - P4 channel, service, commands, `[relays.NAME]`, `doctor`, the
       upgrade refusal; fake ssh, and one isolated-sshd end-to-end GET.
     - P5 live acceptance on `kp-test` and the test host, then the real

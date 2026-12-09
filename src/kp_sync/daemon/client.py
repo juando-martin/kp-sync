@@ -37,6 +37,16 @@ class DaemonUnavailable(ClientError):
     pass
 
 
+class DaemonRefused(ClientError):
+    """The daemon answered the request with an error reply.
+
+    Unlike other client errors, the daemon received the request and
+    refused it, so it was not applied.
+    """
+
+    pass
+
+
 #: Seconds between checks that a daemon is still there to answer.
 WATCH_INTERVAL = 2.0
 
@@ -418,7 +428,7 @@ class Client:
                         raise ProtocolError("unexpected daemon log line")
                     (relay or log.relayed)(line)
                 elif reply.get("type") == "error":
-                    raise ClientError(
+                    raise DaemonRefused(
                         reply.get("message", "daemon request failed")
                     )
                 elif reply.get("type") in {"result", "accepted"}:

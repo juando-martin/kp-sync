@@ -48,6 +48,16 @@ def start(argv=None):
     )
 
 
+def close_pipes(proc):
+    # Unsent bytes buffered for a partner that already exited make
+    # closing stdin raise BrokenPipeError; that is expected here.
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        try:
+            stream.close()
+        except BrokenPipeError:
+            pass
+
+
 def frame(data):
     return len(data).to_bytes(4, "big") + data
 
@@ -125,13 +135,13 @@ class BootstrapTest(unittest.TestCase):
         rb.send_code(proc, source, "código.py")
         self.assertEqual(proc.stdout.read(), "ü\n".encode())
         self.assertEqual(proc.wait(10), 3)
-        proc.stdin.close(), proc.stdout.close(), proc.stderr.close()
+        close_pipes(proc)
 
         proc = start()
         rb.send_code(proc, "1/0\n", "código.py")
         self.assertEqual(proc.wait(10), 1)
         self.assertIn('File "código.py", line 1', proc.stderr.read().decode())
-        proc.stdin.close(), proc.stdout.close(), proc.stderr.close()
+        close_pipes(proc)
 
     def test_file_name_line_numbers_and_source_lines(self):
         # CRLF and a lone CR are line ends for Python; a form feed and
@@ -153,7 +163,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(proc.wait(10), 1)
         out = proc.stdout.read().decode("utf-8")
         err = proc.stderr.read().decode("utf-8")
-        proc.stdin.close(), proc.stdout.close(), proc.stderr.close()
+        close_pipes(proc)
         self.assertEqual(
             out,
             "def f():\n    warnings.warn('cuidado ñ')\n" "    return 1 / 0\n",
@@ -183,14 +193,14 @@ class BootstrapTest(unittest.TestCase):
         with self.assertRaises(rb.BootstrapError):
             rb.send_code(proc, "pass\n")
         proc.wait()
-        proc.stdin.close(), proc.stdout.close(), proc.stderr.close()
+        close_pipes(proc)
 
     def test_timeout(self):
         proc = start(["sleep", "5"])
         with self.assertRaises(rb.BootstrapError):
             rb.send_code(proc, "pass\n", timeout=0.3)
         proc.wait()
-        proc.stdin.close(), proc.stdout.close(), proc.stderr.close()
+        close_pipes(proc)
 
     def test_stream_cut_short(self):
         # A connection lost anywhere before the terminator: the partner
@@ -225,7 +235,7 @@ class BootstrapTest(unittest.TestCase):
             rb.send_code(proc, "def (:\n", check=False)
         self.assertEqual(proc.wait(10), 1)
         self.assertIn(b"SyntaxError", proc.stderr.read())
-        proc.stdin.close(), proc.stdout.close(), proc.stderr.close()
+        close_pipes(proc)
 
     def test_large_code_and_immediate_output(self):
         # Code far larger than a pipe buffer; its first output follows
@@ -300,7 +310,7 @@ class BootstrapTest(unittest.TestCase):
         rb.send_code(proc, "print('quoted')\n")
         self.assertEqual(proc.stdout.read(), b"quoted\n")
         self.assertEqual(proc.wait(10), 0)
-        proc.stdin.close(), proc.stdout.close(), proc.stderr.close()
+        close_pipes(proc)
 
 
 OLDER_PYTHONS = [
@@ -322,7 +332,7 @@ class OlderPythonTest(unittest.TestCase):
                 rb.send_code(proc, source)
                 out = proc.stdout.read().decode("utf-8")
                 self.assertEqual(proc.wait(10), 0, proc.stderr.read())
-                proc.stdin.close(), proc.stdout.close(), proc.stderr.close()
+                close_pipes(proc)
                 version = name[len("python") :].split(".")
                 self.assertEqual(
                     out, "(%s, %s) ñ\n" % (version[0], version[1])
