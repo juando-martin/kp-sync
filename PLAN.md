@@ -500,6 +500,21 @@ join this list as one line and wait their turn.
     the chosen one, and the result lists the rewritten copies as
     "unchanged" (their state before the run). Name the chosen version
     and what each copy became. Small.
+31. **Relay management in the window.** Proposed 2026-12-10 (owner):
+    relays, their users, certificates, check, start/stop in the window
+    (today CLI only). First after the relay ships. Medium.
+32. **Retire a machine or a cloud copy.** Proposed 2026-12-10 (owner):
+    remove a machine's hub or a copy from history, from the CLI and the
+    window (today only sessions and drives retire). Changes shared
+    history and unknown-copy checks: design first. Large.
+33. **Resizable panes.** Proposed 2026-12-10 (owner): every page with
+    more than one pane gets a splitter, as History has. Small.
+34. **Edit SSH sessions in the window.** Proposed 2026-12-10 (owner):
+    add, edit and remove `[ssh_sessions.NAME]` (today start/stop only).
+    With 35. Medium.
+35. **Settings records as forms.** Proposed 2026-12-10 (owner): the
+    endpoint, application and alias dialogs show fields and choices per
+    type instead of JSON text. Medium.
 
 ## Deferred and supervised work
 
