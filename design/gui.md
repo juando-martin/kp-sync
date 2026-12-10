@@ -386,7 +386,7 @@ or alias's name and content), never by its row: a record that changed
 or went meanwhile is refused, never another one changed or an edit made
 elsewhere overwritten, and other records keep their comments. The tables show the file: they are read again after a
 save, on the GUI thread, and a failed Remove leaves the row shown. `[access]`,
-`[access_owners]` and other excluded sections are never rendered or
+`[relays]`, `[ssh_sessions]`, an ignored `[access_owners]` and other excluded sections are never rendered or
 rewritten. Writes contact no endpoint. Each completed change uses the
 same idle-daemon rule: Restart now is offered with Later as the default,
 and a busy or stopped daemon reads it at its next start.
@@ -553,7 +553,7 @@ never refresh by themselves.
 | G5 | Maintenance previews | `cleanup`, `repair-history` |
 | G5 | Upgrade with live refusal reasons | `upgrade --check` |
 | G5 | KeePassXC pairing and test lookup | `keepassxc` module, `keepassxc-disconnect` |
-| — | kp-access leases, uploads and owners: left out (owner, 2026-12-03; to be replaced) | — |
+| — | Relay management (users, certificates, start/stop): not yet; a proposed improvement after the relay ships | `relay`, `service … relay` |
 | G5 | Settings forms, profiles and switching | G2 `config_edit.py` |
 | all | Keyboard and screen-reader use: every focusable control has an accessible name and is in the Tab chain; toolbar actions are also in the **Actions** menu (Alt), since toolbar buttons take no focus; `tests/test_gui_accessibility.py` checks every page and dialog (G6.3) | Qt accessibility names |
 | later | Translations | Qt Linguist files |

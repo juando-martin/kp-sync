@@ -82,7 +82,7 @@ class ConfigTest(unittest.TestCase):
                             environ={"HOME": name, "XDG_RUNTIME_DIR": name},
                         )
 
-    def test_named_ssh_sessions_and_access_owners(self):
+    def test_named_ssh_sessions_and_ignored_access_owners(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "config.toml"
             path.write_text(
@@ -106,10 +106,10 @@ class ConfigTest(unittest.TestCase):
                 "mount_dir": "~/vault",
             },
         )
-        self.assertEqual(
-            config.access_owners["laptop"]["command"],
-            ["kp-access-owner", "--config", "owner.toml"],
-        )
+        # kp-access was replaced by the relay: the table is ignored for
+        # one release, whatever it holds, with a warning.
+        self.assertTrue(config.ignored_access_owners)
+        self.assertFalse(hasattr(config, "access_owners"))
 
     def test_named_service_config_is_validated(self):
         with tempfile.TemporaryDirectory() as name:
@@ -121,7 +121,6 @@ class ConfigTest(unittest.TestCase):
                     "mode",
                 ),
                 ('[ssh_sessions."bad/name"]\ntarget = "host"\n', "name"),
-                ("[access_owners.owner]\ncommand = []\n", "command"),
             )
             for text, error in invalid_configs:
                 with self.subTest(text=text):

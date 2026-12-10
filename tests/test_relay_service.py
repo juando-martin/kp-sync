@@ -807,6 +807,32 @@ class CommandsTest(Base):
             commands.users_command(config, "remove", "bob", path), 1
         )
 
+    def test_users_file_of_a_chosen_relay(self):
+        second = (
+            '[relays.home]\nhost = "h"\nallowed_hosts = ["*"]\n'
+            'key_dir = "/k"\nkey_name = "k"\n'
+        )
+        config = self.load(relay=second)
+        own = config.relays["home"]["users_file"]
+        self.assertNotEqual(own, self.users_file)
+        with self.assertRaisesRegex(users.UsersError, "--relay NAME"):
+            commands.users_file(config)
+        self.assertEqual(commands.users_file(config, "home"), own)
+        self.assertEqual(
+            commands.users_file(config, "office"), self.users_file
+        )
+        with self.assertRaisesRegex(users.UsersError, "no configured"):
+            commands.users_file(config, "other")
+        answers = iter(["pw", "pw"])
+        self.assertEqual(
+            commands.users_command(
+                config, "add", "bob", relay="home", ask=lambda _: next(answers)
+            ),
+            0,
+        )
+        self.assertEqual(list(users.load(own)), ["bob"])
+        self.assertEqual(commands.users_command(config, "list"), 1)
+
     @unittest.skipUnless(shutil.which("openssl"), "requires openssl")
     def test_cert(self):
         cert, key = (

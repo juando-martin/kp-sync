@@ -176,14 +176,12 @@ architecture chapter).
   interfaces. `integration.py` renders/installs units and desktop entries
   and implements `doctor`; `examples/` contains external integration
   templates, not automatically applied configuration.
-- **Access and restore boundary**: `access_op.py` is the short owner-side
-  bridge; `access_ops.py` owns staging validation and upload operations,
-  `endpoints/access.py` exposes the staged copy, and the daemon owns
-  BEGIN/END leases and sync scheduling. Owner `DB_PATH` is the local staged
-  file, while `[access].db_path` and operation paths are virtual HTTP paths;
-  the bridge translates between them. Keep the owner command's profile and
-  runtime directory aligned: a hub directory named `kp/` does not imply
-  `--profile kp`. Restore orchestration lives in `engine.py` and selective
+- **Access and restore boundary**: `access_ops.py` owns staging
+  validation and upload operations, `endpoints/access.py` exposes the
+  staged copy, and the daemon owns BEGIN/END leases and sync scheduling
+  (the `access-op` request). `[access].db_path` and operation paths are
+  virtual HTTP paths; the staged file lives under the profile's runtime
+  directory. Restore orchestration lives in `engine.py` and selective
   recovery in `merge.py`; `history_command.py` loads retained baseline
   history and displays versions/backups, so it can contact baseline stores.
 - **Relay** (`design/relay.md`, PLAN 25, package `kp_sync.relay`): the
@@ -191,10 +189,12 @@ architecture chapter).
   reverse-forwarded by `ssh -R` to a stdlib relay program sent each
   session to `python3 -c 'eval(input())'` on the intermediary, which
   applies the allow-list, writes PROXY lines and owns the key file's
-  lifetime. It reuses the access core above through the daemon protocol
-  and never imports or changes the kp-access glue (`access_op.py`,
-  `access-owner`, `[access_owners]`); persisted and wire `access` names
-  (relay chapter, "Names that never change") are never renamed.
+  lifetime. It reuses the access core above through the daemon protocol.
+  It replaced kp-access, whose glue (`access_op.py`, `access-owner`) is
+  removed; `[access_owners]` is ignored with a warning for one release,
+  and upgrades refuse while an old `access-owner` unit runs. Persisted
+  and wire `access` names (relay chapter, "Names that never change") are
+  never renamed.
 - **Hub + endpoints**: each machine running `kp-sync` has its own hub, the
   only place merging happens. The default is `$XDG_RUNTIME_DIR/pass.kdbx`
   (named profiles: `$XDG_RUNTIME_DIR/PROFILE/pass.kdbx`). A hub can
@@ -283,7 +283,7 @@ architecture chapter).
   while **leases** are held: apps started by the `kp-sync run` wrapper as
   `kp-sync-app-NAME` units (or found via KeePassXC's D-Bus name, process
   name as fallback; re-discovered after a daemon restart), attached
-  pendrives, sshfs sessions, kp-access `BEGIN`..`END`, pending decisions.
+  pendrives, sshfs sessions, relay access `BEGIN`..`END`, pending decisions.
   Applications pre-sync; sessions stage the current hub directly. Application
   launch uses the existing hub after `prestart_timeout`, but if no hub exists
   it waits for the same pre-sync to finish before checking again. Never
@@ -310,9 +310,10 @@ architecture chapter).
   PySide6; tkinter is not used). Each
   decision has a safe answer (defer, overwrite nothing); undecidable now
   means `pending.json`, retried by the daemon or `kp-sync resolve`. udevmon
-  hook requests return without waiting for the sync. `access-op` waits for
-  its daemon file operation; BEGIN/END include pre/post-sync, while a
-  completed database upload queues synchronization without waiting for it.
+  hook requests return without waiting for the sync. The relay's
+  `access-op` requests wait for their daemon file operation; BEGIN/END
+  include pre/post-sync, while a completed database upload queues
+  synchronization without waiting for it.
   Never block the sync slot while waiting for the user.
   `ui/progress.py` owns the delayed waiting dialog (zenity's, or the Qt
   helper's `progress` window with `qt`, which closes when its starting
@@ -403,13 +404,11 @@ architecture chapter).
   for future integrations. Separating rclone provisioning into udevmon
   requires an agreed provider/consumer lifetime contract and coordinated
   migration; do not remove cleanup/attachment safeguards independently.
-- `kp-access`: separate package, **deprecated**: the relay replaces it
-  and the glue is removed in the release that ships the relay. Until
-  then it is used unchanged; its `file-ops` feature (`PUT`/`DELETE`/
-  `MOVE`, gated only by `--file-op-cmd`) handles uploads, and
-  `kp-sync access-op` is that `--file-op-cmd` and must re-validate paths
-  itself. kp-access is a behaviour and file-format reference only: **no
-  kp-access code is taken into kp-sync** (owner, 2026-12-09).
+- `kp-access`: separate package, **replaced by the relay**; kp-sync's
+  glue for it is removed in the release that ships the relay ("Migration
+  from kp-access" in the relay chapter). kp-access is a behaviour and
+  file-format reference only: **no kp-access code is taken into
+  kp-sync** (owner, 2026-12-09).
 - `keepass-attr` (`kdbx-merge-review`): 2-way tool whose diff/masking/
   conflict UI is reused in `kp_sync/merge.py`; the 3-way merge is new.
   `kdbx-url-sync` stays there.
@@ -461,16 +460,15 @@ architecture chapter).
   separate from their `kp-sync-PROFILE` runtime state directory.
 - Every overwrite of a copy is preceded by a timestamped backup and a
   verified candidate; never overwrite silently.
-- Named SSH and kp-access-owner services are transient systemd user units
-  managed through `kp-sync service`; configured owner commands are argv
-  arrays, run in the foreground without a shell, and child stdout/stderr are
-  discarded. Lifecycle events and errors go to the journal.
+- Named SSH sessions and relays are transient systemd user units managed
+  through `kp-sync service`; lifecycle events and errors go to the
+  journal.
 - Never put the password on a command line, in the environment or in logs.
 - External commands (rclone, sshfs, zenity) are argument lists, never
   shell strings; cloud transfers use `rclone copyto` (in-place, keeps
   Drive version history).
 - Logs to stderr/journal use `INFO:` / `ERROR:` prefixes (udevmon and
-  `kp-access-owner` re-log them), plus opt-in `DEBUG:`. Routine
+  the journal re-log them), plus opt-in `DEBUG:`. Routine
   `log.detail` messages are hidden only for terminal users; see Logging
   in the architecture chapter before changing a message's level. Run
   external programs through `log.logged(runner)` so `--debug` shows

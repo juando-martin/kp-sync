@@ -84,11 +84,11 @@ target = "me@office-pc:~/kp"
 mode = "rw"
 
 [access]
-# Windows access through kp-access; the client sees this virtual path.
+# Windows access through the relay; the client sees this virtual path.
 db_path = "/vault/pass.kdbx"
 
 [relays.office]
-# kp-sync service start|stop|status relay office (replaces kp-access).
+# kp-sync service start|stop|status relay office.
 host = "me@intermediary"
 allowed_hosts = ["10.0.0.0/8", "**.corp.example"]
 key_dir = "/srv/share/keys"
@@ -98,18 +98,6 @@ key_name = "pass.keyx"
 # key_wait = 60
 # anonymous_get = "ask"  # or "deny"
 # reapprove_window = 0
-
-[access_owners.windows]
-# kp-sync service start|stop|status access-owner windows
-# Run without a shell; use absolute paths if the systemd user manager's
-# PATH lacks them. --db-path is the profile's staging copy.
-command = [
-  "/home/me/.venvs/tools/bin/kp-access-owner",
-  "--server-host", "me@windows-box",
-  "--db-path", "/run/user/1000/kp-sync/staging/pass.kdbx",
-  "--path-name", "/vault/pass.kdbx",
-  "--file-op-cmd", "kp-sync access-op",
-]
 
 # --- Credentials and interaction ------------------------------------
 

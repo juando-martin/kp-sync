@@ -359,53 +359,42 @@
   (`--legacy` selects `keepass-legacy`), keeping the name existing
   launchers use. The desktop menu entry and autostart call `kp-sync run`
   too (see "Applications").
-- **Relay (Windows)**: replaces kp-access; the whole design is in the
-  [relay chapter](relay.md). It reuses the access operations below
-  (BEGIN/GET/PUT/DELETE/MOVE/END, staging, transit) through the daemon,
-  without the `access-op` bridge.
-- **kp-access (Windows)**: deprecated; removed in the release that ships
-  the relay (relay chapter, "Decisions"). Until then unchanged. Run
-  `kp-access-owner` with
-  `--file-op-cmd "kp-sync access-op"` and `--db-path` pointing at
-  `staging/pass.kdbx`. A `--path-name` with a directory component (e.g.
-  `/vault/pass.kdbx`) is preferred to limit server-side file operations;
-  legacy root-level paths (e.g. `/pass.kdbx`) remain supported because
-  `kp-sync` independently validates every operation against the configured
-  database name and its temporary siblings. If `BEGIN` fails (daemon unreachable), kp-access
-  falls back to reading `--db-path` directly, which then fails safely
-  instead of serving the hub or an old file. `kp-sync access-op` replaces the
-  `kp-access-file-op` mode of `keepassdb_ops.sh`; each call is a short
-  client of the daemon:
-  - `BEGIN`: take the kp-access lease, which makes the daemon create
+- **Relay (Windows)**: replaced the external kp-access package, whose
+  glue was removed (`[access_owners]` is ignored with a warning for one
+  release; migration in the relay chapter); the whole design is in the
+  [relay chapter](relay.md). Its laptop server validates every request
+  against the configured database name and its temporary siblings and
+  sends the daemon's **access operations** (the `access-op` request; a
+  name that never changes), each a short client request:
+  - `BEGIN`: take the access lease, which makes the daemon create
     `staging/` and copy the hub there; `END`: release it (post-sync, then
-    `staging/` is removed). `BEGIN` and `END` bracket the whole
-    `kp-access-owner` run, which may last days; when the lease expires
-    for lack of requests (`access_lease_ttl`), `staging/` stays and the
-    next operation takes the lease again (with a sync first).
+    `staging/` is removed). `BEGIN` and `END` bracket the whole relay
+    run, which may last days; when the lease expires for lack of
+    requests (`access_lease_ttl`), `staging/` stays and the next
+    operation takes the lease again (with a sync first). If `BEGIN`
+    fails, the relay serves nothing rather than the hub or an old file.
     `END` reacquires an expired lease before post-sync so staged changes
     are included. Unfinished uploads/transit retain staging and report an
-    error. Upload creation and final post-sync/cleanup share `access-op.lock`;
-    the client releases it before sending its daemon request.
+    error. Upload creation and final post-sync/cleanup share
+    `access-op.lock`; the client releases it before sending its daemon
+    request.
   - `GET`: serve the staged file. Before that, if the staged copy is
     `stale` (unchanged since its last sync but behind the hub), ask the
     daemon to refresh it, waiting at most a few seconds; past that, serve
     it as it is. A `changed` staged copy (an upload not yet synced) is
     never overwritten.
-  - `PUT`, `DELETE`, `MOVE`: re-validate the path (it must stay inside
-    `staging/`, since `kp-access` does not approve these operations through
-    its dialog; only an authenticated user and this command gate them;
-    the daemon validates it again), apply the operation, and when the
-    result is the database, check its KDBX signature and send a sync
-    request without waiting. It must return quickly; a merge it causes is
-    asked on the desktop or left pending. KeePass saves to a URL as
-    `PUT pass.kdbx.tmp`, `DELETE pass.kdbx`, `MOVE pass.kdbx.tmp ->
-    pass.kdbx`: while the staged database is absent after such a
-    `DELETE`, the staged copy is *in transit* (neither `missing` nor a
-    target, and `GET` is refused), and the sync is requested only after
-    the `MOVE`. A transit not completed within a minute is reported and
-    the copy is then treated as `missing` (its record unchanged).
-  - Log to stderr with `INFO:` / `ERROR:` prefixes, which `kp-access-owner`
-    re-logs.
+  - `PUT`, `DELETE`, `MOVE`: only for an authenticated user; re-validate
+    the path (it must stay inside `staging/`; the daemon validates it
+    again), apply the operation, and when the result is the database,
+    check its KDBX signature and send a sync request without waiting. It
+    must return quickly; a merge it causes is asked on the desktop or
+    left pending. KeePass saves to a URL as `PUT pass.kdbx.tmp`,
+    `DELETE pass.kdbx`, `MOVE pass.kdbx.tmp -> pass.kdbx`: while the
+    staged database is absent after such a `DELETE`, the staged copy is
+    *in transit* (neither `missing` nor a target, and `GET` is refused),
+    and the sync is requested only after the `MOVE`. A transit not
+    completed within a minute is reported and the copy is then treated
+    as `missing` (its record unchanged).
   The staged copy is a `session` endpoint registered by `BEGIN`.
 - **Remote hosts (sshfs)**: need only `sshfs` on the remote side, as
   today. Unlike `kp-ssh-access.sh` (`ssh -A` and a full login back to the
@@ -517,11 +506,10 @@
   systemd user service with no terminal attached. Its SSH stdin pipe remains
   open while the service owns the mount and lease; terminal output from the
   remote shell is discarded. Stop signals the owner so it can close SSH,
-  revoke access, and post-sync. `[access_owners.NAME]` starts a configured
-  argv array in a separate transient unit; the owner stays in the foreground,
-  receives stop signals, and its stdout/stderr are discarded. Both expose
-  kp-sync lifecycle and error messages in the systemd user journal, but do
-  not install permanent service templates or alter the daemon.
+  revoke access, and post-sync. `[relays.NAME]` starts `relay-serve` in a
+  separate transient unit (relay chapter). Both expose kp-sync lifecycle
+  and error messages in the systemd user journal, but do not install
+  permanent service templates or alter the daemon.
 - **Other machines running `kp-sync`** (e.g. a second laptop): their own
   profile and daemon (`kp-sync service install daemon`, then
   `kp-sync service enable daemon --now`), their own udevmon

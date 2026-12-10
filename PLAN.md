@@ -446,9 +446,17 @@ join this list as one line and wait their turn.
       Open: the Windows-only parts (SMB key share, Windows certificate
       store/TLS, KeePass for Windows' save settings), the test host,
       and `service start relay` as a unit (needs an installed release).
-    - P6 (after P5) remove the kp-access glue; `[access_owners]` ignored
-      with a warning for one release; upgrade refuses while an
-      `access-owner` unit runs; migration notes.
+      Owner, 2026-12-10: the Windows check is deferred to a test on
+      `alpha` from a development build (no release); P6 and P7 go ahead
+      on the branch, which is merged and released only after it passes.
+    - P6 remove the kp-access glue. Done 2026-12-10 on the branch:
+      `access_op.py`, the `access-op` command and the `access-owner`
+      resource removed; `[access_owners]` ignored with a warning;
+      `doctor` reports it and a kp-access `file-op-cmd` running kp-sync;
+      `upgrade`/`post-install` refuse while a `kp-sync-access-owner-*`
+      unit runs; migration notes in `examples/README.md`; the relay's
+      daemon requests checked against the bridge's recorded fields;
+      `relay users --relay NAME`.
     - P7 rename the access core's code names only; the persisted and
       wire names stay.
 26. **Databases without a key file, or with a new one.** Done

@@ -6,15 +6,16 @@ intermediary host, for a limited time, **without installing anything on
 the intermediary** and with TLS ending on the laptop. The laptop
 (dynamic address, behind NAT) reaches the intermediary only by SSH. It
 replaces the external `kp-access` package (`kp-access-owner` +
-`kp-access-server`) and kp-sync's integration with it; see "kp-access
-(Windows)" in the endpoints chapter until that is removed.
+`kp-access-server`); kp-sync's integration with it is removed in the
+same release (see "Migration from kp-access").
 
 Terms: **the relay** is the feature (`kp-sync relay …`,
 `[relays.NAME]`); **the relay program** is the standard-library Python
 program sent to the intermediary each session; **the laptop server** is
-`kp-sync relay-serve NAME`. **kp-access glue** is what exists only to talk
-to kp-access (`access_op.py`, the `access-owner` service,
-`[access_owners]`, the kp-access `doctor` check); **the access core** is
+`kp-sync relay-serve NAME`. **kp-access glue** was what existed only to
+talk to kp-access (`access_op.py` and its `access-op` command, the
+`access-owner` service, `[access_owners]`, the kp-access `doctor` check),
+removed in P6; **the access core** is
 kp-sync's own daemon-side access machinery (`access_ops.py`,
 `endpoints/access.py`, the daemon's `access-op` request, the access lease,
 staging, upload promotion and END cleanup).
@@ -24,14 +25,16 @@ staging, upload promotion and END cleanup).
 Owner decisions of 2026-12-03 and 2026-12-09.
 
 - **Replacement**: kp-access is deprecated and removed in the release that
-  ships the relay; no release carries both. The glue is removed only after
-  the relay passes live acceptance with a real Windows KeePass; until
-  then a machine that uses kp-access stays on the previous release.
+  ships the relay; no release carries both. The glue is removed on the
+  relay's branch, which is merged and released only after the relay
+  passes live acceptance with a real Windows KeePass (owner,
+  2026-12-10); until then a machine that uses kp-access stays on the
+  previous release.
 - **No kp-access code** is used. kp-access is read only to understand its
   behaviour and file formats; compatibility with its data files
   (`users.ini`, certificate and key) comes from implementing the formats.
-- **Independent of the glue, reusing the core**: the relay neither imports
-  nor changes the glue, so the old path stays as it is until it is
+- **Independent of the glue, reusing the core**: the relay never imported
+  nor changed the glue, so the old path stayed as it was until it was
   deleted. It reuses the access core unchanged through the daemon
   protocol, with one backward-compatible addition: `DaemonRefused`, a
   `ClientError` subclass in `daemon/client.py` for the daemon's error
@@ -110,10 +113,12 @@ stays free of network listeners and Qt.
 ### Lifecycle
 
 1. Take `relay.lock` (flock, non-blocking) in the profile's run
-   directory; refuse if held. Until the glue is removed, also refuse while
-   an `access-owner` unit of the profile is active: both would share the
-   one access lease, and either END could clean up the other's staging.
-   The check is inside `relay-serve`, so a direct start cannot bypass it.
+   directory; refuse if held. Also refuse while an `access-owner` unit of
+   the profile is active (an older release's kp-access owner: upgrades
+   refuse while one runs, but an installation by other means could leave
+   one): both would share the one access lease, and either END could
+   clean up the other's staging. The check is inside `relay-serve`, so a
+   direct start cannot bypass it.
 2. Check configuration, TLS context and users file (with HTTPS; users
    file not group/other-writable) and the key file (readable, at most
    512 KiB). Failures exit 1 with an `ERROR:` line.
@@ -131,13 +136,14 @@ stays free of network listeners and Qt.
    exit 0. A save cut between DELETE and MOVE is completed first (below);
    other unfinished uploads are left to END, which retains them.
 
-Unit properties: those of `access-owner`, except `TimeoutStopSec` = 60 +
+Unit properties: those of the named SSH services (`Type=exec`,
+`KillMode=mixed`, output to the journal), except `TimeoutStopSec` = 60 +
 10 + `[ui].dialog_timeout` + 30 (computed at `service start`; never
 infinite, which would let a hung END block logout) and `After=` the
 profile's daemon unit, so systemd stops the relay first and END can still
 reach the daemon.
 
-Two behaviours of the access core, kept (as with `access-owner`):
+Two behaviours of the access core, kept from kp-access's owner:
 - The access lease lasts `access_lease_ttl` from the last operation. An
   idle relay outlives it; the next GET takes a new lease and pre-syncs
   first, so Windows gets fresh data, but a pending decision or incomplete
@@ -317,12 +323,13 @@ back-off.
 
 ### Daemon requests
 
-`relay/daemon_ops.py` sends the daemon the requests the bridge sends:
+`relay/daemon_ops.py` sends the daemon the requests kp-access's bridge
+sent:
 `access_ops.validate_operation` first; `create_upload` for PUT and
 `discard_upload` on any failure; `access-op` with `operation`,
 `db_path`, `file_path`, `destination`, `peer_address`,
 `identified_user`, `upload_id`, empty fields omitted. Its run directory
-is the client's. The one deliberate difference is `ui`: `"none"` when
+is the client's. The one deliberate difference was `ui`: `"none"` when
 `[ui].mode` is `"none"`, otherwise `"gui"`, never `"tty"` or `"auto"`
 (the unit has no terminal, and `"auto"` becomes `"tty"` when stdin is a
 terminal, which would block a `relay-serve` started by hand).
@@ -512,7 +519,8 @@ Each has a test.
 11. Paths are validated in the HTTP layer and again in `access_ops` and
     the daemon.
 12. One access lifecycle per profile.
-13. The relay's daemon requests carry the bridge's fields except `ui`.
+13. The relay's daemon requests carry the fields kp-access's bridge sent
+    (recorded in a test), plus `ui`.
 14. Over plain HTTP no credentials are checked, accepted or solicited.
 15. Shutdown never cuts a save, and an interrupted save is completed
     or reported, never hidden by a refill from the hub.
@@ -526,9 +534,23 @@ Each has a test.
 
 ## Migration from kp-access
 
-In the release that ships the relay: copy kp-access's certificate and key
-(so Windows keeps trusting them) and `users.ini` into
-`~/.config/kp-sync/relay/`, configure `[relays.NAME]` from the old owner's
-host and server options, stop and remove the `access-owner` unit, delete
-`[access_owners]` (ignored with a warning for one release), start
-`relay NAME`, and uninstall kp-access on the intermediary.
+In the release that ships the relay, the glue is gone: `kp-sync
+access-op` and the `access-owner` service resource no longer exist.
+`[access_owners]` is accepted and ignored with a warning naming this
+migration for one release (an unknown table would stop the daemon, sync
+and `post-install`); the release after makes it unknown. `doctor`
+reports it, and a kp-access `[owner] file-op-cmd` that still runs
+`kp-sync`. `upgrade` and `post-install` refuse while a
+`kp-sync-access-owner-*` unit of any profile is active.
+
+Steps (`examples/README.md`, "Migration from kp-access"):
+1. Before upgrading, stop the owner with the old release:
+   `kp-sync service stop access-owner NAME`.
+2. Upgrade.
+3. Copy kp-access's certificate and key (so Windows keeps trusting them)
+   and `users.ini` into `~/.config/kp-sync/relay/` (0700; files 0600).
+4. Configure `[relays.NAME]` from `[access_owners.NAME]`'s host and
+   kp-access's server options (address, ports, allow-list, key share
+   directory and name, key wait), then delete `[access_owners]`.
+5. `kp-sync relay check NAME`, then `kp-sync service start relay NAME`.
+6. Uninstall kp-access on the intermediary and the laptop.

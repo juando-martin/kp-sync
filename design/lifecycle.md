@@ -80,7 +80,7 @@ command is a short client that sends it a request over a Unix socket.
   - an attached pendrive, from `attach` to `detach`, so the drive is kept
     current and can be removed at any moment;
   - an sshfs session, for the life of the `kp-sync session` client;
-  - a kp-access client or a relay ([relay chapter](relay.md)), from
+  - a relay ([relay chapter](relay.md)), from
     `BEGIN` to `END`, renewed by every operation
     and expiring after `access_lease_ttl` (default 1 h) without
     operations; expiry only stops it from keeping the daemon running
@@ -89,23 +89,22 @@ command is a short client that sends it a request over a Unix socket.
   - pending decisions, while there is a display to ask on.
   Connection-bound leases (sshfs sessions, waiting clients) end when the
   client's connection closes, so a crashed client cannot pin the daemon.
-  Named leases (drives, kp-access) are kept in `leases.json` and survive
+  Named leases (drives, the relay's access) are kept in `leases.json` and survive
   a daemon restart. Application leases need no client: on start the
   daemon looks for active `kp-sync-app-*` units and for the KeePassXC
   D-Bus name and takes their leases again, so `kp-sync run` returns once
   the application is started.
 - **Named access services**: `kp-sync service start|stop|status` manages
-  `[ssh_sessions.NAME]` and `[access_owners.NAME]` entries as transient
-  systemd user services. A named SSH service runs the normal session owner
-  without an attached terminal; it retains the SSH connection and lease
-  until stopped, then revokes the key and runs the normal post-sync. A named
-  owner runs its configured argv directly in the foreground, forwarding
-  stop signals and suppressing child stdout/stderr; lifecycle messages and
-  errors go to the journal. These units survive terminal closure, but are
-  not enabled to survive logout or reboot. They do not replace or modify the
-  daemon's installed units. `[relays.NAME]` entries run the same way as
-  `relay` services, with their own stop timeout and ordering after the
-  daemon unit (relay chapter, "Lifecycle").
+  `[ssh_sessions.NAME]` and `[relays.NAME]` entries as transient systemd
+  user services. A named SSH service runs the normal session owner without
+  an attached terminal; it retains the SSH connection and lease until
+  stopped, then revokes the key and runs the normal post-sync; lifecycle
+  messages and errors go to the journal. These units survive terminal
+  closure, but are not enabled to survive logout or reboot. They do not
+  replace or modify the daemon's installed units. A relay has its own stop
+  timeout and ordering after the daemon unit (relay chapter,
+  "Lifecycle"). The removed `access-owner` resource (kp-access) is
+  refused; upgrades refuse while one of its units still runs.
 - **Daemon service controls**: `kp-sync service start|stop|restart|status
   daemon` addresses the installed default/profile unit directly through
   systemd. It does not send its lifecycle request through daemon IPC.
@@ -119,7 +118,7 @@ command is a short client that sends it a request over a Unix socket.
   desktop scope and reactivation limits are owned by the
   [command contract](configuration-cli.md#explicit-maintenance-commands).
 - **Life cycle**:
-  1. First application or kp-access lease: sync (the **pre-sync**). A
+  1. First application or relay access lease: sync (the **pre-sync**). A
      remote session instead stages the current local hub and takes its lease
      without a pre-sync, so startup does not wait on the cloud. Staging holds
      the engine flock while copying the hub and recording the session's
@@ -220,7 +219,7 @@ command is a short client that sends it a request over a Unix socket.
   staged files are removed. The daemon retries cleanup after a crash, then
   commits the session tombstone and clears progress only after verifying it
   in runtime history. Pending or failed sync/cleanup leaves the staged data
-  and recovery record intact. `kp-access END` uses the same ordering while
+  and recovery record intact. The access `END` uses the same ordering while
   holding `access-op.lock`; access lifecycles have unique history identities
   so cleanup never tombstones a reusable identity.
 - **Stop**: on `systemctl --user stop`, logout or shutdown the daemon runs
@@ -304,7 +303,7 @@ rclone/        `<endpoint>.conf`: private copy of the externally provided
 relay/         `http.sock`, the relay laptop server's socket (the ssh
                forward's local end; no TCP listener on the laptop)
 relay.lock     held by a running relay laptop server (one per profile)
-staging/       kp-access and relay ops dir (access-op); holds only the
+staging/       the relay's ops dir (access operations); holds only the
                database, its temporary upload names and nothing else
 tmp/           fetched copies during a run (removed afterwards)
 control.sock   the daemon's socket (0600)
@@ -313,7 +312,7 @@ daemon.stopping  written by a daemon as it begins to stop (before its
                client then reads files instead of connecting, since a
                connection queued on systemd's socket would start a new
                daemon once this one exits
-leases.json    named leases (drives, kp-access) for a daemon restart
+leases.json    named leases (drives, relay access) for a daemon restart
 lock           flock held during a sync; keeps `--no-daemon` runs and the
                daemon apart
 pending.json   decisions waiting for the user (see "User interaction")

@@ -43,7 +43,7 @@ the configured key file.
 
 An explicit endpoint iterable is not merged automatically with configured
 endpoints. Use ``endpoints_from_config`` for static endpoints; runtime drives,
-sessions and kp-access staging have separate lifecycle adapters.
+sessions and the relay's staging have separate lifecycle adapters.
 Custom endpoint injection does not register that transport as a baseline
 store. History defaults to available supported stores or the runtime cache.
 

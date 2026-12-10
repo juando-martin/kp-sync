@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
-"""Manage named SSH-session, access-owner and relay transient units."""
+"""Manage named SSH-session and relay transient units."""
 
 import hashlib
 import os
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from kp_sync.log import error, info, logged
 
-_RESOURCE_KINDS = {"ssh-session", "access-owner", "relay"}
+_RESOURCE_KINDS = {"ssh-session", "relay"}
 _ACTIVE_STATES = {"active", "activating", "deactivating", "reloading"}
 _DAEMON_READINESS_TIMEOUT = 10
 _DAEMON_SOCKET_TIMEOUT = 2
@@ -31,9 +31,7 @@ class ServiceError(RuntimeError):
 def _configured(config, resource: str) -> dict:
     if resource == "ssh-session":
         return config.ssh_sessions
-    if resource == "relay":
-        return config.relays
-    return config.access_owners
+    return config.relays
 
 
 def relay_stop_timeout(config) -> int:
@@ -640,8 +638,6 @@ def run_service(config, resource: str, name: str) -> int:
                 managed=True,
                 ui="none",
             )
-        if resource == "access-owner":
-            return _run_owner(name, settings["command"])
         if resource == "relay":
             from kp_sync.relay.service import run_relay
 
@@ -651,44 +647,3 @@ def run_service(config, resource: str, name: str) -> int:
     except (OSError, RuntimeError, ValueError) as exc:
         error(str(exc))
         return 1
-
-
-def _run_owner(name: str, command) -> int:
-    info(f"Starting configured kp-access-owner {name}")
-    process = logged(subprocess.Popen)(
-        list(command),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    handlers = {}
-
-    def stop(*_):
-        if process.poll() is None:
-            process.terminate()
-
-    try:
-        for sig in (signal.SIGTERM, signal.SIGHUP):
-            handlers[sig] = signal.signal(sig, stop)
-        returncode = process.wait()
-    finally:
-        for sig, handler in handlers.items():
-            signal.signal(sig, handler)
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-    if returncode == -signal.SIGTERM:
-        info(f"Stopped configured kp-access-owner {name}")
-        return 0
-    if returncode:
-        error(
-            f"configured kp-access-owner {name} exited with "
-            f"status {returncode}"
-        )
-    else:
-        info(f"Configured kp-access-owner {name} exited")
-    return returncode

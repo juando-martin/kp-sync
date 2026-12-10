@@ -243,9 +243,8 @@ sessions page (add/remove, check login, start/stop, end, old records),
 ### G5. Administration and recovery
 
 Owner (2026-12-03): the window covers everything the CLI does, except
-the kp-access service and its owners (`service ... access-owner`,
-`access-op`, `[access]`, `[access_owners]`, kp-access leases), which
-are to be replaced. `session TARGET` (ad hoc, may need typing) stays in
+the kp-access service and its owners, since replaced by the relay
+(PLAN 25), whose management is not in the window yet. `session TARGET` (ad hoc, may need typing) stays in
 the terminal. Work items, in this order; each is one branch.
 
 1. **Large-deletion confirmation listing entries:** waits for an owner

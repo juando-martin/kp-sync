@@ -35,9 +35,10 @@ Named services
 ``service start|stop|status ssh-session NAME`` uses
 ``[ssh_sessions.NAME]``. The session retains its restricted key and lease
 until stopped and keeps incomplete post-sync data for retry.
-``service start|stop|status access-owner NAME`` uses
-``[access_owners.NAME]``. Owner commands are foreground argv arrays without
-a shell; child output is discarded. Lifecycle events go to the journal.
+``service start|stop|status relay NAME`` uses ``[relays.NAME]`` (Windows
+access through an intermediary; it replaced kp-access, whose
+``[access_owners]`` is ignored with a warning). Lifecycle events go to the
+journal.
 Transient services survive terminal closure, not necessarily logout or reboot.
 
 History and identity

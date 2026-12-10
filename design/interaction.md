@@ -105,11 +105,11 @@
 Requests come from very different places: a terminal, the desktop
 (wrapper, menu, autostart), udevmon actions (no stdin, killed with all
 their children at `timeout`, 120 s; a udevmon restart kills them and fires
-`startup` again), the kp-access hook (must answer an HTTP request quickly)
+`startup` again), the relay (must answer an HTTP request quickly)
 and ssh logins without a display. None of them does the work itself: they
 send a request to the daemon, and in time-limited contexts return at once
-(`--no-wait`, implied for `attach`, `detach`, `up`, `down` and
-`access-op`). Time limits therefore never cut a sync or a dialog short.
+(`--no-wait`, implied for `attach`, `detach`, `up` and `down`; the relay
+queues a sync after an upload without waiting for it). Time limits therefore never cut a sync or a dialog short.
 
 - **One UI layer** (`kp_sync/ui.py`). Every user decision goes through it:
   password, conflict review, 2-way merge without baseline, confirming an
@@ -205,7 +205,7 @@ send a request to the daemon, and in time-limited contexts return at once
   already running only cause a sync.
 - **Notifications and progress**: `notify-send` and the progress
   dialog (`progress`; zenity's or the Qt helper's) are shown by the daemon, so they also appear for
-  requests from udev and kp-access. The engine's own notices (a
+  requests from udev and the relay. The engine's own notices (a
   decommissioned or damaged key drive, a stale-cache save, a rejected
   password) reach the desktop the same way in daemon syncs without a
   waiting terminal client, logged once, while `[ui] notify` is true
@@ -227,8 +227,8 @@ send a request to the daemon, and in time-limited contexts return at once
   continues. Display failures are logged, not fatal.
 - **Output**: the daemon logs to the journal with level prefixes (`INFO:`,
   `ERROR:`) and to `log` in the run dir; clients print the daemon's reply
-  on stderr with the same prefixes, which udevmon and `kp-access-owner`
-  keep readable. Secrets are never logged.
+  on stderr with the same prefixes, which udevmon and the journal keep
+  readable. Secrets are never logged.
 
 ## Credentials
 

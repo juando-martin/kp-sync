@@ -324,6 +324,10 @@ def read_status(config: Config, directory: Path, *, ask: bool = True) -> dict:
     return result
 
 
+#: The prefix of the units the removed ``access-owner`` resource ran.
+ACCESS_OWNER_UNITS = "kp-sync-access-owner-"
+
+
 def unfinished_sessions(directory: Path) -> set[str]:
     """Lease names of sessions whose owner process has died."""
     return {
@@ -425,6 +429,17 @@ def use_refusals(
         f"live session: {session.get('name', identity)}"
         for identity, session in sorted(status.get("sessions", {}).items())
         if session.get("lifecycle") == "live"
+    ]
+    # This release removed kp-access's glue: a running owner (of any
+    # profile) would call the missing access-op command (relay chapter,
+    # "Migration from kp-access").
+    reasons += [
+        f"a kp-access owner is running ({unit}): stop it with the "
+        "previous release's 'kp-sync service stop access-owner NAME' "
+        "and migrate to the relay"
+        for unit in sorted(
+            SystemdUser(runner=runner).active_units(ACCESS_OWNER_UNITS)
+        )
     ]
     return reasons
 

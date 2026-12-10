@@ -1919,8 +1919,8 @@ class SettingsPage(Page):
                 tr(
                     "Unknown TOML keys and comments stay as they are. "
                     "Changes are validated as a whole before the profile "
-                    "file is replaced. [access] and [access_owners] are not "
-                    "editable here."
+                    "file is replaced. [access], [relays] and "
+                    "[ssh_sessions] are not editable here."
                 )
             )
         )

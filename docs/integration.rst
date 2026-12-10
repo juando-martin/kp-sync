@@ -42,9 +42,10 @@ Existing extension points
   kp-sync only reads it and keeps a private per-profile copy
   (:mod:`kp_sync.rclone_credentials`). Run the provider's ``down`` after
   kp-sync's ``down`` so the draining sync still has credentials.
-* **kp-access:** stays a separate package. Use ``kp-sync access-op`` as its
-  file-operation bridge; BEGIN/END own leases and staging safety. Do not
-  bypass staging validation with direct database writes.
+* **Relay:** Windows access goes through kp-sync's own relay, which
+  replaced the kp-access package and its ``access-op`` bridge; the
+  daemon's access operations (BEGIN/END) own leases and staging safety.
+  Do not bypass staging validation with direct database writes.
 
 Process integration and credentials
 -----------------------------------

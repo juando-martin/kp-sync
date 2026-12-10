@@ -30,7 +30,7 @@
   absent, displaced equals the recorded version, displaced differs), and
   `RENAME_NOREPLACE` also unsupported failing without touching the target,
   the
-  kp-access `PUT`/`DELETE`/`MOVE` sequence (no refill or sync while in
+  access `PUT`/`DELETE`/`MOVE` sequence (no refill or sync while in
   transit).
 - Multi-machine and drive tests with two simulated hosts sharing one fake
   cloud and store: merge-base across hosts, a drive edited on host B and
@@ -72,7 +72,7 @@
   single-instance application keeping the existing lease, an application
   started without the wrapper followed through D-Bus or by process name,
   application leases taken again from active units after a daemon
-  restart, a kp-access lease expiring without removing `staging/`, protocol
+  restart, an access lease expiring without removing `staging/`, protocol
   version mismatch, idle-sync timer, inhibitor taken and released, rescue
   offer and rescue file on a foreign drive, coalesced triggers,
   restart restoring named leases, saves of a non-reloading application
@@ -144,8 +144,8 @@
   state formats are not public extension APIs. Never edit state/pending
   files as an integration mechanism.
 - **Completeness review:** command endpoints and direct Python endpoint
-  injection already permit new transports; custom JSON GUI and kp-access
-  file-op adapters cover existing interaction needs. No additional runtime
+  injection already permit new transports; custom JSON GUI and the relay's
+  access operations cover existing interaction needs. No additional runtime
   API is justified in this phase. A versioned endpoint factory/plugin registry
   (custom TOML types), typed client replies/event subscription, and a separate
   custom baseline-store adapter are future proposals only: require a real
@@ -177,10 +177,11 @@
    `~/bin/keepass` and the menu entry; profile and units for the second
    laptop.
 5. sshfs sessions (per-session keys in `authorized_keys`, `sftp-serve` under `bwrap`).
-6. `kp-sync access-op` and switching `kp-access-owner` to it; `restore`
+6. `kp-sync access-op` for kp-access (both later replaced by the relay); `restore`
    and `history`.
 7. Retire `keepassdb_ops.sh` and `kp-ssh-access.sh`.
-8. Named service controls for SSH sessions and `kp-access-owner`, an
+8. Named service controls for SSH sessions (and kp-access's owner, later
+   removed), an
    identifying progress window, shell completion, README, and man pages.
 9. Documentation build/preview, integration API contracts, meaningful
    docstrings, PEP 8 formatting, and consistent implementation references.

@@ -4,7 +4,7 @@
 
 Integrated synchronisation of a KeePass database (`pass.kdbx`) between the
 laptop, a pendrive, Google Drive and remote systems (sshfs sessions, Windows
-via `kp-access`). The laptop is the central place for manipulating the
+via the relay). The laptop is the central place for manipulating the
 database. Other personal machines (for example a second laptop keeping a
 copy on its encrypted disk) run their own `kp-sync` instance against the
 same cloud copy and pendrives.
@@ -29,8 +29,8 @@ it is handled.
   mounting at the same path, possibly holding outdated copies) sync safely
   with each other (see "Machines and pendrives").
 - Run only on demand: a daemon starts when an application, a pendrive, a
-  remote session or kp-access needs the database. Applications and
-  kp-access pre-sync; a remote session snapshots the current local hub
+  remote session or the relay needs the database. Applications and
+  the relay pre-sync; a remote session snapshots the current local hub
   directly. The daemon watches while they run and syncs at their end, then
   exits when nothing needs it (see "Daemon and leases").
 - Never write anything to a machine's permanent storage (working state,
@@ -44,7 +44,7 @@ it is handled.
   `~/.config/kp-sync/relay/` (0700/0600; never database, key-file or
   password bytes; see the [relay chapter](relay.md)).
 - Replace `keepassdb_ops.sh` and `kp-ssh-access.sh` with feature parity (see
-  "Feature parity"); reuse `kp-access` unchanged, the kernel keyring
+  "Feature parity") and the external `kp-access` (by the relay); reuse the kernel keyring
   through `linux-keyctl` and `udevmon` (0.7.0+ for kp-sync's drive
   actions, which need drop-ins, action `order` and `trigger`; 0.9.0+ for
   `drive-setup`, `drive-retire` and `doctor`'s udevmon checks, which use
@@ -55,9 +55,9 @@ it is handled.
 
 | Piece | Role today | Role in the new design |
 |---|---|---|
-| `bin-scripts/keepassdb_ops.sh` | laptop/pendrive/cloud sync (newest mtime wins), launches or raises KeePassXC (or legacy KeePass), inotify watcher, and `kp-access-file-op` mode (the `--file-op-cmd` of `kp-access`: ops dir, `GET`/`PUT`/`DELETE`/`MOVE`, `check_and_sync`) | replaced by the `kp-sync` daemon and its `run` wrapper; `~/bin/keepass` stays as a thin wrapper; the file-op mode becomes `kp-sync access-op` |
+| `bin-scripts/keepassdb_ops.sh` | laptop/pendrive/cloud sync (newest mtime wins), launches or raises KeePassXC (or legacy KeePass), inotify watcher, and `kp-access-file-op` mode (the `--file-op-cmd` of `kp-access`: ops dir, `GET`/`PUT`/`DELETE`/`MOVE`, `check_and_sync`) | replaced by the `kp-sync` daemon and its `run` wrapper; `~/bin/keepass` stays as a thin wrapper; the file-op mode became the daemon's access operations, used by the relay |
 | `bin-scripts/kp-ssh-access.sh` | sshfs session over a reverse tunnel, ro/rw, copy back on exit (mtime check) | replaced by `kp-sync session` |
-| `kp-access` | HTTP DB + SMB key file for Windows, per-request approval for `GET`; `file-ops` feature (`PUT`/`DELETE`/`MOVE`, authenticated users only, gated solely by `--file-op-cmd`) | reused unchanged; `--file-op-cmd` points at `kp-sync access-op` |
+| `kp-access` | HTTP DB + SMB key file for Windows, per-request approval for `GET`; `file-ops` feature (`PUT`/`DELETE`/`MOVE`, authenticated users only, gated solely by `--file-op-cmd`) | replaced by the relay ([relay chapter](relay.md)); its glue (`kp-sync access-op`, `[access_owners]`) was removed |
 | `keepass-attr` (`kdbx-merge-review`) | interactive 2-way UUID merge (every difference is a conflict, never deletes, standard fields + custom properties only) | conflict UI and entry helpers reused in `kp_sync/merge.py`; the merge itself is a new 3-way engine; the original package stays (`kdbx-url-sync` is unrelated) |
 | `keyctl` | ctypes wrapper of the kernel keyring | password cache |
 | `udevmon` + `kp-sync drive-sync` actions | starts/stops KeePassXC when a KEYDRIVE pendrive appears/goes (three drives, told apart by serial, all labelled `KEYDRIVE` and mounted at the same path; action `lock = "keydisk"`, `timeout = 120`) | sends `kp-sync up` / `down` on the main laptop, `kp-sync attach` / `detach` on other machines, as requests to the daemon that return at once, always passing the drive identity |
@@ -70,9 +70,8 @@ it is handled.
 | daemon | `kp-sync daemon` as a systemd user service with socket activation and a path unit on the hub; `kp-sync service install daemon --desktop` writes units and desktop entries, then `service enable daemon --now` enables/starts triggers; upgrades: "Upgrading an installation" in the configuration/commands chapter |
 | merge | 3-way engine and review model in `kp_sync/merge.py` (pykeepass), reusing field diff, masking and conflict prompts of `kdbx-merge-review`; review is presented through `kp_sync/ui/`, in the Qt review window or the terminal |
 | `kdbx-url-sync` | stays in `keepass-attr`, not part of this project |
-| `kp-access` | stays a separate package and needs **no change**: its existing `file-ops` feature already provides uploads; `kp-sync access-op` is its `--file-op-cmd` |
 | remote hosts | nothing installed beyond `sshfs` (as today); no remote helper. Locally, a restricted, expiring line per session in `~/.ssh/authorized_keys` and `bwrap` confine sessions; `sshd_config` is not changed |
-| Python environment | the shared venv `~/.venvs/tools` (Python 3.13, `include-system-site-packages = false`; already holds `keyctl` and `kp-access`); `kp-sync` is installed there with `pip install -e .` and depends on `pykeepass` (brings `lxml`), `keyctl` and `argcomplete`; TOML uses stdlib `tomllib`. Units and the menu entry call `~/.venvs/tools/bin/kp-sync` by absolute path. Optional docs/dev tools belong in a separate environment. |
+| Python environment | the shared venv `~/.venvs/tools` (Python 3.13, `include-system-site-packages = false`; already holds `keyctl`); `kp-sync` is installed there with `pip install -e .` and depends on `pykeepass` (brings `lxml`), `keyctl` and `argcomplete`; TOML uses stdlib `tomllib`. Units and the menu entry call `~/.venvs/tools/bin/kp-sync` by absolute path. Optional docs/dev tools belong in a separate environment. |
 
 ## Concepts
 
@@ -148,7 +147,7 @@ it is handled.
     or from a normal path.
   - `command`: arbitrary fetch/store (and optional probe) commands.
   - `session`: a remote system with the database staged for it (sshfs
-    read-only/read-write, or Windows via `kp-access`), discovered from
+    read-only/read-write, or Windows via the relay), discovered from
     `$XDG_RUNTIME_DIR/kp-sync/sessions/`; enabled with `[sessions]`.
   Each endpoint has `enabled`, `readonly`, `optional` (absence is silent
   rather than reported) and `on_unavailable` (`skip`, `warn`, `fail`).
@@ -159,7 +158,7 @@ it is handled.
   instead of failing obscurely. A machine selects its set of endpoints with
   `--config FILE` or `--profile NAME` (`~/.config/kp-sync/NAME.toml`). A
   second laptop is typically a persistent hub plus the cloud plus runtime
-  pendrives, with no sessions and no kp-access.
+  pendrives, with no sessions and no relay.
 - **Version history** (replaces per-endpoint baselines). Every commit
   creates a **version**: the SHA-256 of the committed file, its parent
   version(s) (two or more after a merge), a `generation`, the host and the
@@ -253,9 +252,8 @@ it is handled.
   caught failure and its reason stays always visible, since it may be
   the only explanation of a degraded result. Writing a message never
   raises: a full log file or closed stderr must not abort the work. The daemon, `service-run`,
-  `sftp-serve`, `access-op` and `drive-sync` (and the command a hook
-  submits) never hide them, since udevmon, kp-access-owner and the
-  journal re-log them; non-terminal callers keep them too. `--debug` or
+  `relay-serve`, `sftp-serve` and `drive-sync` (and the command a hook
+  submits) never hide them, since udevmon and the journal re-log them; non-terminal callers keep them too. `--debug` or
   `KP_SYNC_DEBUG` (any value but empty, `0`, `false`, `no`, `off`) adds
   `DEBUG:` lines that explain decisions: sync lock waits, each copy's
   state with short observed/recorded hashes and how it was observed,
@@ -295,6 +293,7 @@ it is handled.
   (`confirm_without_cloud`); otherwise a warning dialog says how long
   since the cloud was last reached (see Lifecycle).
 - Sync progress dialog (zenity pulsate) when a display is present.
-- `kp-access-file-op` behaviour (now `kp-sync access-op`).
+- `kp-access-file-op` behaviour (now the daemon's access operations, used
+  by the relay).
 - sshfs sessions in `ro` and `rw` mode with copy back (now through `sync`).
 - The inotify watcher (now the daemon, only while a lease is held).

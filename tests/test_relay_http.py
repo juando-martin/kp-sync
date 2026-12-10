@@ -9,7 +9,6 @@ recording fake client, except where noted.
 
 import base64
 import http.client as httpclient
-import io
 import json
 import shutil
 import socket
@@ -22,7 +21,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from kp_sync.access_op import run_access_op
 from kp_sync.access_ops import AccessOperationError, access_paths
 from kp_sync.config import load_config
 from kp_sync.daemon.client import ClientError, DaemonRefused
@@ -675,62 +673,62 @@ class ClientErrorReplyTest(unittest.TestCase):
 
 
 class DaemonOpsTest(Base):
-    def test_same_requests_as_the_bridge_except_ui(self):
+    def test_requests_keep_the_recorded_access_op_fields(self):
+        # The fields kp-access's bridge sent (recorded before it was
+        # removed): the daemon's access-op request is a name that never
+        # changes, so the relay keeps sending exactly these.
         self.config.ui["mode"] = "auto"
         relay = FakeClient(self.run_dir)
-        bridge = FakeClient(self.run_dir)
         payload = kdbx4_bytes(b"upload")
+        base = {"wait": True, "ui": "gui", "db_path": "/vault/pass.kdbx"}
         cases = [
-            ("BEGIN", {}),
-            ("GET", {"file_path": "/vault/pass.kdbx"}),
-            ("PUT", {"file_path": "/vault/pass.kdbx.tmp"}),
-            ("DELETE", {"file_path": "/vault/pass.kdbx"}),
+            ("BEGIN", {}, {"peer_address": PEER}),
+            (
+                "GET",
+                {"file_path": "/vault/pass.kdbx"},
+                {"peer_address": PEER},
+            ),
+            (
+                "PUT",
+                {"file_path": "/vault/pass.kdbx.tmp"},
+                {"peer_address": PEER, "identified_user": "alice"},
+            ),
+            (
+                "DELETE",
+                {"file_path": "/vault/pass.kdbx"},
+                {"peer_address": PEER, "identified_user": "alice"},
+            ),
             (
                 "MOVE",
                 {
                     "file_path": "/vault/pass.kdbx.tmp",
                     "destination": "/vault/pass.kdbx",
                 },
+                {"peer_address": PEER, "identified_user": "alice"},
             ),
-            ("END", {}),
+            ("END", {}, {"peer_address": PEER}),
         ]
-        for operation, paths in cases:
-            user = "alice" if operation in {"PUT", "DELETE", "MOVE"} else ""
+        for operation, paths, extra in cases:
             daemon_ops.perform(
                 self.config,
                 relay,
                 operation=operation,
-                peer_address=PEER,
-                identified_user=user,
                 payload=payload if operation == "PUT" else None,
                 **paths,
+                **extra,
             )
-            environ = {
-                "OPERATION": operation,
-                "DB_PATH": str(self.database),
-                "PEER_ADDRESS": PEER,
-                "FILE_PATH": paths.get("file_path", ""),
-                "DESTINATION": paths.get("destination", ""),
-                "IDENTIFIED_USER": user,
-            }
-            run_access_op(
-                self.config,
-                environ=environ,
-                stdin=io.BytesIO(payload),
-                stdout=io.BytesIO(),
-                client=bridge,
+            command, fields = relay.requests[-1]
+            self.assertEqual(command, "access-op")
+            if operation == "PUT":
+                upload = fields.pop("upload_id")
+                self.assertRegex(upload, r"^[0-9a-f]{32}$")
+                staged = self.staging / f".kp-sync-upload-{upload}"
+                self.assertEqual(staged.read_bytes(), payload)
+            self.assertEqual(
+                fields,
+                base | {"operation": operation} | paths | extra,
+                operation,
             )
-            if operation == "GET":
-                self.database.write_bytes(kdbx4_bytes(b"staged"))
-        self.assertEqual(len(relay.requests), len(bridge.requests))
-        for (c1, f1), (c2, f2) in zip(relay.requests, bridge.requests):
-            self.assertEqual(c1, c2)
-            self.assertEqual(f1.pop("ui"), "gui")
-            self.assertEqual(f2.pop("ui"), "auto")
-            if "upload_id" in f1:
-                self.assertRegex(f1.pop("upload_id"), r"^[0-9a-f]{32}$")
-                f2.pop("upload_id")
-            self.assertEqual(f1, f2)
 
     def test_ui_is_never_a_terminal(self):
         for mode, expected in (

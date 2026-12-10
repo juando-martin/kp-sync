@@ -3,6 +3,36 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Added
+
+- The relay gives a Windows KeePass the database ("Open URL") over
+  HTTPS and the key file through a file share on an intermediary host
+  reached by SSH, replacing kp-access: nothing is installed on the
+  intermediary (Python 3.7 or newer is enough), TLS ends on the laptop,
+  and the intermediary never holds the TLS key or sees passwords.
+  `[relays.NAME]`, `kp-sync service start|stop|status relay NAME`,
+  `kp-sync relay users|cert|check`; see README's "Windows access through
+  the relay". Requests without credentials are approved in a desktop
+  dialog; saving needs a user from the users file (kp-access's
+  `users.ini` format). A save cut by a stop, a crash or a lost network
+  is completed at the next start or reported.
+- `kp-sync relay users ... --relay NAME` chooses a relay's users file.
+
+### Removed
+
+- kp-access support: the `access-op` command and the `access-owner`
+  service type. `[access_owners]` is ignored with a warning in this
+  release (an error in the next); `doctor` reports it and a kp-access
+  `file-op-cmd` that still runs kp-sync. Migrate before upgrading:
+  "Migration from kp-access" in `examples/README.md`.
+
+### Changed
+
+- `upgrade` and `post-install` refuse while a kp-access owner unit runs
+  (stop it with the previous release first), and while a relay runs.
+
 ## 0.13.0 (2026-12-08)
 
 ### Changed

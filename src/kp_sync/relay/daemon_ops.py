@@ -2,9 +2,8 @@
 # Copyright (C) 2026 Juan Domingo Martín
 """The relay's requests to the daemon's access operations.
 
-It sends the daemon the requests the kp-access bridge (``access_op.py``)
-sends, without importing it: the same validation, upload staging and
-``access-op`` fields, except ``ui`` ("Daemon requests" in the relay
+It validates paths, stages uploads and sends the daemon's ``access-op``
+requests, with the relay's ``ui`` field ("Daemon requests" in the relay
 chapter).
 """
 

@@ -105,7 +105,7 @@ class CliLoggingTest(unittest.TestCase):
         )
         for argv in (
             ["daemon"],
-            ["access-op"],
+            ["relay-serve", "office"],
             ["sftp-serve", "ID"],
             ["service-run", "ssh-session", "office"],
             ["drive-sync", "up", "--mode", "main", "--drive-id", "S:U"],

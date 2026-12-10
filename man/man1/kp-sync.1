@@ -533,7 +533,7 @@ The Settings page edits scalar configuration, endpoints, applications
 and drive aliases with full
 .B load_config
 validation before an atomic replacement. Comments and unknown keys stay;
-.BR [access] " and " [access_owners]
+.BR [access] ", " [relays] " and " [ssh_sessions]
 are not edited. A change restarts an idle daemon only after
 Restart now is chosen (Later is the default).
 The Profile menu starts another named profile with this installation.
@@ -723,7 +723,7 @@ has registered the drive, so a quick re-insertion during a slow
 .B down
 cannot lose data. The rclone credential file is never touched.
 .RE
-.SS "Remote sessions and kp-access"
+.SS "Remote sessions and the relay"
 .TP
 \fBsession\fR [\fB\-w\fR] [\fB\-\-unconfined\fR] [\fIUSER\fR@]\fIHOST\fR[:\fIPATH\fR]
 Open an interactive SSH connection to
@@ -759,13 +759,9 @@ Serve the SFTP session without
 confinement. Not recommended; use only when bwrap is unavailable.
 .RE
 .TP
-\fBservice\fR \fBstart\fR|\fBstop\fR|\fBstatus\fR \fBssh\-session\fR|\fBaccess\-owner\fR \fINAME\fR
+\fBservice\fR \fBstart\fR|\fBstop\fR|\fBstatus\fR \fBssh\-session\fR \fINAME\fR
 Manage a named SSH session
 .RB ( [ssh_sessions.NAME] )
-or
-.B kp-access-owner
-process
-.RB ( [access_owners.NAME] )
 as a transient systemd user service. It survives closing the terminal but
 not logout or reboot unless the user manager lingers. Logs go to the user
 journal. Stopping an SSH session revokes its key and completes its
@@ -783,12 +779,22 @@ intermediary reached by ssh, over HTTPS (TLS ends on this machine), and
 places the key file on the intermediary's file share for a limited
 time. Nothing is installed on the intermediary; it needs Python 3.7 or
 newer. Stopping it first lets a save in progress finish (up to a minute).
+It replaced kp-access; the
+.B access-owner
+service type and the
+.B access-op
+command were removed.
 .TP
-\fBrelay users\fR \fBadd\fR|\fBremove\fR|\fBlist\fR [\fIUSER\fR] [\fB\-\-file\fR \fIPATH\fR]
-Manage the relay users file (the format of kp-access's
-.BR users.ini ).
+\fBrelay users\fR \fBadd\fR|\fBremove\fR|\fBlist\fR [\fIUSER\fR] [\fB\-\-relay\fR \fINAME\fR | \fB\-\-file\fR \fIPATH\fR]
+Manage a relay users file (the format of kp-access's
+.BR users.ini ):
+relay
+.IR NAME 's,
+.IR PATH ,
+or the one the configured relays share.
 .B add
-asks the password twice on the terminal. Users with a password can save
+asks the password twice on the terminal; for an existing user it
+replaces the password. A running relay sees changes at once. Users with a password can save
 from KeePass; opening without one needs approval in a desktop dialog.
 .TP
 \fBrelay cert\fR \fINAME\fR \fB\-\-hostname\fR \fIHOST\fR [\fB\-\-days\fR \fIN\fR] [\fB\-\-force\fR]
@@ -808,14 +814,6 @@ the key directory and whether the ports are free.
 \fBrelay\-serve\fR \fINAME\fR
 The relay itself, in the foreground; what the relay service runs.
 Internal; not for direct use.
-.TP
-.B access\-op
-Handle one authenticated kp-access file operation (upload, delete, move)
-and its BEGIN/END lease. Intended only as the
-.B \-\-file\-op\-cmd
-helper of
-.BR kp-access ,
-not for interactive use. It re-validates every path itself.
 .TP
 \fBsftp\-serve\fR \fIID\fR
 Forced command of a session key: run
@@ -1177,8 +1175,8 @@ Always print their JSON report (see each command).
 .SH NAMED SERVICES
 Define SSH sessions with
 .B [ssh_sessions.NAME]
-tables and owner processes with
-.B [access_owners.NAME]
+and relays with
+.B [relays.NAME]
 tables in
 .BR kp-sync-config (5).
 For example:
@@ -1190,9 +1188,6 @@ enabled = true
 [ssh_sessions.office]
 target = "user@host:~/kp"
 mode = "rw"
-
-[access_owners.windows]
-command = ["/path/to/venv/bin/kp-access-owner", "\-\-config", "/path/to/owner.toml"]
 .fi
 .PP
 Then use
@@ -1204,10 +1199,10 @@ kp-sync service stop ssh-session office
 .fi
 .PP
 The same commands accept
-.B access-owner
+.B relay
 as the resource type. Service commands use systemd user services and do not
-require an interactive terminal. The owner command is an argv array and is
-never interpreted by a shell. Shell completion offers the configured names.
+require an interactive terminal. Shell completion offers the configured
+names.
 .SH ENVIRONMENT
 .TP
 .B XDG_RUNTIME_DIR

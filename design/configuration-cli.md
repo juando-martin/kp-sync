@@ -68,11 +68,12 @@ mistake. Keys:
   `sessions.default_mode`), `mount_dir` (defaults to `sessions.mount_dir`),
   and `unconfined` (default false). Manage it with
   `kp-sync service start|stop|status ssh-session NAME`.
-- `[access_owners.NAME]`: required `command` argv array for a named
-  foreground `kp-access-owner` process. Manage it with
-  `kp-sync service start|stop|status access-owner NAME`; the child runs
-  without a shell, and its stdout/stderr are discarded so logs contain only
-  lifecycle events and errors.
+- `[access_owners.NAME]`: obsolete (kp-access was replaced by the
+  relay). For one release it is accepted, whatever it holds, and ignored
+  with an `INFO:` warning naming the migration at every load (an unknown
+  table would stop the daemon, sync and `post-install`), and `doctor`
+  reports it; the release after makes it unknown (relay chapter,
+  "Migration from kp-access").
 - `[relays.NAME]`: a relay to a Windows KeePass through an intermediary
   ([relay chapter](relay.md)). `host` (ssh destination, required),
   `remote_python` (default `python3`), `listen_address` (default
@@ -94,7 +95,7 @@ mistake. Keys:
   configured; one runs at a time per profile. Manage it with
   `kp-sync service start|stop|status relay NAME`.
 - `[access]`: `staging_dir`, `db_path` (the URL path as seen by
-  `kp-access` or the relay, normalized and absolute). A directory component is preferred
+  the relay's clients, normalized and absolute). A directory component is preferred
   because it narrows the server's file-operation scope. A legacy root-level
   path such as `/pass.kdbx` is also supported: `kp-sync` independently
   restricts operations to that exact database name and its temporary siblings.
@@ -219,12 +220,11 @@ source = "runtime"
 | `kp-sync down [--drive-id ID]` | `detach`; when no drive is left and `quit_on_last_drive` is set (default on the main laptop, as today), quit the applications started by `up` (their leases end, which runs the post-sync), then remove the hub and the run-dir files, including kp-sync's private rclone copy (only after that post-sync, since the cloud needs it; the externally provided config is never removed, see Integration points). A persistent hub is never touched. A hub whose content is not on at least one other copy (reachable now or confirmed by the last commit) is never deleted: it, `pending.json` and the copies a pending merge needs are kept (0600, tmpfs) and the user is warned |
 | `kp-sync session [-w] [USER@]HOST[:PATH]` | stage the current local hub DB and key file without a cloud pre-sync, create a per-session key, open ssh (without agent forwarding) with a reverse tunnel, and have the remote mount the staged directory with sshfs through a confined SFTP server (see "Remote hosts"); hold a lease for the session; normal daemon polling continues while it is open; its end runs the post-sync and removes the session key and its `authorized_keys` line |
 | `kp-sync upgrade [VERSION] [--check] [--check --json] [--yes] [--sha256 HEX]`, `kp-sync post-install` | install a release from PyPI, then refresh the units and restart the daemon (see "Upgrading an installation") |
-| `kp-sync service start\|stop\|status ssh-session\|access-owner\|relay NAME` | manage a named SSH session, configured `kp-access-owner` process or relay as a transient systemd user service; see Configuration and the [relay chapter](relay.md) for the relay's unit properties |
-| `kp-sync relay users add\|remove\|list [--file PATH]` | manage the relay users file (format of kp-access's `users.ini`); `add` asks the password twice on the terminal, never in argv; written 0600 atomically in a 0700 directory |
+| `kp-sync service start\|stop\|status ssh-session\|relay NAME` | manage a named SSH session or relay as a transient systemd user service (the `access-owner` type was removed with kp-access); see Configuration and the [relay chapter](relay.md) for the relay's unit properties |
+| `kp-sync relay users add\|remove\|list [USER] [--relay NAME \| --file PATH]` | manage a relay users file (format of kp-access's `users.ini`): `--file`, relay NAME's `users_file`, the one all relays share, or the default without relays (relays with different files need a choice); `add` replaces an existing user's password, and the relay reads the file at each check, so changes apply without a restart; `add` asks the password twice on the terminal, never in argv; written 0600 atomically in a 0700 directory |
 | `kp-sync relay cert NAME --hostname H [--days 825] [--force]` | a self-signed P-256 certificate and key (0600) for the relay's `tls_cert`/`tls_key` through `openssl`, `subjectAltName` DNS or IP; never overwrites without `--force`. Copying kp-access's certificate and key instead keeps Windows trusting the same certificate |
 | `kp-sync relay check NAME` | explicit remote probe of the relay's host (contacts it; never part of plain `doctor`): unix-socket forwarding allowed, Python version, `shred`, `/proc`, `key_dir` and its lock, `/tmp`, and whether each port can be bound; a table, exit 1 on failure |
 | `kp-sync relay-serve NAME` | the relay's foreground laptop server; what the `relay` service runs, not for direct use |
-| `kp-sync access-op` | `--file-op-cmd` for `kp-access` (see Integration) |
 | `kp-sync sftp-serve ID` | forced command of a session key: `sftp-server` confined to `sessions/<id>/` (see "Remote hosts"); not for direct use |
 | `kp-sync restore [--merge \| --replace] (--version SHA \| --backup NAME \| --file PATH) [--dry-run]` | bring back old content (see "Restoring an old version"); `--merge` is the default |
 | `kp-sync history [--record-database \| --json]` | show the history's recorded database (root group UUID, or "not recorded yet") and any store holding another database's history, then list the versions kept in the history (date, host, parents, entry count when the password is cached) and the backups of this boot. `--record-database` instead opens this machine's hub with the password (KeePassXC's when configured) and records its root group UUID in the history ("Database identity", history chapter); exit status 3 when some store does not have the record yet (also when already recorded) |
@@ -238,7 +238,7 @@ source = "runtime"
 | `kp-sync service install daemon [--desktop]` | write or refresh selected-profile units and required shared templates; reload systemd without enabling or starting; desktop entries opt-in |
 | `kp-sync setup HOST [--hub PATH \| --runtime-hub] [--key-file PATH \| --no-key-file] [--remote REMOTE] [--rclone-config PATH] [--drive-dir NAME] [--history-dir NAME] [--drive MOUNT=NAME]... [--alias NAME] [--no-desktop] [--dry-run] [--yes]` | PLAN 3: set up this machine for profile `HOST` by running the steps of "Setting up another machine" (`examples/README.md`) in order, each as the existing command it names, so each behaves and reports as when typed: (1) write `~/.config/kp-sync/HOST.toml` (0600, atomic) from the answers (a persistent hub with `--hub` on an encrypted disk, or the runtime hub; key file, or `key_file = false` with `--no-key-file`, cloud remote, its `rclone_config`, drive and history folder names), or keep an existing one unchanged; (2) `service install daemon` (`--desktop` unless `--no-desktop`) and `service enable daemon --now`; (3) `sync --dry-run`, then `sync`; (4) `drive-setup MOUNT NAME` for each `--drive`; (5) `completion install --alias NAME` with `--alias`, printing the `alias` line for `~/.bashrc`; (6) `doctor`. Missing answers are asked on a terminal (defaults shown) and are an error elsewhere. It prints the whole plan first and asks once before changing anything (`--yes` skips the question, and is required without a terminal); `--dry-run` prints the plan only. It stops at the first failing step, saying which steps remain; running it again repeats the idempotent steps and keeps the profile. It never installs packages, edits `~/.bashrc` or shell files, creates, moves or overwrites a database, retires old scripts or starts an application itself (a main-mode `drive-setup` does, as plugging the drive would) |
 | `kp-sync completion install [--alias NAME]... [--dry-run]` | since 0.5.1: write kp-sync's argcomplete registration (generated in-process, so the `register-python-argcomplete` helper need not be on `PATH`) and, per `--alias`, `examples/bash-completion/kps` with the alias name filled in, into bash-completion's per-user directory (`$BASH_COMPLETION_USER_DIR/completions`, else `$XDG_DATA_HOME/bash-completion/completions`). Files already identical are left alone; others are replaced atomically. Loads no configuration (no `--profile` needed) and contacts nothing; the alias itself stays the user's (`~/.bashrc`) |
-| `kp-sync doctor [--history] [--self-test] [--json]` | check the installation and report what to fix: units installed and enabled, socket reachable and protocol version, menu entry override still in effect and still calling `kp-sync run` (a KeePassXC update may change the system entry), KeePassXC's reload option, key file readable, rclone remote and probe working (a generated probe lists the remote folder as a sync does, since PLAN 16: a database not yet in an existing remote folder is a warning that the next sync installs it only when that folder's history store is read and holds this database's history or none, a missing remote folder fails with the `rclone mkdir` hint; and that the reach check agrees with a working probe: `reach:NAME` fails, saying to set `reach_check`, when the check fails while rclone reaches the cloud), hub on an encrypted disk when `require_encrypted`, the hub's alias and identity (a warning without a valid `/etc/machine-id` or when another hub ID has this `host`), a key written by a client readable by the daemon (keyring possession), swap encrypted or absent (`$XDG_RUNTIME_DIR` is tmpfs, which can be swapped out), that every `kp-sync` call in udevmon's actions and kp-access's `[owner] file-op-cmd` selects an existing profile (no `--profile` only with `config.toml`) and, for this profile, that kp-access's `db-path` is its staged copy, and for sessions `bwrap` (and unprivileged user namespaces), `sftp-server`, `~/.ssh/authorized_keys` editable (regular file, owned, not group/other-writable), no stale `kp-sync-session-*` lines, and the system sshd reachable on localhost. With udevmon 0.9.0+, the `udevmon` checks: the features kp-sync needs are installed; `status --json` shows a running daemon of the installed version (an older one still running: restart udevmon with the key drives unplugged); `check --json` has no errors, and its warnings about kp-sync's entries are shown (by source with udevmon 0.10.0, else by name); each kp-sync action's `program` exists and is this kp-sync (by real path); the last result of each kp-sync action since the daemon started succeeded (otherwise its time, status, `failure` and output lines). The action list for the profile check comes from `actions list --json`. Older udevmon: the check fails with what to upgrade and the udevmon parts of the profile check are skipped. Explicit `--history` also reads each history store as `history` does (the cloud and attached drives are contacted; read-only, no password, the persistent history cache unchanged): it names the database's root group UUID, fails a store that holds another database's history and two histories of one database (the load checks of "Database identity"), and warns about a store without a record yet, without history, unavailable, or configured but not attached. Explicit `--self-test` authorizes a five-minute restricted key and a confined localhost SFTP put/get round trip; removes only its own key and runtime artifacts afterwards, never uses the database/key file, and catches shell startup output that breaks SFTP |
+| `kp-sync doctor [--history] [--self-test] [--json]` | check the installation and report what to fix: units installed and enabled, socket reachable and protocol version, menu entry override still in effect and still calling `kp-sync run` (a KeePassXC update may change the system entry), KeePassXC's reload option, key file readable, rclone remote and probe working (a generated probe lists the remote folder as a sync does, since PLAN 16: a database not yet in an existing remote folder is a warning that the next sync installs it only when that folder's history store is read and holds this database's history or none, a missing remote folder fails with the `rclone mkdir` hint; and that the reach check agrees with a working probe: `reach:NAME` fails, saying to set `reach_check`, when the check fails while rclone reaches the cloud), hub on an encrypted disk when `require_encrypted`, the hub's alias and identity (a warning without a valid `/etc/machine-id` or when another hub ID has this `host`), a key written by a client readable by the daemon (keyring possession), swap encrypted or absent (`$XDG_RUNTIME_DIR` is tmpfs, which can be swapped out), that every `kp-sync` call in udevmon's actions selects an existing profile (no `--profile` only with `config.toml`), that kp-access is gone (an ignored `[access_owners]`, or a kp-access `[owner] file-op-cmd` that runs `kp-sync`, fails with the migration), and for sessions `bwrap` (and unprivileged user namespaces), `sftp-server`, `~/.ssh/authorized_keys` editable (regular file, owned, not group/other-writable), no stale `kp-sync-session-*` lines, and the system sshd reachable on localhost. With udevmon 0.9.0+, the `udevmon` checks: the features kp-sync needs are installed; `status --json` shows a running daemon of the installed version (an older one still running: restart udevmon with the key drives unplugged); `check --json` has no errors, and its warnings about kp-sync's entries are shown (by source with udevmon 0.10.0, else by name); each kp-sync action's `program` exists and is this kp-sync (by real path); the last result of each kp-sync action since the daemon started succeeded (otherwise its time, status, `failure` and output lines). The action list for the profile check comes from `actions list --json`. Older udevmon: the check fails with what to upgrade and the udevmon parts of the profile check are skipped. Explicit `--history` also reads each history store as `history` does (the cloud and attached drives are contacted; read-only, no password, the persistent history cache unchanged): it names the database's root group UUID, fails a store that holds another database's history and two histories of one database (the load checks of "Database identity"), and warns about a store without a record yet, without history, unavailable, or configured but not attached. Explicit `--self-test` authorizes a five-minute restricted key and a confined localhost SFTP put/get round trip; removes only its own key and runtime artifacts afterwards, never uses the database/key file, and catches shell startup output that breaks SFTP |
 | `kp-sync daemon [--foreground] [--debug]` | run the daemon in the terminal for debugging (the service must be stopped); it never detaches, so `--foreground` changes nothing |
 
 ### Status presentation (implemented)
@@ -327,8 +327,10 @@ it sends nothing but the requests for its package. Steps:
    such as the post-sync for an application its refresh found exited);
    a `keydisk-up-*.pending` marker; another profile's daemon running; a
    running relay (its `relay.lock` held, any profile: its access lease
-   can expire while it still serves, see the [relay chapter](relay.md)).
-   A running daemon is asked;
+   can expire while it still serves, see the [relay chapter](relay.md));
+   an active `kp-sync-access-owner-*` unit of any profile (kp-access's
+   removed owner, whose `access-op` command is gone: "Migration from
+   kp-access"). A running daemon is asked;
    whether one runs is read from `/proc/locks`, because connecting would
    start one and taking its lock would make a starting one fail. The
    kernel serves that table a page per read, so a lock changing
@@ -411,7 +413,7 @@ environment, only that the program the units would name is this
 installation's own `kp-sync`, as its installation record lists it (not a
 wrapper or another copy reporting the same version, a checkout or an
 editable installation). It refuses on step 2's
-leases and applications, but the daemon may be running, and neither a
+leases, applications and kp-access owner units, but the daemon may be running, and neither a
 pending decision's own lease nor an unfinished session (its owner dead;
 the restarted daemon finds it again from its record) counts, so a
 release fixing either can be installed by hand. It rewrites the units
@@ -486,7 +488,7 @@ when not empty), `device` (`name`, `udevmon_installed`, `in_drop_in`,
 
 `service start|stop|restart|status daemon` manages the default daemon unit or
 the instance selected by `--profile`. It accepts no resource name, unlike
-the existing named SSH/access-owner commands. Custom configuration paths
+the named SSH-session and relay commands. Custom configuration paths
 without a matching installed profile unit are rejected. Operations run
 directly through systemd, not through the daemon being managed. Start and
 restart verify control-socket readiness; status never activates the daemon.
@@ -535,7 +537,7 @@ Configuration, databases, runtime recovery data and named transient services
 are never deleted. Partial failures are reported without claiming rollback.
 Repeated disable/uninstall tolerates missing units/files.
 
-These actions support only `daemon`, not transient SSH/access-owner units.
+These actions support only `daemon`, not transient SSH-session or relay units.
 `service status daemon` reports daemon active state plus each trigger's
 active and enabled state, without activation. Disabling is not masking or
 application suspension: explicit requests, desktop/udev launchers and client

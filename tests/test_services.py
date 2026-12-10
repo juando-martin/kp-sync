@@ -31,10 +31,11 @@ class ServicesTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.path = self.root / "config.toml"
         self.path.write_text(
-            "[sessions]\nenabled = true\n"
+            "key_file = false\n[sessions]\nenabled = true\n"
+            '[access]\ndb_path = "/vault/pass.kdbx"\n'
             '[ssh_sessions.remote]\ntarget = "bob@server:~/kp"\n'
-            '[access_owners.office]\ncommand = ["kp-access-owner", '
-            '"--config", "owner.toml"]\n',
+            '[relays.office]\nhost = "bob@server"\nallowed_hosts = ["*"]\n'
+            "https_port = 0\nhttp_port = 8080\n",
             encoding="utf-8",
         )
         self.config = load_config(
@@ -56,7 +57,10 @@ class ServicesTest(unittest.TestCase):
         self.assertTrue(unit.startswith("kp-sync-ssh-session-config-"))
         self.assertTrue(unit.endswith("-remote.service"))
         with self.assertRaisesRegex(ServiceError, "no configured"):
-            service_unit(self.config, "access-owner", "missing")
+            service_unit(self.config, "relay", "missing")
+        # kp-access's owner resource was removed with its glue.
+        with self.assertRaisesRegex(ServiceError, "unknown service type"):
+            service_unit(self.config, "access-owner", "office")
         named_default = replace(self.config, profile="default")
         self.assertNotEqual(
             service_unit(self.config, "ssh-session", "remote"),
@@ -110,7 +114,7 @@ class ServicesTest(unittest.TestCase):
             manage_service(
                 self.config,
                 "start",
-                "access-owner",
+                "relay",
                 "office",
                 runner=active_runner,
             ),
@@ -121,7 +125,7 @@ class ServicesTest(unittest.TestCase):
             manage_service(
                 self.config,
                 "stop",
-                "access-owner",
+                "relay",
                 "office",
                 runner=active_runner,
             ),
@@ -133,7 +137,7 @@ class ServicesTest(unittest.TestCase):
                 "stop",
                 service_unit(
                     self.config,
-                    "access-owner",
+                    "relay",
                     "office",
                 ),
             ],
@@ -184,50 +188,6 @@ class ServicesTest(unittest.TestCase):
             managed=True,
             ui="none",
         )
-
-    def test_owner_command_runs_as_argv_without_a_shell(self):
-        expected = ["kp-access-owner", "--config", "owner.toml"]
-        process = Mock()
-        process.wait.return_value = 7
-        process.poll.return_value = 7
-        with patch(
-            "kp_sync.services.subprocess.Popen",
-            return_value=process,
-        ) as popen:
-            self.assertEqual(
-                run_service(self.config, "access-owner", "office"), 7
-            )
-        popen.assert_called_once_with(
-            expected,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-    def test_owner_stop_signal_is_forwarded_to_the_child(self):
-        process = Mock()
-        process.wait.side_effect = lambda: (
-            handlers[signal.SIGTERM](signal.SIGTERM, None),
-            -signal.SIGTERM,
-        )[1]
-        process.poll.side_effect = [None, -signal.SIGTERM]
-        handlers = {}
-
-        def set_handler(sig, handler):
-            previous = handlers.get(sig, signal.SIG_DFL)
-            handlers[sig] = handler
-            return previous
-
-        with (
-            patch("kp_sync.services.subprocess.Popen", return_value=process),
-            patch("kp_sync.services.signal.signal", side_effect=set_handler),
-            patch("kp_sync.services.info") as log_info,
-        ):
-            self.assertEqual(
-                run_service(self.config, "access-owner", "office"), 0
-            )
-        process.terminate.assert_called_once()
-        self.assertIn("Stopped configured", log_info.call_args.args[0])
 
     def test_daemon_status_does_not_activate_or_use_socket_readiness(self):
         calls = []

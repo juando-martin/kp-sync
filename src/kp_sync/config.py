@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from kp_sync.log import logged
+from kp_sync.log import info as log_info, logged
 
 
 class ConfigError(ValueError):
@@ -179,7 +179,8 @@ class Config:
     launch: dict[str, Any] = field(default_factory=dict)
     apps: dict[str, dict[str, Any]] = field(default_factory=dict)
     ssh_sessions: dict[str, dict[str, Any]] = field(default_factory=dict)
-    access_owners: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: An obsolete ``[access_owners]`` table was present and ignored.
+    ignored_access_owners: bool = False
     #: ``[relays.NAME]`` with defaults (``relay/settings.py``).
     relays: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -663,24 +664,16 @@ def load_config(
                 f"ssh_sessions.{name}.unconfined must be a boolean"
             )
 
-    access_owners = _parse_named_services(
-        raw.get("access_owners", {}), "access_owners"
-    )
-    for name, owner in access_owners.items():
-        unknown_owner = set(owner) - {"command"}
-        if unknown_owner:
-            raise ConfigError(
-                f"unknown key(s) in [access_owners.{name}]: "
-                f"{', '.join(sorted(unknown_owner))}"
-            )
-        command = _command(
-            owner.get("command"), f"access_owners.{name}.command"
+    # kp-access was replaced by the relay; for one release the table is
+    # accepted and ignored, so the daemon and post-install keep working
+    # until the profile is migrated (relay chapter).
+    ignored_access_owners = "access_owners" in raw
+    if ignored_access_owners:
+        log_info(
+            f"[access_owners] in {source} is ignored: kp-access was "
+            "replaced by the relay; see 'Migration from kp-access' in "
+            "examples/README.md and remove the table"
         )
-        if command is None:
-            raise ConfigError(
-                f"access_owners.{name}.command must be a non-empty argv array"
-            )
-        owner["command"] = list(command)
 
     endpoint_values = raw.get("endpoints", [])
     endpoints = tuple(
@@ -885,7 +878,7 @@ def load_config(
         **defaults,
         apps=apps,
         ssh_sessions=ssh_sessions,
-        access_owners=access_owners,
+        ignored_access_owners=ignored_access_owners,
         relays=relays,
     )
 

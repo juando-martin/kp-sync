@@ -20,20 +20,40 @@ from kp_sync.relay.channel import ssh_argv
 from kp_sync.relay.settings import relay_directory
 
 
-def users_command(config, action, name=None, file=None, *, ask=None):
+def users_file(config, relay=None, file=None):
+    """The users file to manage.
+
+    ``file``, relay ``relay``'s, the one all configured relays share, or
+    the default one without relays.
+
+    Raises:
+        UsersError: ``relay`` is not configured, or the relays use
+            different files and none was chosen.
+    """
+    if file:
+        return Path(file).expanduser()
+    if relay is not None:
+        if relay not in config.relays:
+            raise users.UsersError(f"no configured relay named {relay!r}")
+        return config.relays[relay]["users_file"]
+    files = {settings["users_file"] for settings in config.relays.values()}
+    if len(files) > 1:
+        raise users.UsersError(
+            "the relays use different users files; choose one with "
+            "--relay NAME or --file PATH"
+        )
+    return files.pop() if files else relay_directory(Path.home()) / "users"
+
+
+def users_command(
+    config, action, name=None, file=None, *, relay=None, ask=None
+):
     """Add, remove or list users of the users file; return the status.
 
     ``add`` asks the password twice on the terminal, never in argv.
     """
-    path = Path(file).expanduser() if file else None
-    if path is None:
-        relays = list(config.relays.values())
-        path = (
-            relays[0]["users_file"]
-            if relays
-            else relay_directory(Path.home()) / "users"
-        )
     try:
+        path = users_file(config, relay, file)
         if action == "list":
             for user in users.load(path):
                 print(user)

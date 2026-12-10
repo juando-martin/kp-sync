@@ -948,20 +948,22 @@ class IntegrationProfileCheckTest(unittest.TestCase):
         self.actions = None  # udevmon could not list them
         self.assertTrue(self.check().ok)
 
-    def test_kp_access_db_path_must_be_this_profiles_staged_copy(self):
-        staged = self.run_directory / "staging/pass.kdbx"
-        self.kp_access("kp-sync --profile alpha access-op", staged)
-        check = self.check()
-        self.assertTrue(check.ok, check.message)
+    def test_kp_access_still_in_use_is_reported_with_the_migration(self):
+        self.kp_access("echo unrelated", "/x")
+        self.assertTrue(self.check().ok)
         self.kp_access(
             "kp-sync --profile alpha access-op",
-            "/run/user/1000/kp-sync/staging/pass.kdbx",
+            self.run_directory / "staging/pass.kdbx",
         )
         check = self.check()
         self.assertFalse(check.ok)
-        self.assertIn(f"stages the database at {staged}", check.message)
-        self.kp_access("kp-sync access-op", staged)
-        self.assertIn("without --profile", self.check().message)
+        self.assertIn("access-op command was removed", check.message)
+        self.assertIn("Migration from kp-access", check.message)
+        self.kp_access("echo unrelated", "/x")
+        self.config = replace(self.config, ignored_access_owners=True)
+        check = self.check()
+        self.assertFalse(check.ok)
+        self.assertIn("[access_owners] is ignored", check.message)
 
 
 class DoctorLineTest(unittest.TestCase):

@@ -78,6 +78,9 @@ def _take_lock(run_dir):
 
 
 def _check_access_owner(config, units):
+    # kp-access's glue is removed and upgrades refuse while its owner
+    # runs, but an installation by other means could leave one running
+    # (an older release's unit): both would share the access lifecycle.
     from kp_sync.services import ServiceError, unit_glob
 
     try:
@@ -88,8 +91,8 @@ def _check_access_owner(config, units):
     if active:
         raise RelayError(
             "a kp-access owner of this profile is running "
-            f"({', '.join(active)}); stop it first: both would share "
-            "the one access lifecycle"
+            f"({', '.join(active)}); stop it first (systemctl --user "
+            "stop UNIT): both would share the one access lifecycle"
         )
 
 

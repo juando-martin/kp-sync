@@ -503,6 +503,11 @@ class UpgradeTest(Base):
             marker.touch()
             self.refused("attachment is not finished")
             marker.unlink()
+        with self.subTest("kp-access owner"):
+            unit = "kp-sync-access-owner-profile-other-office.service"
+            self.system.app_units.append(unit)
+            self.refused("kp-access owner is running .*office")
+            self.system.app_units.remove(unit)
         with self.subTest("another profile"):
             other = up.ensure_run_dir("other")
             with file_lock(other / "daemon.lock", 0):
@@ -1606,6 +1611,15 @@ class PostInstallTest(Base):
         self.system.active.add("kp-sync@t.service")
         with self.daemon(lease):
             self.assertEqual(self.post_install(), 0)
+
+    def test_a_kp_access_owner_refuses(self):
+        # The release removed its access-op command (relay chapter).
+        self.system.app_units.append(
+            "kp-sync-access-owner-default-office.service"
+        )
+        with self.assertRaisesRegex(up.UpgradeError, "migrate to the relay"):
+            self.post_install()
+        self.assertEqual(self.system.ran("stop"), [])
 
     def test_a_live_session_refuses(self):
         for lasts in (3600, -1):  # its key may have expired

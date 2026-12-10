@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
 import json
-import io
 import os
 import tempfile
 import unittest
@@ -22,7 +21,6 @@ from kp_sync.access_ops import (
     mark_transit,
     validate_operation,
 )
-from kp_sync.access_op import run_access_op
 from kp_sync.config import ConfigError, load_config
 from kp_sync.daemon.leases import LeaseStore
 from kp_sync.daemon.protocol import ProtocolError, validate_request
@@ -229,94 +227,6 @@ class AccessOpsTest(unittest.TestCase):
         self.assertEqual(validate_request(restore)["command"], "restore")
         with self.assertRaises(ProtocolError):
             validate_request(restore | {"restore_mode": "unsafe"})
-
-    def test_access_cli_validates_paths_and_stages_put_bytes_out_of_band(self):
-        class Client:
-            directory = self.run_dir
-
-            def __init__(self):
-                self.requests = []
-
-            def request(self, command, **fields):
-                self.requests.append((command, fields))
-                return {"action": "access"}
-
-        client = Client()
-        payload = kdbx4_bytes(b"synthetic upload")
-        self.assertEqual(
-            run_access_op(
-                self.config,
-                environ={
-                    "OPERATION": "PUT",
-                    "DB_PATH": str(self.database),
-                    "FILE_PATH": "/vault/pass.kdbx",
-                    "IDENTIFIED_USER": "synthetic-user",
-                },
-                stdin=io.BytesIO(payload),
-                client=client,
-            ),
-            0,
-        )
-        command, fields = client.requests[0]
-        self.assertEqual(command, "access-op")
-        self.assertEqual(fields["db_path"], "/vault/pass.kdbx")
-        upload = self.staging / f".kp-sync-upload-{fields['upload_id']}"
-        self.assertEqual(upload.read_bytes(), payload)
-        discard_upload(self.config, self.run_dir, fields["upload_id"])
-
-        output = io.BytesIO()
-        self.assertEqual(
-            run_access_op(
-                self.config,
-                environ={
-                    "OPERATION": "GET",
-                    "DB_PATH": str(self.database),
-                    "FILE_PATH": "/vault/pass.kdbx",
-                },
-                stdout=output,
-                client=client,
-            ),
-            0,
-        )
-        self.assertEqual(output.getvalue(), self.database.read_bytes())
-        self.assertEqual(len(client.requests), 2)
-        with self.assertRaises(AccessOperationError):
-            run_access_op(
-                self.config,
-                environ={
-                    "OPERATION": "GET",
-                    "DB_PATH": str(self.database),
-                    "FILE_PATH": "/vault/other.kdbx",
-                },
-                client=client,
-            )
-        self.assertEqual(len(client.requests), 2)
-
-    def test_access_cli_rejects_owner_database_path_outside_profile_staging(
-        self,
-    ):
-        class Client:
-            directory = self.run_dir
-
-            def __init__(self):
-                self.requests = []
-
-            def request(self, command, **fields):
-                self.requests.append((command, fields))
-
-        client = Client()
-        with self.assertRaisesRegex(
-            AccessOperationError, "access staging database"
-        ):
-            run_access_op(
-                self.config,
-                environ={
-                    "OPERATION": "BEGIN",
-                    "DB_PATH": str(self.root / "other.kdbx"),
-                },
-                client=client,
-            )
-        self.assertEqual(client.requests, [])
 
     def test_access_lease_expiry_does_not_remove_staging(self):
         leases = LeaseStore(self.run_dir, clock=lambda: 100, access_ttl=10)

@@ -180,7 +180,7 @@ Rules:
   decision, so the daemon notifies and `kp-sync resolve` asks again; the
   next run re-evaluates it and clears it when the drive publishes or is
   absent. The sync result stays consistent: this warning does not block
-  launch, kp-access BEGIN or ejecting the drive. Drive replicas use more drive
+  launch, the relay's BEGIN or ejecting the drive. Drive replicas use more drive
   storage and local writes, not additional uploads to unchanged cloud
   history. Offline writes return to the cloud through normal reconciliation.
   Within a cloud store, previously downloaded `state.json` bytes (kept
@@ -247,7 +247,8 @@ Rules:
   clients that share history before publishing the first retirement marker.
   A retirement record is keyed by exact identity and stores its history
   generation, timestamp and host; it contains no database bytes and pins no
-  version. The reusable legacy `session:kp-access` identity is never
+  version. The reusable legacy `session:kp-access` identity (its name, from
+  kp-access, never changes; relay chapter) is never
   permanently retired by normal access cleanup: each new access lifecycle
   receives a unique `session:kp-access:<token>` identity. Its old fixed
   history record can be retired only through explicit exact-identity

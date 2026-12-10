@@ -17,7 +17,7 @@ import sys
 import uuid
 from contextlib import ExitStack
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Callable, Mapping
 
 from kp_sync.config import (
@@ -235,15 +235,16 @@ def integration_check(
     run_directory: Path,
     udevmon_actions: list[dict] | None = None,
 ) -> Check:
-    """Check that udevmon and kp-access call an existing profile.
+    """Check that udevmon calls an existing profile, and that kp-access
+    is no longer in use.
 
     Every ``kp-sync`` command in udevmon's actions (``udevmon_actions``,
-    from ``actions list --json``; None when they cannot be listed) and
-    in kp-access's ``[owner] file-op-cmd`` must select a profile or file
-    that exists (no ``--profile`` is only valid with ``config.toml``).
-    When the kp-access command selects this profile, its ``db-path``
-    must be this profile's staged copy. A missing kp-access file is
-    skipped; nothing is changed.
+    from ``actions list --json``; None when they cannot be listed) must
+    select a profile or file that exists (no ``--profile`` is only valid
+    with ``config.toml``). kp-access was replaced by the relay: an
+    ignored ``[access_owners]`` table, or a kp-access ``[owner]
+    file-op-cmd`` that runs ``kp-sync`` (whose ``access-op`` command is
+    gone), is reported with the migration. Nothing is changed.
     """
     profiles = home / ".config" / "kp-sync"
     calls: list[tuple[str, list[str]]] = []
@@ -255,25 +256,31 @@ def integration_check(
             calls.append(
                 (f"udevmon action {action.get('name')!r}{where}", run)
             )
+    migrate = (
+        "kp-access was replaced by the relay; see 'Migration from "
+        "kp-access' in examples/README.md"
+    )
+    if config.ignored_access_owners:
+        problems.append(f"[access_owners] is ignored: {migrate}")
     access = config_home / "kp-access" / "config.ini"
-    owner: dict[str, str] = {}
     if access.is_file():
         parser = configparser.ConfigParser()
+        command = None
         try:
             parser.read(access, encoding="utf-8")
+            if parser.has_section("owner"):
+                command = parser.get("owner", "file-op-cmd", fallback=None)
         except (OSError, configparser.Error) as exc:
             problems.append(f"cannot read {access}: {exc}")
-        if parser.has_section("owner"):
-            owner = {
-                key.replace("-", "_"): value
-                for key, value in parser.items("owner")
-            }
-        command = owner.get("file_op_cmd")
-        if command:
-            try:
-                calls.append(("kp-access file-op-cmd", shlex.split(command)))
-            except ValueError as exc:
-                problems.append(f"cannot parse kp-access file-op-cmd: {exc}")
+        try:
+            argv = shlex.split(command) if command else []
+        except ValueError:
+            argv = []
+        if _kp_sync_target(argv) is not None:
+            problems.append(
+                f"kp-access's file-op-cmd in {access} runs kp-sync, whose "
+                f"access-op command was removed: {migrate}"
+            )
     for label, argv in calls:
         target = _kp_sync_target(argv)
         if target is None:
@@ -289,32 +296,13 @@ def integration_check(
                 )
         elif not Path(value).expanduser().is_file():
             problems.append(f"{label} names a missing --config {value}")
-        if (
-            label == "kp-access file-op-cmd"
-            and (value if kind == "profile" else None) == config.profile
-            and isinstance(config.access.get("db_path"), str)
-            and owner.get("db_path")
-        ):
-            staging = Path(
-                config.access.get("staging_dir") or "staging"
-            ).expanduser()
-            if not staging.is_absolute():
-                staging = run_directory / staging
-            expected = staging / PurePosixPath(config.access["db_path"]).name
-            actual = Path(owner["db_path"]).expanduser()
-            if actual != expected:
-                problems.append(
-                    f"kp-access db-path is {actual}, but this profile "
-                    f"stages the database at {expected}"
-                )
     if problems:
         return Check("integrations", False, "; ".join(problems))
     return Check(
         "integrations",
         True,
         f"{sum(_kp_sync_target(argv) is not None for _, argv in calls)} "
-        "kp-sync call(s) in udevmon and kp-access select an existing "
-        "profile",
+        "kp-sync call(s) in udevmon select an existing profile",
     )
 
 

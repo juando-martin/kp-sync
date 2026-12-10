@@ -50,11 +50,11 @@ class SkeletonTest(unittest.TestCase):
             for args in (
                 ["service", "start", "daemon", "extra"],
                 ["service", "stop", "ssh-session"],
-                ["service", "restart", "access-owner", "office"],
+                ["service", "restart", "relay", "office"],
                 ["service", "enable", "ssh-session", "remote"],
-                ["service", "disable", "access-owner", "office"],
+                ["service", "disable", "relay", "office"],
                 ["service", "uninstall", "ssh-session", "remote"],
-                ["service", "install", "access-owner", "office"],
+                ["service", "install", "relay", "office"],
             ):
                 load.reset_mock()
                 with contextlib.redirect_stderr(io.StringIO()):
@@ -151,7 +151,6 @@ class SkeletonTest(unittest.TestCase):
                 "session",
                 "service",
                 "sftp-serve",
-                "access-op",
                 "relay",
                 "restore",
                 "history",
@@ -581,8 +580,10 @@ class SkeletonTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "config.toml"
             path.write_text(
+                'key_file = false\n[access]\ndb_path = "/v/p.kdbx"\n'
                 '[ssh_sessions.office]\ntarget = "host"\n'
-                '[access_owners.windows]\ncommand = ["kp-access-owner"]\n',
+                '[relays.windows]\nhost = "h"\nallowed_hosts = ["*"]\n'
+                "https_port = 0\nhttp_port = 8080\n",
                 encoding="utf-8",
             )
             parsed = SimpleNamespace(
@@ -591,7 +592,7 @@ class SkeletonTest(unittest.TestCase):
                 resource="ssh-session",
             )
             self.assertEqual(_service_name_completer("of", parsed), ["office"])
-            parsed.resource = "access-owner"
+            parsed.resource = "relay"
             self.assertEqual(
                 _service_name_completer("wi", parsed), ["windows"]
             )

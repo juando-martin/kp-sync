@@ -1,7 +1,8 @@
 # kp-sync
 
 `kp-sync` synchronizes one KeePass database across trusted copies such as a
-local hub, Google Drive, pendrives, remote `sshfs` sessions, and `kp-access`.
+local hub, Google Drive, pendrives, remote `sshfs` sessions, and a Windows
+KeePass through the relay.
 It uses a version history and verified merges rather than file modification
 times. KeePassXC should be started through `kp-sync run` so saves are
 observed and synchronized.
@@ -138,8 +139,8 @@ Daemon service controls support `start`, `stop`, `restart` and `status`.
 They manage installed default/profile units, verify startup through the
 control socket, and do not install units. Stop leaves socket/path/timer
 activation enabled, so a later trigger may start the daemon again.
-Existing `service start|stop|status ssh-session|access-owner NAME` commands
-are unchanged. Custom configuration paths without an installed profile
+`service start|stop|status ssh-session|relay NAME` manage named sessions
+and relays (below). Custom configuration paths without an installed profile
 mapping are rejected rather than controlling the wrong daemon.
 
 ```sh
@@ -196,8 +197,8 @@ usable until expiry/forget even if KeePassXC is subsequently locked.
 
 ## Named remote services
 
-Named SSH sessions and `kp-access-owner` processes can run independently of
-the terminal that starts them. Define them in the configuration:
+Named SSH sessions run independently of the terminal that starts them.
+Define them in the configuration:
 
 ```toml
 [sessions]
@@ -206,37 +207,59 @@ enabled = true
 [ssh_sessions.office]
 target = "user@remote-host:~/kp"
 mode = "rw"
-
-[access_owners.windows]
-command = ["/path/to/venv/bin/kp-access-owner", "--config", "/path/to/owner.toml"]
 ```
 
-Each `command` is an argument array and is run directly, without a shell.
-Use an absolute executable path when it is not available in the systemd user
-manager's `PATH`.
-Manage either service with the same interface. These commands open or close
-live remote access; do not use them as configuration-only checks.
+These commands open or close live remote access; do not use them as
+configuration-only checks.
 
 ```sh
 kp-sync service start ssh-session office
 kp-sync service status ssh-session office
 kp-sync service stop ssh-session office
-
-kp-sync service start access-owner windows
-kp-sync service status access-owner windows
-kp-sync service stop access-owner windows
 ```
 
 The SSH session mounts the staged database at its configured remote path and
 keeps its restricted SSH access and synchronization lease until stopped.
 Stopping it revokes the session key, performs the post-sync, and removes
-staging only when synchronization completes safely. The owner process runs
-in its own transient systemd user service. Both services survive terminal
-closure, but are not configured to survive user logout or reboot. Logs go to
-the systemd user journal; use the unit name printed by `start` with
-`journalctl --user -u UNIT`. For access-owner services, the child must stay
-in the foreground and its stdout/stderr are discarded; only kp-sync
-lifecycle messages and errors are logged.
+staging only when synchronization completes safely. The service survives
+terminal closure, but is not configured to survive user logout or reboot.
+Logs go to the systemd user journal; use the unit name printed by `start`
+with `journalctl --user -u UNIT`.
+
+## Windows access through the relay
+
+The relay serves the database to a Windows KeePass ("Open URL") over
+HTTPS and the key file through a file share on an intermediary host that
+the laptop reaches by SSH. Nothing is installed on the intermediary
+(it needs `python3` 3.7 or newer); TLS ends on the laptop. It replaces
+the kp-access package; see "Migration from kp-access" in
+[examples/README.md](examples/README.md). The design is in
+[design/relay.md](design/relay.md).
+
+```toml
+[access]
+db_path = "/vault/pass.kdbx"   # the path Windows opens
+
+[relays.office]
+host = "me@intermediary"
+allowed_hosts = ["10.0.0.0/8"]
+key_dir = "/srv/share/keys"    # the share Windows reads the key file from
+key_name = "pass.keyx"
+```
+
+```sh
+kp-sync relay cert office --hostname intermediary.example  # or copy one
+kp-sync relay users add alice   # asks the password; needed to save
+kp-sync relay check office      # contacts the intermediary
+kp-sync service start relay office
+kp-sync service stop relay office
+```
+
+Windows opens `https://intermediary.example:8443/vault/pass.kdbx`. A
+request without credentials is approved on the laptop's desktop (or
+refused with `anonymous_get = "deny"`); saving needs a user from the
+users file (`~/.config/kp-sync/relay/users`). Plain HTTP is off unless
+`http_port` is set, and never accepts credentials.
 
 ## Upgrading
 

@@ -643,7 +643,7 @@ on the existing hub. Without a hub, the launch waits for the first
 download regardless.
 .TP
 .BR access_lease_ttl " (integer, default 3600)"
-Seconds a kp-access lease (BEGIN..END) keeps the daemon running without any
+Seconds a relay's access lease (BEGIN..END) keeps the daemon running without any
 operation. Expiry only lets the daemon exit; the staged copy stays until
 END and the next operation takes the lease again.
 .TP
@@ -863,53 +863,31 @@ The session runs in a transient systemd user service, survives closing the
 terminal, and holds the SSH access and synchronization lease until it is
 stopped. It does not survive logout or reboot unless the systemd user
 manager lingers. Logs are in the user journal.
-.SH KP-ACCESS
+.SH WINDOWS ACCESS
 .SS [access]
-Settings for
-.B kp-sync access-op
-as the
-.B \-\-file\-op\-cmd
-of
-.BR kp-access .
+The staged copy that a relay serves (see
+.BR [relays.NAME] ).
 .TP
 .BR db_path " (string)"
-The database path as kp-access shows it to clients (its
-.BR \-\-path\-name ),
-for example
-.BR /kp/pass.kdbx .
+The database path that Windows KeePass opens, for example
+.BR /vault/pass.kdbx .
 Must be a normalized absolute path. A directory component is preferred
-because it narrows the operations the server allows; a root-level path
-such as
+because it narrows the file operations allowed; a root-level path such as
 .B /pass.kdbx
-also works. Required for
-.BR access-op .
+also works. Required with
+.BR [relays] .
 .TP
 .BR staging_dir " (string, default \(dqstaging\(dq)"
-Directory holding the copy staged for kp-access. A relative path is
-relative to the profile's runtime directory; an absolute path must still
-be inside it and must not contain symbolic links.
+Directory holding the staged copy. A relative path is relative to the
+profile's runtime directory; an absolute path must still be inside it and
+must not contain symbolic links.
 .SS [access_owners.NAME]
-A named
-.B kp-access-owner
-process managed with
-.BR "kp-sync service start|stop|status access-owner NAME" .
-.TP
-.BR command " (array of strings, required)"
-Program and arguments, run directly without a shell inside a transient
-systemd user service. It must stay in the foreground. Its standard output
-and error are discarded; kp-sync lifecycle messages and errors go to the
-user journal. Use an absolute executable path if the program is not in the
-systemd user manager's
-.BR PATH .
-.PP
-.nf
-[access_owners.windows]
-command = ["/path/to/venv/bin/kp-access-owner", "\-\-config", "/path/to/owner.toml"]
-.fi
-.PP
-The owner must still be configured to use
-.B kp-sync access-op
-as its file-operation hook when synchronization integration is desired.
+Obsolete: kp-access was replaced by the relay. In this release the table
+is ignored with a warning (and reported by
+.BR "kp-sync doctor" );
+the next release rejects it. Migrate it to
+.B [relays.NAME]
+(see "Migration from kp-access" in the examples' README).
 .SS [relays.NAME]
 A relay to a Windows KeePass through an intermediary host, managed with
 .BR "kp-sync service start|stop|status relay NAME" .

@@ -16,7 +16,7 @@ Paths do not expand environment variables: replace `1000` in
 | [configs/dropbox.toml](configs/dropbox.toml) | Dropbox as the cloud, and how listed hashes affect downloads |
 | [configs/pendrives-only.toml](configs/pendrives-only.toml) | no cloud: runtime pendrives with history, drive directory and aliases |
 | [configs/persistent-hub-folders.toml](configs/persistent-hub-folders.toml) | hub on an encrypted disk; folder copies that are shared, sometimes mounted or read-only |
-| [configs/everything.toml](configs/everything.toml) | every section: two clouds, pendrives, a `command` endpoint, sessions, kp-access, credentials, UI, merge and daemon settings, a custom app |
+| [configs/everything.toml](configs/everything.toml) | every section: two clouds, pendrives, a `command` endpoint, sessions, a relay, credentials, UI, merge and daemon settings, a custom app |
 | [main-laptop.toml](main-laptop.toml) | the main-laptop layout (nested `kp/` folders, cloud and pendrives) |
 | [second-laptop.toml](second-laptop.toml) | a second laptop with a persistent hub and attach-only pendrives |
 
@@ -163,6 +163,38 @@ release tool, `PY -m pip install kp-sync==X.Y.Z` followed by
 `kp-sync --profile HOST post-install` has the same effect, without the
 tests and checks. Rolling back is the same procedure with
 the previous version.
+
+## Migration from kp-access
+
+The release that ships the relay removes kp-sync's kp-access glue: the
+`access-op` command and the `access-owner` service. Its `upgrade` and
+`post-install` refuse while an `access-owner` unit runs, and for one
+release an `[access_owners]` table is ignored with a warning (`doctor`
+reports it, and a kp-access `file-op-cmd` that still runs kp-sync).
+
+1. With the old release, stop the owner:
+   `kp-sync --profile HOST service stop access-owner NAME`.
+2. Upgrade as above.
+3. Copy kp-access's certificate and key, so Windows keeps trusting the
+   same certificate, and its `users.ini` (the same format) into
+   `~/.config/kp-sync/relay/` (directory 0700, files 0600): as
+   `NAME.crt`, `NAME.key` and `users`, or set `tls_cert`, `tls_key` and
+   `users_file`.
+4. Replace `[access_owners.NAME]` with `[relays.NAME]`, translating
+   kp-access's options (owner or `--remote-` forms): `--server-host` →
+   `host`, `--https-bind`/`--http-bind` → `listen_address`,
+   `--https-port` → `https_port`, `--http-port` → `http_port`,
+   `--allowed-hosts` → `allowed_hosts`, `--key-dest-dir` → `key_dir`,
+   `--key-name` → `key_name`, `--key-wait-secs` → `key_wait`,
+   `--approve-timeout-secs` → `approve_timeout`,
+   `--reapprove-window-secs` → `reapprove_window`,
+   `--challenge-basic-auth` → `challenge_basic_auth`,
+   `--max-put-body-bytes` → `max_put_bytes`, `--remote-python` →
+   `remote_python`. `--path-name` stays `[access].db_path`.
+5. `kp-sync --profile HOST relay check NAME` (contacts the
+   intermediary), then `kp-sync --profile HOST service start relay NAME`;
+   open the database from Windows as before.
+6. Uninstall kp-access from the intermediary and the laptop.
 
 ## Starting a new database or adopting an existing one
 
