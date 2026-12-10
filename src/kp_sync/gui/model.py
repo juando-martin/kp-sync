@@ -311,7 +311,7 @@ LEASE_TEXT = {
     "drive": "drive",
     "session": "session",
     "client": "client",
-    "access": "kp-access",
+    "access": "relay",
     "pending": "pending decision",
 }
 

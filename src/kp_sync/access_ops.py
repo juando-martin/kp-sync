@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
-"""Validate and apply kp-access operations on the staged database."""
+"""Validate and apply the relay's operations on the staged copy."""
 
 import json
 import os
@@ -10,16 +10,24 @@ import shutil
 import stat
 from pathlib import Path, PurePosixPath
 
+from kp_sync.access_names import (
+    ACCESS_IDENTITY,
+    ACCESS_IDENTITY_PATTERN,
+    ACCESS_IDENTITY_PREFIX,
+    ACCESS_LEASE,
+    ACCESS_LOCK_FILE,
+    LIFECYCLE_FILE,
+    TRANSIT_FILE,
+)
 from kp_sync.backups import backup_file
 from kp_sync.endpoints.base import EndpointFingerprint
 from kp_sync.kdbx import KdbxError, inspect_kdbx
 from kp_sync.lock import file_lock
 from kp_sync.paths import atomic_write, ensure_private_directory
 
-ACCESS_IDENTITY = "session:kp-access"
-ACCESS_IDENTITY_PREFIX = "session:kp-access:"
-ACCESS_LEASE = "access:kp-access"
 ACCESS_TTL_SECONDS = 60
+#: How status and the window name the access copy (not persisted).
+ACCESS_DISPLAY_NAME = "relay"
 _UPLOAD_ID = re.compile(r"[0-9a-f]{32}\Z")
 _OPERATIONS = {"GET", "PUT", "DELETE", "MOVE", "BEGIN", "END"}
 
@@ -96,7 +104,7 @@ def access_identity(
 ) -> str | None:
     """Return this lifecycle's unique history identity."""
     run_dir = Path(run_directory)
-    path = run_dir / "access-lifecycle.json"
+    path = run_dir / LIFECYCLE_FILE
     if os.path.lexists(path):
         try:
             metadata = path.lstat()
@@ -110,9 +118,9 @@ def access_identity(
                 )
             payload = json.loads(path.read_text(encoding="utf-8"))
             identity = payload["identity"]
-            if not isinstance(identity, str) or not re.fullmatch(
-                r"session:kp-access:[0-9a-f]{32}", identity
-            ):
+            if not isinstance(
+                identity, str
+            ) or not ACCESS_IDENTITY_PATTERN.fullmatch(identity):
                 raise AccessOperationError(
                     "access lifecycle metadata is invalid"
                 )
@@ -199,7 +207,7 @@ def validate_operation(
     BEGIN and END accept no paths; GET accepts only the database path.
     """
     if operation not in _OPERATIONS:
-        raise AccessOperationError("unsupported kp-access operation")
+        raise AccessOperationError("unsupported access operation")
     if operation in {"BEGIN", "END"}:
         if file_path or destination:
             raise AccessOperationError(
@@ -232,7 +240,7 @@ def validate_operation(
 def create_upload(config, run_directory, payload: bytes) -> str:
     """Write a private, fsynced upload and return its ID."""
     with file_lock(
-        Path(run_directory) / "access-op.lock",
+        Path(run_directory) / ACCESS_LOCK_FILE,
         config.sync["lock_timeout"],
     ):
         return _create_upload(config, run_directory, payload)
@@ -321,7 +329,7 @@ def apply_file_operation(
 
 def transit_path(run_directory: str | os.PathLike[str]) -> Path:
     """Return the runtime marker path for an incomplete remote save."""
-    return Path(run_directory) / "access-in-transit.json"
+    return Path(run_directory) / TRANSIT_FILE
 
 
 def mark_transit(run_directory, *, now: float) -> None:
@@ -373,7 +381,7 @@ def in_transit(run_directory, *, now: float) -> bool:
     if now - payload["since"] < ACCESS_TTL_SECONDS:
         return True
     error_message = (
-        "kp-access database upload did not complete within one minute; "
+        "relay database upload did not complete within one minute; "
         "the staged copy is treated as missing"
     )
     from kp_sync.log import error
@@ -391,10 +399,10 @@ def _virtual_path(value: str) -> PurePosixPath:
         or "\\" in value
         or "//" in value
     ):
-        raise AccessOperationError("invalid kp-access file path")
+        raise AccessOperationError("invalid access file path")
     path = PurePosixPath(value)
     if any(part in {"", ".", ".."} for part in path.parts[1:]):
-        raise AccessOperationError("invalid kp-access file path")
+        raise AccessOperationError("invalid access file path")
     return path
 
 

@@ -458,7 +458,11 @@ join this list as one line and wait their turn.
       daemon requests checked against the bridge's recorded fields;
       `relay users --relay NAME`.
     - P7 rename the access core's code names only; the persisted and
-      wire names stay.
+      wire names stay. Done 2026-12-10 on the branch: those names in
+      `access_names.py`, pinned by a test; wording and the status/GUI
+      label say "relay"; debug-line forwarding renamed ("forward"); the
+      modules keep their names (relay chapter, "Decisions"). Left for
+      the release: one GET and one save on `kp-test`.
 26. **Databases without a key file, or with a new one.** Done
     2026-12-08 (`key_file = false`, `setup --no-key-file`,
     `kp_sync/keyfile.py`, wizards' key file field; password-only rerun

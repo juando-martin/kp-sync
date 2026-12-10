@@ -38,8 +38,13 @@ Owner decisions of 2026-12-03 and 2026-12-09.
   deleted. It reuses the access core unchanged through the daemon
   protocol, with one backward-compatible addition: `DaemonRefused`, a
   `ClientError` subclass in `daemon/client.py` for the daemon's error
-  reply. After the glue is gone the core's **code** names are renamed;
-  the strings of "Names that never change" keep their values for good.
+  reply. With the glue gone, the core's **code** and wording no longer
+  say kp-access (P7): the strings of "Names that never change" keep their
+  values for good, each defined once in `access_names.py` (a test pins
+  them). The modules keep their names (`access_ops.py`,
+  `endpoints/access.py`), which match the `[access]` table and the
+  `access-op` request; the daemon's debug-line forwarding is "forward",
+  so "relay" names only this feature.
 - **Names**: service resource `relay`, configuration table
   `[relays.NAME]`, package `kp_sync.relay`, commands `kp-sync relay …`
   and the hidden `relay-serve`.
@@ -337,7 +342,8 @@ terminal, which would block a `relay-serve` started by hand).
 ### Names that never change
 
 Persisted, shared between machines or on the wire, read by older
-releases and running daemons: they keep their values for good.
+releases and running daemons: they keep their values for good, defined
+in `kp_sync/access_names.py`.
 - copy and retirement identities `session:kp-access` and
   `session:kp-access:<32 hex>`;
 - in `leases.json` the lease kind `access` and name `access:kp-access`;

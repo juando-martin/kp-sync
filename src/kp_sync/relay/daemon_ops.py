@@ -9,6 +9,7 @@ chapter).
 
 from pathlib import Path
 
+from kp_sync.access_names import ACCESS_REQUEST
 from kp_sync.access_ops import (
     AccessOperationError,
     create_upload,
@@ -79,7 +80,9 @@ def perform(
         upload_id = create_upload(config, run_directory, payload)
         fields["upload_id"] = upload_id
     try:
-        client.request("access-op", wait=True, ui=request_ui(config), **fields)
+        client.request(
+            ACCESS_REQUEST, wait=True, ui=request_ui(config), **fields
+        )
     except BaseException:
         if upload_id is not None:
             discard_upload(config, run_directory, upload_id)

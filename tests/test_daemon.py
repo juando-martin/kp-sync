@@ -945,11 +945,11 @@ class DaemonTest(unittest.TestCase):
             log.debug("inside the shared run")
             return {"action": "synced"}
 
-        relayed = []
+        forwarded = []
         with patch.object(controller, "sync", side_effect=sync):
             first = controller.queue_sync({"command": "sync"})
             started.wait(5)
-            token = log.set_requests([log.RequestDebug(3, relayed.append)])
+            token = log.set_requests([log.RequestDebug(3, forwarded.append)])
             try:
                 joined = controller.queue_sync({"command": "sync"})
             finally:
@@ -958,14 +958,16 @@ class DaemonTest(unittest.TestCase):
             go.set()
             self.assertEqual(first.result(5), {"action": "synced"})
         self.assertEqual(
-            relayed,
+            forwarded,
             [
                 "DEBUG: sync request joined the already queued run",
                 "DEBUG: inside the shared run",
             ],
         )
 
-    def test_client_prints_relayed_lines_and_falls_back_for_old_daemons(self):
+    def test_client_prints_forwarded_lines_and_falls_back_for_old_daemons(
+        self,
+    ):
         from kp_sync import log
         from kp_sync.daemon.client import Client
 
@@ -1015,7 +1017,7 @@ class DaemonTest(unittest.TestCase):
                         "sync",
                         ui="none",
                         debug=True,
-                        relay=captured.append,
+                        forward=captured.append,
                     ),
                     {"action": "unchanged"},
                 )

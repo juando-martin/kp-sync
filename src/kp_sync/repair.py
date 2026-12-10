@@ -10,6 +10,7 @@ whose base exists nowhere, then publishes through the normal mechanism.
 import tempfile
 from pathlib import Path
 
+from kp_sync.access_names import ACCESS_LOCK_FILE
 from kp_sync.baseline import BaselineManager
 from kp_sync.endpoints.base import EndpointFingerprint, EndpointUnavailable
 from kp_sync.endpoints.file import FileEndpoint
@@ -103,7 +104,7 @@ def repair_history(config, *, apply=False, writers_paused=False, engine=None):
         "stores": {},
     }
     with (
-        file_lock(runtime / "access-op.lock", config.sync["lock_timeout"]),
+        file_lock(runtime / ACCESS_LOCK_FILE, config.sync["lock_timeout"]),
         file_lock(runtime / "lock", config.sync["lock_timeout"]),
     ):
         with tempfile.TemporaryDirectory(

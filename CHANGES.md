@@ -32,6 +32,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 - `upgrade` and `post-install` refuse while a kp-access owner unit runs
   (stop it with the previous release first), and while a relay runs.
+- `status`, the window and messages call the staged Windows copy and its
+  lease "relay" instead of "kp-access"; the identities stored in shared
+  history keep their names, so existing records still match.
 
 ## 0.13.0 (2026-12-08)
 

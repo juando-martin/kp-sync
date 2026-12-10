@@ -940,7 +940,7 @@ def daemon_service(config, action: str, *, runner=subprocess.run) -> Outcome:
 
 
 def debug_sync(config, run_directory, *, client=None) -> dict:
-    """Run one daemon sync with its relayed DEBUG lines captured."""
+    """Run one daemon sync with its forwarded DEBUG lines captured."""
     from kp_sync.daemon.client import Client
 
     lines: list[str] = []
@@ -950,7 +950,7 @@ def debug_sync(config, run_directory, *, client=None) -> dict:
         wait=True,
         ui="gui",
         debug=True,
-        relay=lines.append,
+        forward=lines.append,
     )
     return {"result": result, "lines": lines}
 

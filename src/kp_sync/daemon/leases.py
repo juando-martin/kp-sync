@@ -8,6 +8,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from kp_sync.access_names import ACCESS_LEASE_KIND
 from kp_sync.paths import atomic_write
 from kp_sync.pending import _read_private_json
 
@@ -70,7 +71,7 @@ class LeaseStore:
                 lease = Lease(**row)
                 self._validate(lease)
                 if (
-                    lease.kind not in {"drive", "access"}
+                    lease.kind not in {"drive", ACCESS_LEASE_KIND}
                     or lease.owner is not None
                 ):
                     raise ValueError(
@@ -86,7 +87,14 @@ class LeaseStore:
             or not lease.name
             or len(lease.name) > 4096
             or lease.kind
-            not in {"drive", "access", "app", "session", "client", "pending"}
+            not in {
+                "drive",
+                ACCESS_LEASE_KIND,
+                "app",
+                "session",
+                "client",
+                "pending",
+            }
             or (lease.owner is not None and not isinstance(lease.owner, str))
             or (
                 lease.expires is not None
@@ -116,7 +124,11 @@ class LeaseStore:
             name,
             kind,
             owner,
-            self.clock() + self.access_ttl if kind == "access" else None,
+            (
+                self.clock() + self.access_ttl
+                if kind == ACCESS_LEASE_KIND
+                else None
+            ),
         )
         self._validate(lease)
         old = self.leases.get(name)
@@ -192,7 +204,8 @@ class LeaseStore:
         rows = [
             asdict(lease)
             for lease in self.leases.values()
-            if lease.kind in {"drive", "access"} and lease.owner is None
+            if lease.kind in {"drive", ACCESS_LEASE_KIND}
+            and lease.owner is None
         ]
         atomic_write(
             self.path, json.dumps({"version": 1, "leases": rows}) + "\n"

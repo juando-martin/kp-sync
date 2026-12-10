@@ -13,6 +13,11 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from kp_sync.access_names import (
+    ACCESS_IDENTITY,
+    ACCESS_IDENTITY_PATTERN,
+    ACCESS_OWNER_ID,
+)
 from kp_sync.paths import atomic_write, ensure_private_directory
 
 SESSION_ID = re.compile(r"[0-9a-f]{8}\Z")
@@ -307,9 +312,10 @@ class SessionStore:
 
     @staticmethod
     def _validate_retirement_pair(identity: str, owner_id: str) -> None:
-        if owner_id == "access":
-            if identity != "session:kp-access" and not re.fullmatch(
-                r"session:kp-access:[0-9a-f]{32}", identity
+        if owner_id == ACCESS_OWNER_ID:
+            if (
+                identity != ACCESS_IDENTITY
+                and not ACCESS_IDENTITY_PATTERN.fullmatch(identity)
             ):
                 raise SessionError("invalid access retirement identity")
             return

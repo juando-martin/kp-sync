@@ -179,7 +179,9 @@ architecture chapter).
 - **Access and restore boundary**: `access_ops.py` owns staging
   validation and upload operations, `endpoints/access.py` exposes the
   staged copy, and the daemon owns BEGIN/END leases and sync scheduling
-  (the `access-op` request). `[access].db_path` and operation paths are
+  (the `access-op` request). Persisted and wire names (still saying
+  `kp-access` or `access`) are defined once in `access_names.py` and never
+  change. `[access].db_path` and operation paths are
   virtual HTTP paths; the staged file lives under the profile's runtime
   directory. Restore orchestration lives in `engine.py` and selective
   recovery in `merge.py`; `history_command.py` loads retained baseline

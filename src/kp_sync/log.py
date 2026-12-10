@@ -32,35 +32,36 @@ _debug = False
 DEBUG_VARIABLE = "KP_SYNC_DEBUG"
 """Environment variable that enables debug messages when set."""
 
-RELAY_LIMIT = 16384
-"""Longest debug line relayed to a client, in characters."""
+FORWARD_LIMIT = 16384
+"""Longest debug line forwarded to a client, in characters."""
 
 
 class RequestDebug:
     """A daemon request whose ``DEBUG:`` lines are wanted.
 
-    Lines go to the journal tagged ``[rN]`` and, with ``relay``, to the
-    waiting client. ``close`` stops relaying before the reply is sent.
+    Lines go to the journal tagged ``[rN]`` and, with ``forward``, to
+    the waiting client. ``close`` stops forwarding before the reply is
+    sent.
     """
 
-    def __init__(self, number: int, relay=None):
+    def __init__(self, number: int, forward=None):
         self.number = number
-        self._relay = relay
+        self._forward = forward
         self._lock = threading.Lock()
         self.closed = False
 
     def send(self, line: str) -> None:
-        """Relay one line; a client that has gone stops relaying."""
+        """Forward one line; a client that has gone stops forwarding."""
         with self._lock:
-            if self.closed or self._relay is None:
+            if self.closed or self._forward is None:
                 return
             try:
-                self._relay(line[:RELAY_LIMIT])
+                self._forward(line[:FORWARD_LIMIT])
             except Exception:
-                self._relay = None
+                self._forward = None
 
     def close(self) -> None:
-        """Stop relaying (the request's reply is about to be sent)."""
+        """Stop forwarding (the request's reply is about to be sent)."""
         with self._lock:
             self.closed = True
 
@@ -232,7 +233,7 @@ def debug(message: str, *, stream: TextIO | None = None) -> None:
     """Write a DEBUG message when debugging is enabled.
 
     In the daemon, a message written for debugged requests is tagged
-    with their numbers and relayed to their waiting clients.
+    with their numbers and forwarded to their waiting clients.
     """
     active = _active()
     if not (_debug or active):
@@ -243,8 +244,8 @@ def debug(message: str, *, stream: TextIO | None = None) -> None:
         request.send(f"DEBUG: {message}")
 
 
-def relayed(line: str) -> None:
-    """Write a debug line the daemon relayed to this client."""
+def forwarded(line: str) -> None:
+    """Write a debug line the daemon forwarded to this client."""
     _write(line, None)
 
 

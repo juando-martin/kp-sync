@@ -8,6 +8,8 @@ import socket
 import struct
 import threading
 
+from kp_sync.access_names import ACCESS_REQUEST
+
 VERSION = 1
 MAX_MESSAGE = 1024 * 1024
 COMMANDS = {
@@ -22,7 +24,7 @@ COMMANDS = {
     "up",
     "down",
     "eject",
-    "access-op",
+    ACCESS_REQUEST,
     "restore",
     "subscribe",
 }
@@ -198,13 +200,13 @@ def validate_request(message: dict) -> dict:
         "interactive": {"run", "up"},
         "name": {"lease", "release"},
         "kind": {"lease", "release"},
-        "operation": {"access-op"},
-        "file_path": {"access-op"},
-        "destination": {"access-op"},
-        "db_path": {"access-op"},
-        "peer_address": {"access-op"},
-        "identified_user": {"access-op"},
-        "upload_id": {"access-op"},
+        "operation": {ACCESS_REQUEST},
+        "file_path": {ACCESS_REQUEST},
+        "destination": {ACCESS_REQUEST},
+        "db_path": {ACCESS_REQUEST},
+        "peer_address": {ACCESS_REQUEST},
+        "identified_user": {ACCESS_REQUEST},
+        "upload_id": {ACCESS_REQUEST},
         "source_kind": {"restore"},
         "source_value": {"restore"},
         "restore_mode": {"restore"},
@@ -265,7 +267,7 @@ def validate_request(message: dict) -> dict:
         )
     ):
         raise ProtocolError("invalid application arguments")
-    if command == "access-op":
+    if command == ACCESS_REQUEST:
         if message.get("operation") not in {
             "GET",
             "PUT",

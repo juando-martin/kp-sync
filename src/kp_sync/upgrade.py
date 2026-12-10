@@ -34,6 +34,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import kp_sync
+from kp_sync.access_names import ACCESS_LOCK_FILE
 from kp_sync.config import Config
 from kp_sync.daemon.apps import app_specs, scan_processes
 from kp_sync.daemon.client import Client, ClientError
@@ -419,7 +420,7 @@ def use_refusals(
         "app": " (quit the application)",
         "drive": " (unplug the key drive)",
         "session": " (end or recover the session)",
-        "access": " (end the remote access)",
+        "access": " (stop the relay)",
     }
     reasons = [
         f"in use: {name}{hints.get(kind, '')}"
@@ -951,7 +952,7 @@ def _locks(config, directory: Path, others):
         try:
             for path, limit in (
                 (directory / "daemon.lock", DAEMON_LOCK_TIMEOUT),
-                (directory / "access-op.lock", timeout),
+                (directory / ACCESS_LOCK_FILE, timeout),
                 (directory / "lock", timeout),
                 *(
                     (ensure_run_dir(profile) / name, DAEMON_LOCK_TIMEOUT)

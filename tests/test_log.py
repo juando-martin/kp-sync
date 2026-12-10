@@ -123,18 +123,18 @@ class CliLoggingTest(unittest.TestCase):
         self.assertTrue(self.configured(["daemon", "--debug"], True)["debug"])
         self.assertFalse(self.configured(["sync"], True)["debug"])
 
-    def test_request_debug_is_tagged_relayed_and_stays_in_context(self):
+    def test_request_debug_is_tagged_forwarded_and_stays_in_context(self):
         import concurrent.futures
 
         log.configure(environ={})
-        relayed = []
-        request = log.RequestDebug(7, relayed.append)
+        forwarded = []
+        request = log.RequestDebug(7, forwarded.append)
         token = log.set_requests([request])
         try:
             self.assertTrue(log.debug_enabled())
             output = _capture(log.debug, "decided")
             self.assertEqual(output, "DEBUG: [r7] decided\n")
-            self.assertEqual(relayed, ["DEBUG: decided"])
+            self.assertEqual(forwarded, ["DEBUG: decided"])
             with concurrent.futures.ThreadPoolExecutor(1) as pool:
                 # A plain submit starts from an empty context ...
                 self.assertFalse(pool.submit(log.debug_enabled).result())
@@ -143,12 +143,12 @@ class CliLoggingTest(unittest.TestCase):
                     pool.submit(log.carried(log.debug_enabled)).result()
                 )
                 pool.submit(log.carried(log.debug), "in a thread").result()
-            self.assertEqual(relayed[-1], "DEBUG: in a thread")
+            self.assertEqual(forwarded[-1], "DEBUG: in a thread")
             request.close()
             self.assertEqual(_capture(log.debug, "after the reply"), "")
             # Nothing reaches the client once its reply is sent.
             request.send("DEBUG: late")
-            self.assertEqual(len(relayed), 2)
+            self.assertEqual(len(forwarded), 2)
         finally:
             log.reset_requests(token)
         self.assertFalse(log.debug_enabled())
@@ -166,7 +166,7 @@ class CliLoggingTest(unittest.TestCase):
             go.wait(5)
             log.debug("inside the run")
 
-        relayed = []
+        forwarded = []
 
         def gone(line):
             raise BrokenPipeError
@@ -174,17 +174,17 @@ class CliLoggingTest(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(1) as pool:
             future = pool.submit(log.run_for, listeners, run)
             started.wait(5)
-            listeners.append(log.RequestDebug(1, relayed.append))
+            listeners.append(log.RequestDebug(1, forwarded.append))
             listeners.append(log.RequestDebug(2, gone))
             with contextlib.redirect_stderr(io.StringIO()) as stderr:
                 go.set()
                 future.result(5)
-        self.assertEqual(relayed, ["DEBUG: inside the run"])
+        self.assertEqual(forwarded, ["DEBUG: inside the run"])
         self.assertIn("DEBUG: [r1][r2] inside the run", stderr.getvalue())
-        # A client that went away stops being relayed to, silently.
+        # A client that went away stops being forwarded to, silently.
         listeners[1].send("again")
         listeners[0].send("long" * 10000)
-        self.assertEqual(len(relayed[-1]), log.RELAY_LIMIT)
+        self.assertEqual(len(forwarded[-1]), log.FORWARD_LIMIT)
 
     def test_main_restores_settings_and_nested_commands_keep_them(self):
         log.configure(interactive=False, environ={})

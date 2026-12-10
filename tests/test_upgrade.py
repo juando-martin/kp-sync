@@ -816,7 +816,7 @@ class UpgradeTest(Base):
 
     def test_an_expired_lease_does_not_refuse(self):
         self.write_lease("access:a", "access", time.time() + 60)
-        self.refused("end the remote access")
+        self.refused("stop the relay")
         self.write_lease("access:a", "access", time.time() - 1)
         self.assertEqual(self.upgrade(), 0)
 

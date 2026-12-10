@@ -7,6 +7,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from kp_sync.access_names import ACCESS_LOCK_FILE
 from kp_sync.baseline import BaselineManager
 from kp_sync.endpoints.base import EndpointUnavailable
 from kp_sync.lock import file_lock
@@ -78,7 +79,7 @@ def cleanup(
         selected = []
     report = {"apply": apply, "stores": {}, "errors": []}
     with (
-        file_lock(runtime / "access-op.lock", config.sync["lock_timeout"]),
+        file_lock(runtime / ACCESS_LOCK_FILE, config.sync["lock_timeout"]),
         file_lock(runtime / "lock", config.sync["lock_timeout"]),
     ):
         with tempfile.TemporaryDirectory(

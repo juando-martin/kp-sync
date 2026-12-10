@@ -464,5 +464,63 @@ def _write_version_state(run_dir, old_data, current_data):
     return old_sha
 
 
+class AccessNamesTest(unittest.TestCase):
+    def test_names_that_never_change_keep_their_values(self):
+        # Persisted or on the wire, read by older releases and running
+        # daemons ("Names that never change", relay chapter): only the
+        # Python names may change.
+        from kp_sync import access_names as names
+
+        self.assertEqual(
+            {
+                key: getattr(names, key)
+                for key in (
+                    "ACCESS_IDENTITY",
+                    "ACCESS_IDENTITY_PREFIX",
+                    "ACCESS_LEASE",
+                    "ACCESS_LEASE_KIND",
+                    "ACCESS_OWNER_ID",
+                    "LIFECYCLE_FILE",
+                    "TRANSIT_FILE",
+                    "ACCESS_LOCK_FILE",
+                    "ACCESS_REQUEST",
+                )
+            },
+            {
+                "ACCESS_IDENTITY": "session:kp-access",
+                "ACCESS_IDENTITY_PREFIX": "session:kp-access:",
+                "ACCESS_LEASE": "access:kp-access",
+                "ACCESS_LEASE_KIND": "access",
+                "ACCESS_OWNER_ID": "access",
+                "LIFECYCLE_FILE": "access-lifecycle.json",
+                "TRANSIT_FILE": "access-in-transit.json",
+                "ACCESS_LOCK_FILE": "access-op.lock",
+                "ACCESS_REQUEST": "access-op",
+            },
+        )
+        self.assertEqual(
+            names.ACCESS_IDENTITY_PATTERN.pattern,
+            r"session:kp-access:[0-9a-f]{32}",
+        )
+        self.assertEqual(
+            [
+                names.access_result(operation)
+                for operation in ("BEGIN", "GET", "PUT", "DELETE", "MOVE")
+                + ("END",)
+            ],
+            [
+                "access-begin",
+                "access-get",
+                "access-put",
+                "access-delete",
+                "access-move",
+                "access-end",
+            ],
+        )
+        from kp_sync.daemon.protocol import VERSION
+
+        self.assertEqual(VERSION, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

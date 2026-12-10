@@ -19,9 +19,18 @@ import time
 import uuid
 from pathlib import Path
 
-from kp_sync.access_ops import (
+from kp_sync.access_names import (
     ACCESS_IDENTITY,
     ACCESS_LEASE,
+    ACCESS_LEASE_KIND,
+    ACCESS_LOCK_FILE,
+    ACCESS_OWNER_ID,
+    ACCESS_REQUEST,
+    LIFECYCLE_FILE,
+    access_result,
+)
+from kp_sync.access_ops import (
+    ACCESS_DISPLAY_NAME,
     ACCESS_TTL_SECONDS,
     AccessOperationError,
     access_paths,
@@ -903,7 +912,7 @@ class Controller:
                 identity,
                 {
                     "identity": identity,
-                    "name": "kp-access",
+                    "name": ACCESS_DISPLAY_NAME,
                     "state": "not yet synchronized",
                 },
             )["lifecycle"] = "live"
@@ -1111,7 +1120,7 @@ class Controller:
             "down",
             "eject",
             "run",
-            "access-op",
+            ACCESS_REQUEST,
             "restore",
         }:
             with self.lifecycle_gate:
@@ -1133,31 +1142,34 @@ class Controller:
                         f"the last poll: {exc}"
                     )
             return self.status()
-        if command == "access-op":
+        if command == ACCESS_REQUEST:
             return self._access_operation(request, connection)
         if command in {"sync", "resolve", "restore"}:
             return self.queue_sync(request, connection).result()
         if command in {"lease", "release"}:
             kind = request.get("kind", "client")
-            if kind not in {"client", "session", "access"}:
+            if kind not in {"client", "session", ACCESS_LEASE_KIND}:
                 raise ProtocolError("invalid client lease kind")
             name = request.get("name")
             if not name:
                 raise ProtocolError("lease name is required")
             if not name.startswith(f"{kind}:"):
                 raise ProtocolError("lease name must use its kind prefix")
-            if kind != "access" and not request.get("wait", True):
+            if kind != ACCESS_LEASE_KIND and not request.get("wait", True):
                 raise ProtocolError(
                     "connection-bound leases require a persistent connection"
                 )
             with self.guard:
                 if command == "lease":
                     self.leases.take(
-                        name, kind, owner=None if kind == "access" else owner
+                        name,
+                        kind,
+                        owner=None if kind == ACCESS_LEASE_KIND else owner,
                     )
                 else:
                     self.leases.release(
-                        name, owner=None if kind == "access" else owner
+                        name,
+                        owner=None if kind == ACCESS_LEASE_KIND else owner,
                     )
             if command == "lease" and kind == "session":
                 return {"action": "lease"}
@@ -1229,7 +1241,7 @@ class Controller:
         _, database, _ = access_paths(self.config, self.directory)
         if operation == "GET":
             with file_lock(
-                self.directory / "access-op.lock",
+                self.directory / ACCESS_LOCK_FILE,
                 self.config.sync["lock_timeout"],
             ):
                 if in_transit(self.directory, now=self.leases.clock()):
@@ -1242,10 +1254,10 @@ class Controller:
                     request, connection, refill_missing=False
                 )
                 self._refresh_stale_access_copy(request, connection, database)
-            return {"action": "access-get"}
+            return {"action": access_result("GET")}
 
         with file_lock(
-            self.directory / "access-op.lock",
+            self.directory / ACCESS_LOCK_FILE,
             self.config.sync["lock_timeout"],
         ):
             self._activate_access(request, connection, refill_missing=False)
@@ -1274,11 +1286,11 @@ class Controller:
                     mark_transit(self.directory, now=self.leases.clock())
         if access_sync:
             self.queue_sync(request, connection)
-        return {"action": f"access-{operation.lower()}"}
+        return {"action": access_result(operation)}
 
     def _begin_access(self, request, connection):
         with file_lock(
-            self.directory / "access-op.lock",
+            self.directory / ACCESS_LOCK_FILE,
             self.config.sync["lock_timeout"],
         ):
             return self._begin_access_locked(request, connection)
@@ -1300,7 +1312,7 @@ class Controller:
             atomic_copy(self.config.hub, database)
         with self.guard:
             new_lease = ACCESS_LEASE not in self.leases.leases
-            self.leases.take(ACCESS_LEASE, "access")
+            self.leases.take(ACCESS_LEASE, ACCESS_LEASE_KIND)
             self.triggers.leases_changed(True)
         if created or new_lease:
             outcome = self.queue_sync(request, connection).result()
@@ -1313,10 +1325,10 @@ class Controller:
                     self.leases.release(ACCESS_LEASE)
                     self.triggers.leases_changed(bool(self.leases.leases))
                 raise AccessOperationError(
-                    "kp-access could not start because its pre-sync is "
-                    "pending or incomplete"
+                    "the relay's access could not start because its "
+                    "pre-sync is pending or incomplete"
                 )
-        return {"action": "access-begin"}
+        return {"action": access_result("BEGIN")}
 
     def _activate_access(self, request, connection, *, refill_missing=True):
         self._prepare_access_lifecycle()
@@ -1335,7 +1347,7 @@ class Controller:
             atomic_copy(self.config.hub, database)
         with self.guard:
             new_lease = ACCESS_LEASE not in self.leases.leases
-            self.leases.take(ACCESS_LEASE, "access")
+            self.leases.take(ACCESS_LEASE, ACCESS_LEASE_KIND)
             self.triggers.leases_changed(True)
         if created or new_lease:
             outcome = self.queue_sync(request, connection).result()
@@ -1345,8 +1357,8 @@ class Controller:
                 or outcome.get("action") == "unavailable"
             ):
                 raise AccessOperationError(
-                    "kp-access pre-sync is pending or incomplete; staged data "
-                    "was retained"
+                    "the relay's pre-sync is pending or incomplete; "
+                    "staged data was retained"
                 )
 
     def _prepare_access_lifecycle(self):
@@ -1357,19 +1369,20 @@ class Controller:
             owner_id,
             _,
         ) in self.sessions.store.pending_retirements():
-            if owner_id != "access":
+            if owner_id != ACCESS_OWNER_ID:
                 continue
             if pending_identity == identity or (
                 identity is None and staging.exists()
             ):
                 raise AccessOperationError(
-                    "kp-access cleanup is pending; retry after daemon recovery"
+                    "the relay's cleanup is pending; retry after daemon "
+                    "recovery"
                 )
         return access_identity(self.directory)
 
     def _end_access(self, request, connection):
         with file_lock(
-            self.directory / "access-op.lock",
+            self.directory / ACCESS_LOCK_FILE,
             self.config.sync["lock_timeout"],
         ):
             return self._finish_access(request, connection)
@@ -1382,14 +1395,14 @@ class Controller:
         with self.guard:
             access_active = ACCESS_LEASE in self.leases.leases
         if not access_active and not staging_path.exists():
-            return {"action": "access-end"}
+            return {"action": access_result("END")}
         pending = {
             entry_identity: owner_id
             for entry_identity, owner_id, _ in (
                 self.sessions.store.pending_retirements()
             )
         }
-        if pending.get(identity) == "access":
+        if pending.get(identity) == ACCESS_OWNER_ID:
             with file_lock(
                 self.directory / "lock",
                 self.config.sync["lock_timeout"],
@@ -1398,7 +1411,7 @@ class Controller:
             with self.guard:
                 self.leases.release(ACCESS_LEASE)
                 self.triggers.leases_changed(bool(self.leases.leases))
-            return {"action": "access-end"}
+            return {"action": access_result("END")}
         staging, database, _ = access_paths(self.config, self.directory)
         if staging.is_symlink():
             raise AccessOperationError(
@@ -1406,15 +1419,15 @@ class Controller:
             )
         if any(path != database for path in staging.iterdir()):
             raise AccessOperationError(
-                "kp-access has unfinished uploads; staged files were retained"
+                "the relay has unfinished uploads; staged files were retained"
             )
         if in_transit(self.directory, now=self.leases.clock()):
             raise AccessOperationError(
-                "kp-access has an unfinished database save; staged files "
+                "the relay has an unfinished database save; staged files "
                 "were retained"
             )
         with self.guard:
-            self.leases.take(ACCESS_LEASE, "access")
+            self.leases.take(ACCESS_LEASE, ACCESS_LEASE_KIND)
             self.triggers.leases_changed(True)
         outcome = self.queue_sync(request, connection).result()
         clean = (
@@ -1427,16 +1440,18 @@ class Controller:
                 self.directory / "lock",
                 self.config.sync["lock_timeout"],
             ):
-                self.sessions.store.prepare_retirement(identity, "access")
+                self.sessions.store.prepare_retirement(
+                    identity, ACCESS_OWNER_ID
+                )
                 self._complete_access_cleanup(identity, staging)
         with self.guard:
             self.leases.release(ACCESS_LEASE)
             self.triggers.leases_changed(bool(self.leases.leases))
         if not clean:
             raise AccessOperationError(
-                "kp-access post-sync is pending; staged files were retained"
+                "the relay's post-sync is pending; staged files were retained"
             )
-        return {"action": "access-end"}
+        return {"action": access_result("END")}
 
     def _complete_access_cleanup(self, identity, staging):
         current = access_identity(self.directory, create=False)
@@ -1449,7 +1464,7 @@ class Controller:
         if staging.exists():
             shutil.rmtree(staging)
             _fsync_directory(staging.parent)
-        lifecycle_path = self.directory / "access-lifecycle.json"
+        lifecycle_path = self.directory / LIFECYCLE_FILE
         if current == identity:
             lifecycle_path.unlink(missing_ok=True)
             _fsync_directory(lifecycle_path.parent)
@@ -1482,7 +1497,7 @@ class Controller:
             future.result(timeout=3)
         except concurrent.futures.TimeoutError:
             info(
-                "kp-access GET serving the current staged copy while refresh "
+                "relay GET serving the current staged copy while refresh "
                 "continues"
             )
 
@@ -1851,10 +1866,10 @@ class Controller:
             error(f"cannot read session retirement progress: {exc}")
             return
         for identity, owner_id, progress_path in pending:
-            if owner_id == "access":
+            if owner_id == ACCESS_OWNER_ID:
                 try:
                     with file_lock(
-                        self.directory / "access-op.lock",
+                        self.directory / ACCESS_LOCK_FILE,
                         self.config.sync["lock_timeout"],
                     ):
                         with file_lock(

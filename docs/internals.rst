@@ -46,6 +46,9 @@ Module reference
 .. automodule:: kp_sync.verify
    :members:
 
+.. automodule:: kp_sync.access_names
+   :members:
+
 .. automodule:: kp_sync.access_ops
    :members:
 

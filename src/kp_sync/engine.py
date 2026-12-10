@@ -17,6 +17,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
+from kp_sync.access_names import (
+    ACCESS_IDENTITY,
+    ACCESS_IDENTITY_PREFIX,
+    ACCESS_LOCK_FILE,
+    ACCESS_OWNER_ID,
+)
+from kp_sync.access_ops import ACCESS_DISPLAY_NAME
 from kp_sync.backups import backup_file
 from kp_sync.baseline import (
     BaselineChanged,
@@ -778,7 +785,7 @@ class SyncEngine:
         validate_hub_encryption(self.config)
         self._ensure_runtime_dirs()
         with file_lock(
-            self.run_directory / "access-op.lock",
+            self.run_directory / ACCESS_LOCK_FILE,
             self.config.sync["lock_timeout"],
         ):
             with file_lock(
@@ -857,7 +864,7 @@ class SyncEngine:
         self._ensure_runtime_dirs()
         store = SessionStore(self.run_directory)
         with file_lock(
-            self.run_directory / "access-op.lock",
+            self.run_directory / ACCESS_LOCK_FILE,
             self.config.sync["lock_timeout"],
         ):
             with file_lock(lock_path, self.config.sync["lock_timeout"]):
@@ -920,8 +927,8 @@ class SyncEngine:
                 or os.path.lexists(store.staging_path(session_id))
             ):
                 raise SyncError(f"session {identity} still has runtime files")
-        if identity == "session:kp-access" or identity.startswith(
-            "session:kp-access:"
+        if identity == ACCESS_IDENTITY or identity.startswith(
+            ACCESS_IDENTITY_PREFIX
         ):
             staging = _access_staging_path(self.config, self.run_directory)
             current_lifecycle = access_identity(
@@ -937,15 +944,15 @@ class SyncEngine:
             raise SyncError(
                 f"session {identity} lacks successful-cleanup evidence"
             )
-        if progress == "access":
+        if progress == ACCESS_OWNER_ID:
             current_lifecycle = access_identity(
                 self.run_directory, create=False
             )
             if current_lifecycle == identity:
-                raise SyncError("kp-access lifecycle is still active")
+                raise SyncError("the relay's access lifecycle is still active")
             staging = _access_staging_path(self.config, self.run_directory)
             if current_lifecycle is None and os.path.lexists(staging):
-                raise SyncError("kp-access staging was not removed")
+                raise SyncError("the relay's staging was not removed")
 
     def session_retirement_preview(
         self, identity: str | None = None
@@ -995,12 +1002,14 @@ class SyncEngine:
                 ):
                     reasons.append("session runtime files still exist")
             if candidate == live_access or (
-                candidate.startswith("session:kp-access")
+                candidate.startswith(ACCESS_IDENTITY)
                 and os.path.lexists(
                     _access_staging_path(self.config, self.run_directory)
                 )
             ):
-                reasons.append("kp-access lifecycle or staging still exists")
+                reasons.append(
+                    "the relay's access lifecycle or staging still exists"
+                )
             if candidate in progress:
                 reasons.append("successful cleanup retirement is in progress")
             candidates.append(
@@ -5497,7 +5506,7 @@ def _status_details(
     ):
         sessions[lifecycle] = {
             "identity": lifecycle,
-            "name": "kp-access",
+            "name": ACCESS_DISPLAY_NAME,
             "lifecycle": "unfinished",
             "state": (
                 "recorded" if lifecycle in copies else "not yet synchronized"
@@ -5578,8 +5587,8 @@ def _copy_display(identity: str, config: Config, endpoints, host=None):
 def _session_display_name(identity: str, record) -> str:
     if record is not None:
         return f"{record.host} ({record.id})"
-    if identity.startswith("session:kp-access"):
-        return "kp-access"
+    if identity.startswith(ACCESS_IDENTITY):
+        return ACCESS_DISPLAY_NAME
     suffix = identity.removeprefix("session:")
     host, separator, session_id = suffix.rpartition(":")
     if separator and re.fullmatch(r"[0-9a-f]{8}", session_id):

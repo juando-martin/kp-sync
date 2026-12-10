@@ -1125,7 +1125,7 @@ class UpgradeDialog(QDialog):
 
 
 class DebugSyncDialog(QDialog):
-    """One daemon sync and its relayed DEBUG lines."""
+    """One daemon sync and its forwarded DEBUG lines."""
 
     def __init__(self, run, parent=None):
         super().__init__(parent)

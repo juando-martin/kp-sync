@@ -4015,7 +4015,7 @@ class DaemonCommandsTest(Base):
                 ),
             )
 
-    def test_debug_sync_captures_each_relayed_line(self):
+    def test_debug_sync_captures_each_forwarded_line(self):
         # The real client over a socket, answered as a daemon does.
         import socket
 

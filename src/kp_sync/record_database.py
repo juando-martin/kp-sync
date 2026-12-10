@@ -11,6 +11,7 @@ from pathlib import Path
 from pykeepass import PyKeePass
 from pykeepass.exceptions import CredentialsError
 
+from kp_sync.access_names import ACCESS_LOCK_FILE
 from kp_sync.baseline import BaselineManager, store_location
 from kp_sync.config import validate_hub_encryption
 from kp_sync.endpoints.base import EndpointFingerprint, EndpointUnavailable
@@ -60,7 +61,7 @@ def record_database(engine: SyncEngine) -> dict[str, object]:
         opened = None if known else _open_hub(engine, state_path, copy)
         with (
             file_lock(
-                engine.run_directory / "access-op.lock",
+                engine.run_directory / ACCESS_LOCK_FILE,
                 config.sync["lock_timeout"],
             ),
             file_lock(
