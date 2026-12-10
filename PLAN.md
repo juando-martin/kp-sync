@@ -437,6 +437,15 @@ join this list as one line and wait their turn.
     - P5 live acceptance on `kp-test` and the test host, then the real
       Windows KeePass with the owner (open, save, reopen; which KeePass
       settings save). Needs the owner's approval each time.
+      Part one done 2026-12-10 with `ssh localhost` as the intermediary
+      and KeePass 2.62 under mono: open with a remembered key source,
+      two saves merged and committed, reopen, approval/denial/cooldown,
+      cut saves (window, stop, crash then start-time recovery), plain
+      HTTP refusals, kill -9 cleanup on the intermediary. Fixed: `relay
+      check` hung on a real ssh; the interrupted-save notice blocked.
+      Open: the Windows-only parts (SMB key share, Windows certificate
+      store/TLS, KeePass for Windows' save settings), the test host,
+      and `service start relay` as a unit (needs an installed release).
     - P6 (after P5) remove the kp-access glue; `[access_owners]` ignored
       with a warning for one release; upgrade refuses while an
       `access-owner` unit runs; migration notes.

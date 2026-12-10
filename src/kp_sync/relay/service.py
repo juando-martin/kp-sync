@@ -93,7 +93,7 @@ def _check_access_owner(config, units):
         )
 
 
-def recover_interrupted_save(config, client):
+def recover_interrupted_save(config, client, name="relay"):
     """Complete a save cut between DELETE and MOVE before BEGIN.
 
     A staged database missing beside one temporary sibling is that
@@ -136,7 +136,7 @@ def recover_interrupted_save(config, client):
             f"{uploads[0]} was kept; recover it with kp-sync restore "
             f"--merge --file {uploads[0]}, then remove the file"
         ) from exc
-    log.info("relay: completed a save Windows KeePass left unfinished")
+    log.info(f"relay {name}: completed an interrupted save at start")
     return True
 
 
@@ -267,7 +267,7 @@ def _run_locked(
             users.load(users_file)
         key = read_key_file(config)
         staging, _, _ = access_paths(config, run_dir)
-        recover_interrupted_save(config, client)
+        recover_interrupted_save(config, client, name)
     except (RelayError, users.UsersError, AccessOperationError) as exc:
         log.error(f"relay {name}: {exc}")
         return 1
