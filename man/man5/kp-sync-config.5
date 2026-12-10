@@ -913,8 +913,9 @@ DNS name resolves back to its address.
 Directory on the intermediary (usually its file share) and name of the
 key file placed there; the directory is created 0700.
 .TP
-.BR key_wait " (integer, default 60)"
-Seconds the key file stays after the last delivery.
+.BR key_wait " (integer, default 180)"
+Seconds the key file stays after the last delivery; long enough to type
+the password and choose the key file in KeePass.
 .TP
 .BR https_port " (integer, default 8443), " http_port " (integer, default 0)"
 Ports on the intermediary; 0 turns one off. Plain HTTP sends the
@@ -932,9 +933,11 @@ Seconds an approval of an address is reused. The address is the one the
 intermediary reports, which it could forge; keep 0 unless the
 intermediary is trusted.
 .TP
-.BR challenge_basic_auth " (boolean, default false), " challenge_window " (integer, default 10)"
+.BR challenge_basic_auth " (boolean, default true), " challenge_window " (integer, default 10)"
 Ask an anonymous HTTPS client for credentials once per window before the
-dialog.
+dialog. KeePass for Windows sends its Open URL credentials only when
+asked, so keep it on for saving; a client without credentials fails its
+first attempt and reaches the dialog when it retries within the window.
 .TP
 .BR max_put_bytes " (integer, default 67108864)"
 Largest upload.

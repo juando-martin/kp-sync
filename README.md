@@ -261,6 +261,14 @@ refused with `anonymous_get = "deny"`); saving needs a user from the
 users file (`~/.config/kp-sync/relay/users`). Plain HTTP is off unless
 `http_port` is set, and never accepts credentials.
 
+In KeePass for Windows type the relay user and password in the Open URL
+dialog's fields, never in the URL (.NET ignores them there), and choose
+to remember them so saves can send them. KeePass also remembers
+credentials per URL in its recent files: remove an old entry for the
+same URL (from kp-access, say) before opening it with new ones. If the
+intermediary's `python3` is older than 3.7, set `remote_python`;
+`key_dir` must be an absolute path.
+
 ## Upgrading
 
 Quit KeePassXC and unplug the key drives, then run

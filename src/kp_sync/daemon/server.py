@@ -32,6 +32,7 @@ from kp_sync.access_names import (
 from kp_sync.access_ops import (
     ACCESS_DISPLAY_NAME,
     ACCESS_TTL_SECONDS,
+    CLEANUP_PENDING,
     AccessOperationError,
     access_paths,
     access_identity,
@@ -1375,8 +1376,7 @@ class Controller:
                 identity is None and staging.exists()
             ):
                 raise AccessOperationError(
-                    "the relay's cleanup is pending; retry after daemon "
-                    "recovery"
+                    f"{CLEANUP_PENDING}; retry after daemon recovery"
                 )
         return access_identity(self.directory)
 

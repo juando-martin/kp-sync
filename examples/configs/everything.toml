@@ -95,8 +95,9 @@ key_dir = "/srv/share/keys"
 key_name = "pass.keyx"
 # https_port = 8443
 # http_port = 0          # plain HTTP is off by default
-# key_wait = 60
+# key_wait = 180
 # anonymous_get = "ask"  # or "deny"
+# challenge_basic_auth = true  # KeePass for Windows needs it to save
 # reapprove_window = 0
 
 # --- Credentials and interaction ------------------------------------

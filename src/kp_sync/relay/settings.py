@@ -21,11 +21,11 @@ DEFAULTS = {
     "listen_address": "0.0.0.0",
     "https_port": 8443,
     "http_port": 0,
-    "key_wait": 60,
+    "key_wait": 180,
     "approve_timeout": 30,
     "reapprove_window": 0,
     "anonymous_get": "ask",
-    "challenge_basic_auth": False,
+    "challenge_basic_auth": True,
     "challenge_window": 10,
     "max_put_bytes": 64 * 1024 * 1024,
 }

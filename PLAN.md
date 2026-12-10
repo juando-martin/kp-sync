@@ -449,6 +449,15 @@ join this list as one line and wait their turn.
       Owner, 2026-12-10: the Windows check is deferred to a test on
       `alpha` from a development build (no release); P6 and P7 go ahead
       on the branch, which is merged and released only after it passes.
+      Windows run 1 (2026-12-10, KeePass 2.61.1, development build on
+      `alpha`): open passed (TLS, intermediary, SMB key share) but only
+      through the approval dialog; the save failed: credentials in the
+      URL are ignored by .NET (401 unanswered), and the dialog's
+      credentials were stale ones KeePass remembered for that URL.
+      Fixed: `challenge_basic_auth` on by default, 401s logged,
+      `key_wait` 180, BEGIN waits for the previous relay's cleanup;
+      Windows setup notes in README and the migration steps. Run 2
+      (save, reopen, anonymous dialog, cut save) pending.
     - P6 remove the kp-access glue. Done 2026-12-10 on the branch:
       `access_op.py`, the `access-op` command and the `access-owner`
       resource removed; `[access_owners]` ignored with a warning;

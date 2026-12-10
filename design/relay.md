@@ -128,6 +128,9 @@ stays free of network listeners and Qt.
    file not group/other-writable) and the key file (readable, at most
    512 KiB). Failures exit 1 with an `ERROR:` line.
 3. **BEGIN** (daemon `access-op`); failure exits 1 and nothing listens.
+   While the daemon refuses it because the previous relay's END cleanup
+   is still being retired (a restart right after a stop), BEGIN is
+   retried every 2 s for up to 60 s, logged once.
 4. Create `$RUN/relay/` (0700), bind `http.sock` there, serve.
 5. Keep the SSH connection (below) until a stop signal.
 6. **Stopping** (SIGTERM, SIGINT, SIGHUP): stop reconnecting. KeePass
@@ -308,9 +311,16 @@ addresses):
 **GET**, in order:
 1. HTTPS with `Authorization: Basic`: valid → approved as that user;
    invalid → warning, back-off, continue as anonymous.
-2. Anonymous over HTTPS with `challenge_basic_auth`: unless the peer was
-   approved within `reapprove_window`, one 401 per (peer, path) per
-   `challenge_window`; later requests fall through.
+2. Anonymous over HTTPS with `challenge_basic_auth` (default on):
+   unless the peer was approved within `reapprove_window`, one 401 per
+   (peer, path) per `challenge_window`; later requests fall through.
+   KeePass for Windows (.NET) sends the Open URL dialog's credentials
+   only after a challenge and ignores credentials in the URL; without
+   the challenge it opens anonymously through the dialog, and wrong
+   remembered credentials show only when it saves (Windows acceptance,
+   owner, 2026-12-10). With it, a credentialed open is identified and
+   skips the dialog; a client without credentials fails once, and its
+   retry within the window reaches the dialog.
 3. `anonymous_get = "deny"` → 403.
 4. A dialog approval of this peer within `reapprove_window` (when > 0)
    → approved; otherwise the dialog, after the rate limits (no display,
@@ -324,7 +334,8 @@ addresses):
 **PUT/DELETE/MOVE** need valid credentials over HTTPS and never reach the
 dialog. Without `Authorization` they get **401** (KeePass's .NET client
 sends credentials only after a challenge); invalid credentials 403 and
-back-off.
+back-off. Every 401 is logged (`INFO`, peer and method), so a client
+that cannot answer it leaves a trace.
 
 ### Daemon requests
 

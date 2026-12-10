@@ -27,12 +27,14 @@ from unittest import mock
 from kp_sync import log
 from kp_sync.access_ops import (
     ACCESS_TTL_SECONDS,
+    CLEANUP_PENDING,
     access_paths,
     apply_file_operation,
     clear_transit,
     mark_transit,
 )
 from kp_sync.config import ConfigError, load_config
+from kp_sync.daemon.client import DaemonRefused
 from kp_sync.paths import ensure_run_dir
 from kp_sync.relay import channel as relay_channel
 from kp_sync.relay import commands, doctor, service, settings, users
@@ -268,8 +270,9 @@ class SettingsTest(Base):
         office = config.relays["office"]
         self.assertEqual(office["http_port"], 0)
         self.assertEqual(office["remote_python"], "python3")
-        self.assertEqual(office["key_wait"], 60)
+        self.assertEqual(office["key_wait"], 180)
         self.assertEqual(office["anonymous_get"], "ask")
+        self.assertIs(office["challenge_basic_auth"], True)
         self.assertEqual(office["reapprove_window"], 0)
         self.assertEqual(office["users_file"], self.users_file)
         path = self.root / "x.toml"
@@ -662,6 +665,43 @@ class ServeTest(ServeBase):
         self.assertEqual(self.result["status"], 1)
         self.assertTrue(self.log.seen("Python 3.7 or newer"))
         self.assertEqual(self.client.operations(), ["BEGIN", "END"])
+
+
+class BeginTest(unittest.TestCase):
+    """BEGIN waits for the previous relay's cleanup, and only for it."""
+
+    def begin(self, errors, wait=60):
+        calls = []
+
+        def perform(config, client, *, operation):
+            calls.append(operation)
+            if errors:
+                raise errors.pop(0)
+
+        stop = threading.Event()
+        with (
+            mock.patch.object(
+                service.daemon_ops, "perform", side_effect=perform
+            ),
+            mock.patch.object(service, "BEGIN_RETRY", 0.01),
+        ):
+            service._begin(None, None, "office", stop, wait)
+        return calls
+
+    def test_retries_while_the_cleanup_is_pending(self):
+        pending = DaemonRefused(f"{CLEANUP_PENDING}; retry later")
+        with mock.patch.object(service.log, "info") as info:
+            calls = self.begin([pending, pending])
+        self.assertEqual(calls, ["BEGIN"] * 3)
+        info.assert_called_once()
+        self.assertIn("previous relay's cleanup", info.call_args.args[0])
+
+    def test_other_refusals_and_a_long_wait_fail(self):
+        with self.assertRaises(DaemonRefused):
+            self.begin([DaemonRefused("the relay's pre-sync is pending")])
+        pending = DaemonRefused(CLEANUP_PENDING)
+        with self.assertRaises(DaemonRefused):
+            self.begin([pending] * 1000, wait=0.05)
 
 
 class NoticeTest(Base):

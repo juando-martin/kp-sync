@@ -18,8 +18,13 @@ import time
 from pathlib import Path
 
 from kp_sync import log
-from kp_sync.access_ops import AccessOperationError, access_paths, in_transit
-from kp_sync.daemon.client import ClientError
+from kp_sync.access_ops import (
+    CLEANUP_PENDING,
+    AccessOperationError,
+    access_paths,
+    in_transit,
+)
+from kp_sync.daemon.client import ClientError, DaemonRefused
 from kp_sync.daemon.protocol import ProtocolError
 from kp_sync.paths import ensure_private_directory
 from kp_sync.relay import daemon_ops, users
@@ -29,6 +34,9 @@ from kp_sync.relay.settings import MAX_KEY_FILE
 
 SAVE_WAIT = 60
 POLL = 5
+#: Seconds BEGIN is retried while the previous relay's cleanup finishes.
+BEGIN_WAIT = 60
+BEGIN_RETRY = 2
 RECOVERY_USER = "relay-recovery"
 _DAEMON_ERRORS = (AccessOperationError, ClientError, ProtocolError)
 
@@ -207,6 +215,7 @@ def run_relay(
     channel_options=None,
     save_wait=SAVE_WAIT,
     poll=POLL,
+    begin_wait=BEGIN_WAIT,
 ):
     """Run relay ``name`` until a stop signal; return its status."""
     settings = config.relays.get(name)
@@ -242,9 +251,39 @@ def run_relay(
             channel_options or {},
             save_wait,
             poll,
+            begin_wait,
         )
     finally:
         os.close(lock)
+
+
+def _begin(config, client, name, stop, wait):
+    """Send BEGIN, retrying while the last relay's cleanup finishes.
+
+    A relay started right after another stopped can find the daemon
+    still retiring the previous access lifecycle; that clears within
+    seconds, so BEGIN is retried for up to ``wait`` seconds.
+    """
+    deadline = time.monotonic() + wait
+    logged = False
+    while True:
+        try:
+            return daemon_ops.perform(config, client, operation="BEGIN")
+        except DaemonRefused as exc:
+            if (
+                CLEANUP_PENDING not in str(exc)
+                or time.monotonic() >= deadline
+                or stop.is_set()
+            ):
+                raise
+            if not logged:
+                log.info(
+                    f"relay {name}: waiting for the previous relay's "
+                    "cleanup to finish"
+                )
+                logged = True
+        if stop.wait(BEGIN_RETRY):
+            raise DaemonRefused(f"{CLEANUP_PENDING}; the relay was stopped")
 
 
 def _run_locked(
@@ -260,6 +299,7 @@ def _run_locked(
     channel_options,
     save_wait,
     poll,
+    begin_wait,
 ):
     run_dir = Path(client.directory)
     try:
@@ -278,7 +318,7 @@ def _run_locked(
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(number, lambda *_: stop.set())
     try:
-        daemon_ops.perform(config, client, operation="BEGIN")
+        _begin(config, client, name, stop, begin_wait)
     except _DAEMON_ERRORS as exc:
         log.error(f"relay {name}: BEGIN failed: {exc}")
         return 1

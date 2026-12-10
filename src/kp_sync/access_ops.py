@@ -28,6 +28,9 @@ from kp_sync.paths import atomic_write, ensure_private_directory
 ACCESS_TTL_SECONDS = 60
 #: How status and the window name the access copy (not persisted).
 ACCESS_DISPLAY_NAME = "relay"
+#: The daemon's refusal of BEGIN while the last END's cleanup finishes;
+#: the relay retries BEGIN while it sees this text.
+CLEANUP_PENDING = "the relay's cleanup is pending"
 _UPLOAD_ID = re.compile(r"[0-9a-f]{32}\Z")
 _OPERATIONS = {"GET", "PUT", "DELETE", "MOVE", "BEGIN", "END"}
 

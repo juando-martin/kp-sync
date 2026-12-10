@@ -442,6 +442,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.peer, path, settings.get("challenge_window", 10)
             )
         ):
+            log.info(
+                f"relay {state.name}: asked {self.peer} for credentials "
+                "(GET without them)"
+            )
             return self.reply(
                 401,
                 "credentials required",
@@ -533,6 +537,10 @@ class Handler(BaseHTTPRequestHandler):
             return None
         header = self.headers.get("Authorization")
         if header is None:
+            log.info(
+                f"relay {state.name}: asked {self.peer} for credentials "
+                f"({self.command} without them)"
+            )
             self.reply(
                 401,
                 "credentials required",

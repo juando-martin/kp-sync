@@ -193,7 +193,10 @@ reports it, and a kp-access `file-op-cmd` that still runs kp-sync).
    `remote_python`. `--path-name` stays `[access].db_path`.
 5. `kp-sync --profile HOST relay check NAME` (contacts the
    intermediary), then `kp-sync --profile HOST service start relay NAME`;
-   open the database from Windows as before.
+   open the database from Windows as before. If KeePass remembered other
+   credentials for that URL, remove it from KeePass's recent files and
+   open it again with the user and password in the Open URL dialog's
+   fields (not in the URL); `challenge_basic_auth` is now on by default.
 6. Uninstall kp-access from the intermediary and the laptop.
 
 ## Starting a new database or adopting an existing one

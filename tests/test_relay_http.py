@@ -415,6 +415,9 @@ class ServerTest(Base):
         status, headers, _ = self.request("GET")
         self.assertEqual(status, 401)
         self.assertEqual(headers["WWW-Authenticate"], 'Basic realm="kp-sync"')
+        self.assertTrue(
+            any("(GET without them)" in line for line in self.log.lines)
+        )
         self.answers = [True]
         self.assertEqual(self.request("GET")[0], 200)
         self.assertEqual(len(self.dialogs), 1)
@@ -463,6 +466,10 @@ class ServerTest(Base):
         status, headers, _ = self.request("PUT", body=b"x")
         self.assertEqual(status, 401)
         self.assertEqual(headers["WWW-Authenticate"], 'Basic realm="kp-sync"')
+        # Logged: a client that cannot answer leaves a trace.
+        self.assertTrue(
+            any("(PUT without them)" in line for line in self.log.lines)
+        )
         self.assertEqual(self.request("DELETE", user="alice:bad")[0], 403)
         self.assertEqual(self.request("DELETE", user="alice:secret")[0], 429)
         self.assertEqual(self.dialogs, [])
