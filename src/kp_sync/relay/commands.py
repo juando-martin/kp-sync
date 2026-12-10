@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from kp_sync import log, remote_bootstrap
@@ -213,7 +214,24 @@ def check_command(
     local = Path(work) / "probe.sock"
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     listener.bind(str(local))
-    listener.listen(1)
+    listener.listen(4)
+    # Real ssh waits for every forwarded connection to close before it
+    # exits: accept the probe's and close it at once.
+    listener.settimeout(0.5)
+    accepting = threading.Event()
+
+    def accept_and_close():
+        while not accepting.is_set():
+            try:
+                connection, _ = listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            connection.close()
+
+    acceptor = threading.Thread(target=accept_and_close, daemon=True)
+    acceptor.start()
     remote = (
         f"{remote_dir.rstrip('/')}/kp-sync-relay-{secrets.token_hex(16)}.sock"
     )
@@ -251,17 +269,23 @@ def check_command(
                 proc.stdin.close()
             except OSError:
                 pass
+            proc.stdin = None
             try:
-                errors = proc.stderr.read().decode("utf-8", "replace")
-            except OSError:
+                _, errors = proc.communicate(timeout=30)
+                errors = errors.decode("utf-8", "replace")
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                _, errors = proc.communicate()
+                errors = errors.decode("utf-8", "replace")
+                errors += "\nssh did not exit"
+            except (OSError, ValueError):
                 errors = ""
-            proc.wait(30)
-            proc.stdout.close()
-            proc.stderr.close()
     except OSError as exc:
         log.error(f"cannot run ssh: {exc}")
         return 1
     finally:
+        accepting.set()
+        acceptor.join(5)
         listener.close()
         local.unlink(missing_ok=True)
         os.rmdir(work)

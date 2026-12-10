@@ -70,6 +70,8 @@ def pump(a, b):
     except OSError:
         pass
 
+pumps = []
+
 def accept():
     while True:
         try:
@@ -78,13 +80,18 @@ def accept():
             return
         up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         up.connect(local)
-        threading.Thread(target=pump, args=(conn, up), daemon=True).start()
-        threading.Thread(target=pump, args=(up, conn), daemon=True).start()
+        for args in ((conn, up), (up, conn)):
+            thread = threading.Thread(target=pump, args=args, daemon=True)
+            thread.start()
+            pumps.append(thread)
 
 threading.Thread(target=accept, daemon=True).start()
 child = subprocess.Popen(["sh", "-c", command])
 status = child.wait()
 server.close()
+# Like ssh, wait for the forwarded connections to close.
+for thread in list(pumps):
+    thread.join()
 try:
     os.unlink(remote)
 except OSError:
