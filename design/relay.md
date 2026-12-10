@@ -300,7 +300,7 @@ addresses):
   failures; globally failed checks draw from a bucket of 10 per minute.
   While backed off or the bucket is empty, every request from it gets 429
   without a password check or dialog. The request whose check failed
-  continues as anonymous.
+  gets 403.
 - At most one dialog at a time. The check runs before the operation lock,
   under a small state lock: a peer with a request already waiting for or
   in approval, or denied in the last 10 s, gets 403 at once; otherwise
@@ -310,16 +310,18 @@ addresses):
 
 **GET**, in order:
 1. HTTPS with `Authorization: Basic`: valid → approved as that user;
-   invalid → warning, back-off, continue as anonymous.
+   invalid → logged, back-off, 403, never the dialog (owner,
+   2026-12-11: falling through to the dialog let an open with stale
+   remembered credentials succeed and only its save fail).
 2. Anonymous over HTTPS with `challenge_basic_auth` (default on):
    unless the peer was approved within `reapprove_window`, one 401 per
    (peer, path) per `challenge_window`; later requests fall through.
    KeePass for Windows (.NET) sends the Open URL dialog's credentials
    only after a challenge and ignores credentials in the URL; without
-   the challenge it opens anonymously through the dialog, and wrong
-   remembered credentials show only when it saves (Windows acceptance,
-   owner, 2026-12-10). With it, a credentialed open is identified and
-   skips the dialog; a client without credentials fails once, and its
+   the challenge it opens anonymously through the dialog and its saves
+   fail (Windows acceptance, owner, 2026-12-10). With it, a credentialed
+   open is identified and skips the dialog, and wrong credentials fail
+   at open (step 1); a client without credentials fails once, and its
    retry within the window reaches the dialog.
 3. `anonymous_get = "deny"` → 403.
 4. A dialog approval of this peer within `reapprove_window` (when > 0)

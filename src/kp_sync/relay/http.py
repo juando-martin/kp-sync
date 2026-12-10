@@ -426,10 +426,12 @@ class Handler(BaseHTTPRequestHandler):
             )
         if self.too_many():
             return None
-        user = None
         if header is not None:
+            # Wrong credentials never fall through to the dialog: the
+            # open would succeed and only the save fail.
             user = state.check_credentials(self.peer, header)
-        if user is not None:
+            if user is None:
+                return self.refuse(403, "invalid credentials")
             with state.operation_lock:
                 return self.serve_database(user)
         if (

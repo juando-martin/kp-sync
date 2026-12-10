@@ -361,25 +361,31 @@ class ServerTest(Base):
         )
         self.assertEqual(self.client.requests[0][1]["operation"], "DELETE")
 
-    def test_invalid_credentials_fall_back_to_the_dialog_and_back_off(self):
+    def test_invalid_credentials_are_refused_and_back_off(self):
         self.answers = [True]
-        status, _, _ = self.request("GET", user="alice:wrong")
-        self.assertEqual(status, 200)
-        self.assertEqual(len(self.dialogs), 1)
-        self.assertIn("10.0.0.5 (address reported by", self.dialogs[0])
-        self.assertIn("(relay office)", self.dialogs[0])
+        status, _, body = self.request("GET", user="alice:wrong")
+        self.assertEqual(status, 403)
+        self.assertIn(b"invalid credentials", body)
+        self.assertEqual(self.dialogs, [])
+        self.assertEqual(self.requests("GET"), [])
         self.assertTrue(
-            any("invalid credentials" in line for line in self.log.lines)
+            any(
+                "invalid credentials" in line and "user alice" in line
+                for line in self.log.lines
+            )
         )
         self.assertFalse(any("wrong" in line for line in self.log.lines))
         # Backed off: every request of the peer gets 429, no dialog.
         status, _, body = self.request("GET")
         self.assertEqual(status, 429)
         self.assertIn(b"retry in 1 s", body)
-        self.assertEqual(len(self.dialogs), 1)
+        self.assertEqual(self.dialogs, [])
+        # Afterwards a request without credentials reaches the dialog.
         self.clock.now += 2
-        self.answers = [False]
-        self.assertEqual(self.request("GET")[0], 403)
+        self.assertEqual(self.request("GET")[0], 200)
+        self.assertEqual(len(self.dialogs), 1)
+        self.assertIn("10.0.0.5 (address reported by", self.dialogs[0])
+        self.assertIn("(relay office)", self.dialogs[0])
 
     def test_dialog_denial_and_no_display(self):
         self.answers = [None]
