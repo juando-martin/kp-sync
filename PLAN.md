@@ -461,8 +461,10 @@ join this list as one line and wait their turn.
       wire names stay. Done 2026-12-10 on the branch: those names in
       `access_names.py`, pinned by a test; wording and the status/GUI
       label say "relay"; debug-line forwarding renamed ("forward"); the
-      modules keep their names (relay chapter, "Decisions"). Left for
-      the release: one GET and one save on `kp-test`.
+      modules keep their names (relay chapter, "Decisions"). Checked on
+      `kp-test` (2026-12-10, `ssh localhost`): a GET and a save adding
+      an entry, committed to every copy, then END cleanup and the
+      lifecycle's retirement published.
 26. **Databases without a key file, or with a new one.** Done
     2026-12-08 (`key_file = false`, `setup --no-key-file`,
     `kp_sync/keyfile.py`, wizards' key file field; password-only rerun
