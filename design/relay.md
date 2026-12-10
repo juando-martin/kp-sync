@@ -160,8 +160,9 @@ in a runtime backup lost at logout. So:
    (from the upload that user last PUT, as that user). The daemon
    inspects it as for any MOVE onto the database, and the sync treats it
    as any Windows save (foreign-change and merge safeguards). The relay
-   logs `INFO:` and shows a desktop notice: "completed an interrupted
-   save from PEER".
+   logs `INFO:` and shows a desktop notification (never a dialog it
+   waits on, which would hold up its loop and its stop): "completed an
+   interrupted save from PEER".
 2. At start, before BEGIN: if the staging directory holds no database but
    an upload whose name is the database's temporary sibling, the relay
    sends the MOVE first (as user `relay-recovery`) and then BEGIN. A plain

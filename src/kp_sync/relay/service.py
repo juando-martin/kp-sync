@@ -157,16 +157,20 @@ def _unfinished(state, staging, run_dir):
 
 
 def _desktop_notice(config):
-    def notice(text):
-        try:
-            from kp_sync.ui.factory import create_ui
+    """A desktop notification, never a dialog the relay waits on.
 
-            create_ui(
-                "gui",
-                timeout=config.ui["dialog_timeout"],
-                gui=config.ui["gui"],
-            ).warn(text)
-        except Exception as exc:
+    The notice comes from the relay's main loop, which must go on
+    completing saves and must stop promptly.
+    """
+
+    def notice(text):
+        from kp_sync.daemon.apps import NotificationError, notify_user
+
+        if config.ui["mode"] == "none" or not config.ui["notify"]:
+            return
+        try:
+            notify_user(text)
+        except (ValueError, NotificationError) as exc:
             log.error(f"cannot show a desktop notice: {exc}")
 
     return notice

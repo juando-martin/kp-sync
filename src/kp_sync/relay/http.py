@@ -617,4 +617,9 @@ class Handler(BaseHTTPRequestHandler):
             if ok:
                 state.saves.done("MOVE", path, destination, user)
         if ok:
+            if destination == state.database:
+                log.info(
+                    f"relay {state.name}: saved the database from "
+                    f"{self.peer} ({user})"
+                )
             self.reply(204)

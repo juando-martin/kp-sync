@@ -533,6 +533,9 @@ class ServeTest(ServeBase):
             ["BEGIN", "PUT", "DELETE", "MOVE", "END"],
         )
         self.assertEqual(self.database.read_bytes(), payload)
+        self.assertTrue(
+            self.log.seen("saved the database from 127.0.0.1 (alice)")
+        )
 
     def test_a_save_never_finished_is_left_to_end(self):
         self.start_relay(save_wait=1)
@@ -659,6 +662,24 @@ class ServeTest(ServeBase):
         self.assertEqual(self.result["status"], 1)
         self.assertTrue(self.log.seen("Python 3.7 or newer"))
         self.assertEqual(self.client.operations(), ["BEGIN", "END"])
+
+
+class NoticeTest(Base):
+    def test_notice_is_a_notification_not_a_dialog(self):
+        config = self.load()
+        with (
+            mock.patch(
+                "kp_sync.daemon.apps.notify_user", return_value=True
+            ) as notify,
+            mock.patch("kp_sync.ui.factory.create_ui") as create_ui,
+        ):
+            service._desktop_notice(config)("completed")
+        notify.assert_called_once_with("completed")
+        create_ui.assert_not_called()
+        quiet = self.load(top="[ui]\nnotify = false\n")
+        with mock.patch("kp_sync.daemon.apps.notify_user") as notify:
+            service._desktop_notice(quiet)("completed")
+        notify.assert_not_called()
 
 
 class BindErrorTest(Base):
