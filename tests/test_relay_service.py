@@ -391,16 +391,24 @@ class ServicesTest(Base):
             os.environ, {"XDG_RUNTIME_DIR": str(self.runtime)}
         ):
             with (
-                mock.patch.object(upgrade, "read_status", return_value={}),
-                mock.patch.object(upgrade, "use_refusals", return_value=[]),
+                mock.patch.object(upgrade, "running_apps", return_value=[]),
+                mock.patch.object(
+                    upgrade, "keepassxc_on_dbus", return_value=False
+                ),
+                mock.patch.object(upgrade, "SystemdUser") as systemd,
             ):
-                self.assertEqual(
-                    upgrade.refusals(config, directory, stopped=True), []
-                )
+                systemd.return_value.active_units.return_value = []
+                self.assertEqual(upgrade.use_refusals(config, {}), [])
                 fd = os.open(directory / "relay.lock", os.O_RDWR | os.O_CREAT)
                 self.addCleanup(os.close, fd)
                 fcntl.flock(fd, fcntl.LOCK_EX)
-                reasons = upgrade.refusals(config, directory, stopped=True)
+                # post-install's check (use_refusals) and upgrade's.
+                used = upgrade.use_refusals(config, {})
+                with mock.patch.object(
+                    upgrade, "read_status", return_value={}
+                ):
+                    reasons = upgrade.refusals(config, directory, stopped=True)
+        self.assertTrue(any("a relay is running" in r for r in used))
         self.assertTrue(any("a relay is running" in r for r in reasons))
 
 
@@ -478,6 +486,17 @@ class ServeBase(Base):
 
 
 class ServeTest(ServeBase):
+    def test_a_failed_channel_stops_the_relay(self):
+        with mock.patch.object(
+            service.Channel, "run", side_effect=TypeError("bad event")
+        ):
+            self.start_relay()
+            self.thread.join(30)
+        self.assertFalse(self.thread.is_alive())
+        self.assertEqual(self.result["status"], 1)
+        self.assertTrue(self.log.seen("ssh channel failed: TypeError"))
+        self.assertEqual(self.client.operations(), ["BEGIN", "END"])
+
     def test_start_serve_and_stop_in_order(self):
         self.start_relay()
         self.listening()
@@ -709,17 +728,50 @@ class NoticeTest(Base):
         config = self.load()
         with (
             mock.patch(
-                "kp_sync.daemon.apps.notify_user", return_value=True
+                "kp_sync.daemon.apps.notify_user",
+                autospec=True,
+                return_value=True,
             ) as notify,
-            mock.patch("kp_sync.ui.factory.create_ui") as create_ui,
+            mock.patch(
+                "kp_sync.ui.factory.create_ui", autospec=True
+            ) as create_ui,
         ):
             service._desktop_notice(config)("completed")
         notify.assert_called_once_with("completed")
         create_ui.assert_not_called()
         quiet = self.load(top="[ui]\nnotify = false\n")
-        with mock.patch("kp_sync.daemon.apps.notify_user") as notify:
+        with mock.patch(
+            "kp_sync.daemon.apps.notify_user", autospec=True
+        ) as notify:
             service._desktop_notice(quiet)("completed")
         notify.assert_not_called()
+
+    def test_approval_asks_the_gui_with_the_relay_timeout(self):
+        config = self.load()
+        settings_ = dict(config.relays["office"], approve_timeout=7)
+        confirm = service._confirm(config, settings_)
+        with (
+            mock.patch.dict(os.environ, {"DISPLAY": ":9"}),
+            mock.patch(
+                "kp_sync.ui.factory.create_ui", autospec=True
+            ) as create_ui,
+        ):
+            create_ui.return_value.confirm.return_value = True
+            self.assertIs(confirm("Allow?"), True)
+        create_ui.assert_called_once_with(
+            "gui", timeout=7, gui=config.ui["gui"]
+        )
+        create_ui.return_value.confirm.assert_called_once_with("Allow?")
+        with (
+            mock.patch.dict(
+                os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}
+            ),
+            mock.patch(
+                "kp_sync.ui.factory.create_ui", autospec=True
+            ) as create_ui,
+        ):
+            self.assertIsNone(confirm("Allow?"))
+        create_ui.assert_not_called()
 
 
 class BindErrorTest(Base):

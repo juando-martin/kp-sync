@@ -424,6 +424,20 @@ class RelayProgramTest(unittest.TestCase):
         self.assertNotIn("rejected", [e["ev"] for e in program.drain()])
         self.assertTrue(self.forward.lines.empty())
 
+    def test_failed_forward_is_reported_once(self):
+        program = self.started()
+        port = program.listening["ports"][0]
+        os.unlink(self.forward.path)
+        for _ in range(2):
+            with self.connect(port) as client:
+                self.assertEqual(client.recv(10), b"")
+        event = program.event()
+        self.assertEqual(event["ev"], "error")
+        self.assertIn("cannot forward a connection", event["message"])
+        self.assertIn("FileNotFoundError", event["message"])
+        program.send("bye")
+        self.assertNotIn("error", [e["ev"] for e in program.drain()])
+
     @unittest.skipUnless(socket.has_ipv6, "no IPv6")
     def test_ipv4_mapped_peer_on_dual_stack_listener(self):
         try:

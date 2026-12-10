@@ -554,7 +554,18 @@ class ServerTest(Base):
                 self.assertEqual(status, code)
                 self.assertIn(str(error).encode(), body)
         self.assertEqual(self.keys, [])
+        # Staging a PUT can fail locally (a lock timeout, a full disk):
+        # 503 and an ERROR, never a dropped connection.
+        self.client.fail = TimeoutError("lock busy")
+        status, _, _ = self.request("PUT", body=b"x", user="alice:secret")
         self.client.fail = None
+        self.assertEqual(status, 503)
+        self.assertTrue(
+            any(
+                line.startswith("ERROR:") and "lock busy" in line
+                for line in self.log.lines
+            )
+        )
         self.database.unlink()
         self.assertEqual(self.request("GET", user="alice:secret")[0], 502)
 
@@ -798,9 +809,19 @@ class UsersTest(unittest.TestCase):
         self.assertTrue(users.remove(self.path, "bob"))
         self.assertFalse(users.remove(self.path, "bob"))
         self.assertEqual(sorted(users.load(self.path)), ["alice"])
-        for name in ("", "a:b", "a b", "x" * 65):
-            with self.assertRaises(users.UsersError):
-                users.add(self.path, name, "p")
+        for name in ("", "a:b", " a", "a ", "#a", "a\nb", "a\x7f", "x" * 257):
+            with self.subTest(name=name):
+                with self.assertRaises(users.UsersError):
+                    users.add(self.path, name, "p")
+
+    def test_kp_access_user_names_load(self):
+        record = users.hash_password("pw", iterations=1000, salt=b"s" * 16)
+        names = ["DOMAIN\\juan", "Juan Martín", "a b"]
+        text = "".join(f"{name}:{record}\n" for name in names)
+        known = users.parse(text)
+        self.assertEqual(sorted(known), sorted(names))
+        for name in names:
+            self.assertTrue(users.verify(known, name, "pw"))
 
     def test_kp_access_format_and_errors(self):
         record = users.hash_password("pw", iterations=1000, salt=b"s" * 16)

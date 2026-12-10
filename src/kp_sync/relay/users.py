@@ -20,7 +20,6 @@ from kp_sync.paths import atomic_write, ensure_private_directory
 
 ALGORITHM = "pbkdf2_sha256"
 ITERATIONS = 200_000
-_NAME = re.compile(r"[A-Za-z0-9._@+-]{1,64}\Z")
 _HEX = re.compile(r"(?:[0-9a-f]{2})+\Z")
 # Run for unknown names, so their checks take as long as known ones.
 _DUMMY = f"{ALGORITHM}${ITERATIONS}${'00' * 16}${'00' * 32}"
@@ -31,8 +30,21 @@ class UsersError(ValueError):
 
 
 def valid_name(name):
-    """Return whether ``name`` may be a user name."""
-    return isinstance(name, str) and bool(_NAME.match(name))
+    """Return whether ``name`` may be a user name.
+
+    kp-access's rules, so a migrated ``users.ini`` loads: not empty, no
+    ``:`` (the field separator) or control characters, no surrounding
+    spaces (lines are trimmed), not starting with ``#`` (a comment).
+    Names such as ``DOMAIN\\user`` or with inner spaces are valid.
+    """
+    return (
+        isinstance(name, str)
+        and 0 < len(name) <= 256
+        and name == name.strip()
+        and not name.startswith("#")
+        and ":" not in name
+        and all(ord(c) >= 32 and ord(c) != 127 for c in name)
+    )
 
 
 def hash_password(password, *, iterations=ITERATIONS, salt=None):

@@ -273,7 +273,10 @@ for the user to retry.
 **Users file**: one `username:pbkdf2_sha256$iterations$salt_hex$hash_hex`
 per line (PBKDF2-HMAC-SHA256, 200,000 iterations for new entries; `#`
 comments), the format of kp-access's `users.ini`, so a migrated file
-works as is. Hashes are compared in constant time. Passwords are never
+works as is: user names follow kp-access's rules (not empty, at most 256
+characters, no `:` or control characters, no surrounding spaces, not
+starting with `#`), so `DOMAIN\user` or names with spaces load; logs
+show a client's name only when it is valid. Hashes are compared in constant time. Passwords are never
 logged; failed checks log the user name only.
 
 **Plain HTTP** (only when enabled): a request with `Authorization` is
@@ -545,7 +548,8 @@ Each has a test.
     or reported, never hidden by a refill from the hub.
 16. The names that never change are never renamed.
 17. The relay never asks the daemon for terminal questions.
-18. `upgrade`/`post-install` refuse while a relay runs (`relay.lock`).
+18. `upgrade`/`post-install` refuse while a relay runs (`relay.lock`; both
+    through `use_refusals`).
 19. A `put-key` the laptop gave up on is followed by `remove-key`.
 20. Dialogs and credential checks are bounded globally.
 21. The relay program touches `key_dir` only after binding and locking,

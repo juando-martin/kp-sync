@@ -506,7 +506,10 @@ class UpgradeTest(Base):
         with self.subTest("kp-access owner"):
             unit = "kp-sync-access-owner-profile-other-office.service"
             self.system.app_units.append(unit)
-            self.refused("kp-access owner is running .*office")
+            self.refused(
+                "kp-access owner is running .*office.*"
+                "'systemctl --user stop kp-sync-access-owner-"
+            )
             self.system.app_units.remove(unit)
         with self.subTest("another profile"):
             other = up.ensure_run_dir("other")

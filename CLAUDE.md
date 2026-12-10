@@ -194,7 +194,7 @@ architecture chapter).
   lifetime. It reuses the access core above through the daemon protocol.
   It replaced kp-access, whose glue (`access_op.py`, `access-owner`) is
   removed; `[access_owners]` is ignored with a warning for one release,
-  and upgrades refuse while an old `access-owner` unit runs. Persisted
+  and `post-install` refuses while an old `access-owner` unit runs. Persisted
   and wire `access` names (relay chapter, "Names that never change") are
   never renamed.
 - **Hub + endpoints**: each machine running `kp-sync` has its own hub, the

@@ -330,7 +330,10 @@ it sends nothing but the requests for its package. Steps:
    can expire while it still serves, see the [relay chapter](relay.md));
    an active `kp-sync-access-owner-*` unit of any profile (kp-access's
    removed owner, whose `access-op` command is gone: "Migration from
-   kp-access"). A running daemon is asked;
+   kp-access"; an `upgrade` from the release before runs that release's
+   checks, so for that step only the new `post-install` refuses, after
+   the package was replaced, and names `systemctl --user stop UNIT`).
+   A running daemon is asked;
    whether one runs is read from `/proc/locks`, because connecting would
    start one and taking its lock would make a starting one fail. The
    kernel serves that table a page per read, so a lock changing
@@ -413,7 +416,7 @@ environment, only that the program the units would name is this
 installation's own `kp-sync`, as its installation record lists it (not a
 wrapper or another copy reporting the same version, a checkout or an
 editable installation). It refuses on step 2's
-leases, applications and kp-access owner units, but the daemon may be running, and neither a
+leases, applications, running relays and kp-access owner units, but the daemon may be running, and neither a
 pending decision's own lease nor an unfinished session (its owner dead;
 the restarted daemon finds it again from its record) counts, so a
 release fixing either can be installed by hand. It rewrites the units

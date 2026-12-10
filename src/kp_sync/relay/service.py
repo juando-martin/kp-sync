@@ -356,7 +356,15 @@ def _run_locked(
         result = {}
 
         def connect():
-            result["status"] = channel.run()
+            try:
+                result["status"] = channel.run()
+            except Exception as exc:
+                # Never a relay left running without its channel.
+                log.error(
+                    f"relay {name}: the ssh channel failed: "
+                    f"{exc.__class__.__name__}: {exc}"
+                )
+                result["status"] = 1
             if result["status"]:
                 stop.set()
 

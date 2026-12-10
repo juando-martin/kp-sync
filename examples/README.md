@@ -167,8 +167,9 @@ the previous version.
 ## Migration from kp-access
 
 The release that ships the relay removes kp-sync's kp-access glue: the
-`access-op` command and the `access-owner` service. Its `upgrade` and
-`post-install` refuse while an `access-owner` unit runs, and for one
+`access-op` command and the `access-owner` service. Its `post-install`
+(which `upgrade` runs after installing) refuses while an `access-owner`
+unit runs, so stop the owner first (step 1), and for one
 release an `[access_owners]` table is ignored with a warning (`doctor`
 reports it, and a kp-access `file-op-cmd` that still runs kp-sync).
 

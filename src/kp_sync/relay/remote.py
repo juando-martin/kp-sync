@@ -443,6 +443,7 @@ class Relay(object):
         self.heartbeat_timeout = config.get("heartbeat_timeout", 35)
         self.last_message = time.monotonic()
         self.rejected = {}
+        self.forward_failed = None
         self.allow = AllowList(config["allowed_hosts"])
 
     # control channel
@@ -788,8 +789,22 @@ class Relay(object):
     def serve(self, client, address):
         try:
             self.forward(client, address)
-        except Exception:
-            pass
+        except Exception as exc:
+            # Transfer errors end in _pump; this is a forward that could
+            # not start (socket gone, laptop server down): report it, at
+            # most once a minute.
+            now = time.monotonic()
+            with self.count_lock:
+                last = self.forward_failed
+                report = last is None or now - last >= REJECT_INTERVAL
+                if report:
+                    self.forward_failed = now
+            if report:
+                self.emit(
+                    "error",
+                    message="cannot forward a connection: %s: %s"
+                    % (exc.__class__.__name__, exc),
+                )
         finally:
             client.close()
             with self.count_lock:

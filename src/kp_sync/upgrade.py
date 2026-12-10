@@ -435,14 +435,33 @@ def use_refusals(
     # profile) would call the missing access-op command (relay chapter,
     # "Migration from kp-access").
     reasons += [
-        f"a kp-access owner is running ({unit}): stop it with the "
-        "previous release's 'kp-sync service stop access-owner NAME' "
-        "and migrate to the relay"
+        f"a kp-access owner is running ({unit}): stop it with "
+        f"'systemctl --user stop {unit}' and migrate to the relay "
+        "(see 'Migration from kp-access')"
         for unit in sorted(
             SystemdUser(runner=runner).active_units(ACCESS_OWNER_UNITS)
         )
     ]
-    return reasons
+    return reasons + relay_refusals()
+
+
+def relay_refusals() -> list[str]:
+    """A running relay of any profile: restarting its daemon would fail
+    its requests (a relay's access lease can expire while it still
+    serves, so its lock, held for its whole run, is what shows it;
+    relay chapter)."""
+    runtime = ensure_run_dir()
+    return [
+        f"a relay is running ({lock.parent.name}): stop it with "
+        "kp-sync service stop relay NAME"
+        for lock in sorted(
+            {
+                runtime / "relay.lock",
+                *runtime.parent.glob("kp-sync-*/relay.lock"),
+            }
+        )
+        if lock_held(lock)
+    ]
 
 
 def refusals(
@@ -485,20 +504,6 @@ def refusals(
     runtime = ensure_run_dir()
     if any(runtime.glob("keydisk-up-*.pending")):
         reasons.append("a key drive's attachment is not finished")
-    # A relay's access lease can expire while it still serves, so its
-    # lock, held for its whole run, is what shows it (relay chapter).
-    for lock in sorted(
-        {
-            runtime / "relay.lock",
-            directory / "relay.lock",
-            *runtime.parent.glob("kp-sync-*/relay.lock"),
-        }
-    ):
-        if lock_held(lock):
-            reasons.append(
-                f"a relay is running ({lock.parent.name}): stop it with "
-                "kp-sync service stop relay NAME"
-            )
     if stopped:
         return reasons
     for lock in sorted(

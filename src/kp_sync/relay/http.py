@@ -31,6 +31,11 @@ ERROR_INTERVAL = 60.0
 REALM = 'Basic realm="kp-sync"'
 
 
+def _shown(name):
+    """A client's user name as logged: never control characters."""
+    return name if users.valid_name(name) else "(an invalid name)"
+
+
 class ProxyError(Exception):
     """The connection did not start with a valid PROXY v1 line."""
 
@@ -226,7 +231,7 @@ class RelayState:
         self.limits.failure(peer)
         log.info(
             f"relay {self.name}: invalid credentials from {peer}"
-            + (f" for user {credentials[0]}" if credentials else "")
+            + (f" for user {_shown(credentials[0])}" if credentials else "")
         )
         return None
 
@@ -402,6 +407,14 @@ class Handler(BaseHTTPRequestHandler):
             self.refuse(403, str(exc))
         except (ClientError, ProtocolError) as exc:
             self.refuse(502, f"daemon request failed: {exc}")
+        except OSError as exc:
+            # Staging an upload (its lock, a full runtime directory):
+            # an ERROR, or a failed save would leave no trace.
+            log.error(
+                f"relay {state.name}: {name} from {self.peer} failed: "
+                f"{exc.__class__.__name__}: {exc}"
+            )
+            self.reply(503, "the laptop could not store the request")
         return False, None
 
     # GET
@@ -418,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.scheme == "http" and header is not None:
             log.error(
                 f"relay {state.name}: credentials sent over HTTP from "
-                f"{self.peer} (user {auth.user_name(header) or '?'}); "
+                f"{self.peer} (user {_shown(auth.user_name(header))}); "
                 "they crossed the network in clear: change that password"
             )
             return self.refuse(
