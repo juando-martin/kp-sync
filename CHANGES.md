@@ -19,6 +19,13 @@ hold the details; design decisions live in the `design/` chapters.
   `users.ini` format). A save cut by a stop, a crash or a lost network
   is completed at the next start or reported.
 - `kp-sync relay users ... --relay NAME` chooses a relay's users file.
+- `kp-sync relay cert NAME --import CERT KEY` copies an existing
+  certificate and key (kp-access's, so Windows keeps trusting it) after
+  checking that they match.
+- The window's Relays page: add, edit and remove relays, manage their
+  users (a password typed twice or generated and shown once), create or
+  import the certificate, check the intermediary, start and stop a
+  relay and read its journal.
 
 ### Removed
 

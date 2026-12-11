@@ -189,6 +189,16 @@ class AccessibilityTest(QtCase):
             "another machine": lambda: wizards.AnotherMachineDialog("t"),
             "join database": lambda: wizards.JoinDatabaseDialog(none, none),
             "new database password": lambda: wizards.NewPasswordDialog(),
+            "relay settings": lambda: wizards.RelayDialog(
+                "office", {"host": "h"}, "/vault/pass.kdbx", none
+            ),
+            "relay user": lambda: wizards.RelayUserDialog(lambda: "x" * 20),
+            "relay users": lambda: wizards.RelayUsersDialog(
+                "/u", lambda: [], none, none, lambda: "x"
+            ),
+            "relay certificate": lambda: wizards.RelayCertificateDialog(
+                "office", "h", lambda: False, none, none
+            ),
             "review": lambda: ReviewDialog(conflict_rows(CONFLICTS)),
         }
         for title, make in dialogs.items():

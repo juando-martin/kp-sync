@@ -948,6 +948,287 @@ class SessionsPage(Page):
         self.load()
 
 
+RUNNING = {"active", "activating", "reloading", "deactivating"}
+
+
+class RelaysPage(Page):
+    """Relays to a Windows KeePass: settings, users, certificate, and
+    the relay's service (PLAN 31).
+
+    ``relays`` provides ``read_relays()``, ``relay_service(action,
+    name)``, ``relay_check(name)``, ``relay_log(name)``,
+    ``relay_dialog(row, parent)``, ``remove_relay(row)``,
+    ``relay_users_dialog(row, parent)`` and
+    ``relay_certificate_dialog(row, parent)`` (``None`` leaves the
+    page read-only and empty). Reading contacts nothing: only **Check**
+    reaches the intermediary.
+    """
+
+    title = "Relays"
+
+    def __init__(self, relays=None):
+        super().__init__()
+        self.relays = relays
+        self.layout_.addWidget(
+            _plain(
+                tr(
+                    "A relay gives a Windows KeePass the database over HTTPS "
+                    "and the key file through a share on an intermediary "
+                    "reached by ssh. KeePass types a relay user and password "
+                    "in its Open URL dialog to save."
+                )
+            )
+        )
+        self.table = Table(
+            [
+                tr("Relay"),
+                tr("Intermediary"),
+                tr("Ports"),
+                tr("URL path"),
+                tr("Service"),
+                tr("Certificate"),
+                tr("Users"),
+            ]
+        )
+        self.table.setAccessibleName(tr("Configured relays"))
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.table.itemSelectionChanged.connect(self.update_buttons)
+        self.layout_.addWidget(self.table)
+        row = QHBoxLayout()
+        self.add = QPushButton(tr("Add..."))
+        self.add.setAccessibleName(tr("Add a relay"))
+        self.add.clicked.connect(lambda: self.open_settings(None))
+        self.edit = QPushButton(tr("Edit..."))
+        self.edit.setAccessibleName(tr("Edit the relay"))
+        self.edit.clicked.connect(lambda: self.open_settings(self.selected()))
+        self.remove = QPushButton(tr("Remove"))
+        self.remove.setAccessibleName(tr("Remove the relay"))
+        self.remove.clicked.connect(self.remove_selected)
+        for button in (self.add, self.edit, self.remove):
+            row.addWidget(button)
+        row.addStretch(1)
+        self.start = QPushButton(tr("Start"))
+        self.start.setAccessibleName(tr("Start the relay"))
+        self.stop = QPushButton(tr("Stop"))
+        self.stop.setAccessibleName(tr("Stop the relay"))
+        self.start.clicked.connect(lambda: self.act("start"))
+        self.stop.clicked.connect(lambda: self.act("stop"))
+        row.addWidget(self.start)
+        row.addWidget(self.stop)
+        self.layout_.addLayout(row)
+        row = QHBoxLayout()
+        self.users = QPushButton(tr("Users..."))
+        self.users.setAccessibleName(tr("The relay's users"))
+        self.users.clicked.connect(self.open_users)
+        self.certificate = QPushButton(tr("Certificate..."))
+        self.certificate.setAccessibleName(tr("The relay's certificate"))
+        self.certificate.clicked.connect(self.open_certificate)
+        self.check = QPushButton(tr("Check"))
+        self.check.setAccessibleName(
+            tr("Check the intermediary (contacts it over ssh)")
+        )
+        self.check.clicked.connect(lambda: self.act("check"))
+        self.journal = QPushButton(tr("Journal"))
+        self.journal.setAccessibleName(tr("Show the relay's journal"))
+        self.journal.clicked.connect(lambda: self.act("journal"))
+        for button in (self.users, self.certificate, self.check):
+            row.addWidget(button)
+        row.addStretch(1)
+        row.addWidget(self.journal)
+        self.layout_.addLayout(row)
+        self.message = _plain("")
+        self.message.setWordWrap(True)
+        self.layout_.addWidget(self.message)
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        self.output.setAccessibleName(tr("Relay output"))
+        self.layout_.addWidget(self.output, 1)
+        self.rows: list[dict] = []
+        self.dialogs: list = []
+        self.action = ""
+        self.reading = Task(self)
+        self.reading.done.connect(self.filled)
+        self.acting = Task(self)
+        self.acting.done.connect(self.acted)
+        self.update_buttons()
+
+    def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        self.load()
+
+    def load(self) -> None:
+        if self.relays is None or self.reading.running:
+            return
+        relays = self.relays
+        self.reading.start(lambda: relays.read_relays())
+
+    @staticmethod
+    def cells(row: dict) -> tuple[list[object], str]:
+        ports = []
+        if row.get("https_port"):
+            ports.append(f"HTTPS {row['https_port']}")
+        if row.get("http_port"):
+            ports.append(f"HTTP {row['http_port']}")
+        cert = row.get("certificate") or {}
+        if cert.get("state") == "ok":
+            shown = tr("until {date}").format(date=cert.get("expires", "?"))
+            tip = "\n".join(
+                [cert.get("subject", ""), *cert.get("names", ())]
+            ).strip()
+        elif cert.get("state") == "missing":
+            shown, tip = tr("missing"), ""
+        else:
+            shown, tip = tr("unreadable"), cert.get("error", "")
+        users = row.get("users")
+        return (
+            [
+                row["name"],
+                row.get("host", ""),
+                ", ".join(ports),
+                row.get("db_path") or "",
+                row.get("state", ""),
+                shown,
+                tr("unreadable") if users is None else users,
+            ],
+            tip or row["name"],
+        )
+
+    def filled(self, data, error) -> None:
+        if error:
+            self.message.setText(error)
+            return
+        chosen = self.selected()
+        self.rows = list(data or ())
+        self.table.fill([self.cells(row) for row in self.rows])
+        for index, row in enumerate(self.rows):
+            if chosen is not None and row["name"] == chosen["name"]:
+                self.table.selectRow(index)
+        self.update_buttons()
+
+    def selected(self) -> dict | None:
+        rows = {index.row() for index in self.table.selectedIndexes()}
+        if len(rows) != 1:
+            return None
+        row = rows.pop()
+        return self.rows[row] if 0 <= row < len(self.rows) else None
+
+    def update_buttons(self) -> None:
+        present = self.relays is not None
+        idle = present and not self.acting.running
+        row = self.selected()
+        running = row is not None and row.get("state") in RUNNING
+        self.add.setEnabled(present)
+        for button in (self.edit, self.users, self.certificate):
+            button.setEnabled(present and row is not None)
+        self.remove.setEnabled(idle and row is not None and not running)
+        self.start.setEnabled(idle and row is not None and not running)
+        self.stop.setEnabled(idle and running)
+        self.check.setEnabled(idle and row is not None)
+        self.journal.setEnabled(idle and row is not None)
+
+    def act(self, action: str) -> None:
+        row = self.selected()
+        if row is None or self.relays is None or self.acting.running:
+            return
+        name = row["name"]
+        relays = self.relays
+        texts = {
+            "start": tr("Starting {name}..."),
+            "stop": tr("Stopping {name}..."),
+            "check": tr("Checking {name}'s intermediary over ssh..."),
+            "journal": tr("Reading {name}'s journal..."),
+        }
+
+        def work():
+            if action == "check":
+                return relays.relay_check(name)
+            if action == "journal":
+                return relays.relay_log(name)
+            return relays.relay_service(action, name)
+
+        self.action = action
+        self.message.setText(texts[action].format(name=name))
+        self.acting.start(work)
+        self.update_buttons()
+
+    def acted(self, outcome, error) -> None:
+        if error:
+            self.message.setText(error)
+        elif self.action == "journal":
+            self.output.setPlainText(outcome or tr("No messages."))
+            self.message.setText(tr("The relay's latest messages."))
+        elif isinstance(outcome, str):
+            self.message.setText(outcome)
+        else:
+            self.output.setPlainText(outcome.output or "")
+            self.message.setText(
+                tr("Done.") if outcome.ok else tr("It failed; see below.")
+            )
+        self.update_buttons()
+        self.load()
+
+    def keep(self, dialog) -> None:
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            self.load()
+
+        dialog.finished.connect(closed)
+        dialog.show()
+
+    def open_settings(self, row) -> None:
+        if self.relays is None:
+            return
+        self.keep(self.relays.relay_dialog(row, self))
+
+    def open_users(self) -> None:
+        row = self.selected()
+        if row is None or self.relays is None:
+            return
+        self.keep(self.relays.relay_users_dialog(row, self))
+
+    def open_certificate(self) -> None:
+        row = self.selected()
+        if row is None or self.relays is None:
+            return
+        self.keep(self.relays.relay_certificate_dialog(row, self))
+
+    def confirm_remove(self, name: str) -> bool:
+        """Last question; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("Remove a relay"),
+            tr(
+                "Remove the relay {name} from this profile? Its settings are "
+                "deleted from the configuration file; its certificate, key "
+                "and users file stay."
+            ).format(name=name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def remove_selected(self) -> None:
+        row = self.selected()
+        if row is None or self.relays is None or self.acting.running:
+            return
+        if row.get("state") in RUNNING:
+            self.message.setText(
+                tr("Stop {name} before removing it.").format(name=row["name"])
+            )
+            return
+        if not self.confirm_remove(row["name"]):
+            return
+        relays = self.relays
+        self.action = "remove"
+        self.message.setText(tr("Removing {name}...").format(name=row["name"]))
+        self.acting.start(lambda: relays.remove_relay(row))
+        self.update_buttons()
+
+
 class DoctorPage(Page):
     """On-demand diagnostics and confirmed local repairs."""
 
@@ -2926,6 +3207,7 @@ class MainWindow(QMainWindow):
         self.drives = DrivesPage()
         self.password = PasswordPage(wizards)
         self.sessions = SessionsPage(wizards)
+        self.relays_page = RelaysPage(wizards)
         self.doctor = DoctorPage(wizards)
         self.history = HistoryPage(wizards)
         self.maintenance = MaintenancePage(wizards)
@@ -2949,6 +3231,7 @@ class MainWindow(QMainWindow):
             self.upgrade_page,
             self.settings_page,
             self.sessions,
+            self.relays_page,
             self.daemon_page,
             self.doctor,
             self.decisions,

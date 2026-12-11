@@ -973,6 +973,29 @@ def daemon_log(
         service = _daemon_unit(config)
     except ServiceError as exc:
         raise CommandError(str(exc)) from exc
+    return _journal(
+        [service, unit_names(config)["sync_service"]], lines, runner
+    )
+
+
+def relay_log(
+    config, name: str, *, lines: int = LOG_LINES, runner=subprocess.run
+) -> str:
+    """The latest messages of relay ``name``'s unit.
+
+    Raises:
+        CommandError: No such relay, or journalctl is missing or failed.
+    """
+    from kp_sync.services import ServiceError, service_unit
+
+    try:
+        unit = service_unit(config, "relay", name)
+    except ServiceError as exc:
+        raise CommandError(str(exc)) from exc
+    return _journal([unit], lines, runner)
+
+
+def _journal(units, lines: int, runner) -> str:
     command = [
         "journalctl",
         "--user",
@@ -980,8 +1003,7 @@ def daemon_log(
         "--quiet",
         "--output=short-iso",
         f"--lines={int(lines)}",
-        f"--unit={service}",
-        f"--unit={unit_names(config)['sync_service']}",
+        *(f"--unit={unit}" for unit in units),
     ]
     try:
         result = runner(
@@ -1000,6 +1022,46 @@ def daemon_log(
             or f"journalctl failed ({result.returncode})"
         )
     return result.stdout
+
+
+def relay_service(config, action: str, name: str, *, runner=None) -> Outcome:
+    """``service start|stop relay NAME``."""
+    if action not in {"start", "stop"}:
+        raise ValueError(f"unknown relay action: {action}")
+    return run(
+        config, "service", action, "relay", "--", name, **_runner(runner)
+    )
+
+
+def relay_check(config, name: str, *, runner=None) -> Outcome:
+    """``relay check NAME``: contacts the intermediary over ssh."""
+    return run(config, "relay", "check", "--", name, **_runner(runner))
+
+
+def relay_cert(
+    config,
+    name: str,
+    *,
+    hostname: str | None = None,
+    days: int | None = None,
+    files: tuple[str, str] | None = None,
+    force: bool = False,
+    runner=None,
+) -> Outcome:
+    """``relay cert NAME``: create one for ``hostname`` or import
+    ``files`` (certificate, key)."""
+    if (hostname is None) == (files is None):
+        raise ValueError("give a host name or the files to import")
+    arguments = ["relay", "cert"]
+    if files is not None:
+        arguments += ["--import", *map(str, files)]
+    else:
+        arguments += ["--hostname", hostname]
+        if days is not None:
+            arguments += ["--days", str(int(days))]
+    if force:
+        arguments.append("--force")
+    return run(config, *arguments, "--", name, **_runner(runner))
 
 
 def keepassxc_status(config) -> dict:

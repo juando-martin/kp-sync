@@ -519,7 +519,9 @@ join this list as one line and wait their turn.
     the chosen one, and the result lists the rewritten copies as
     "unchanged" (their state before the run). Name the chosen version
     and what each copy became. Small.
-31. **Relay management in the window.** Proposed 2026-12-10 (owner):
+31. **Relay management in the window.** Done 2026-12-11 (Relays page,
+    `gui/relay_setup.py`, `relay cert --import`). Proposed 2026-12-10
+    (owner):
     relays, their users, certificates, check, start/stop in the window
     (today CLI only). Medium. Owner, 2026-12-11: the page also adds,
     edits and removes `[relays.NAME]`; certificates are created or

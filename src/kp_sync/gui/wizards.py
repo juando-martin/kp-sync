@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from kp_sync.gui.commands import CommandError
+from kp_sync.gui.relay_setup import RelaySetupError
 from kp_sync.gui.session_setup import SessionSetupError
 
 
@@ -73,7 +74,7 @@ class Task(QObject):
             result = error = None
             try:
                 result = function()
-            except (CommandError, SessionSetupError) as exc:
+            except (CommandError, SessionSetupError, RelaySetupError) as exc:
                 error = str(exc)
             except Exception as exc:  # shown, never fatal to the window
                 error = f"{type(exc).__name__}: {exc}"
@@ -2090,6 +2091,566 @@ class AddSessionDialog(QDialog):
         super().reject()
 
 
+ACTIVE = {"active", "activating", "reloading", "deactivating"}
+
+
+def _ask(parent, title: str, text: str) -> bool:
+    """A question whose default is No."""
+    answer = QMessageBox.question(
+        parent,
+        title,
+        text,
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.No,
+    )
+    return answer == QMessageBox.StandardButton.Yes
+
+
+class RelayDialog(QDialog):
+    """Add or edit one ``[relays.NAME]`` (PLAN 31).
+
+    Args:
+        name: The relay's name, or ``""`` for a new one.
+        texts: The form's texts for the keys the file sets.
+        db_path: ``[access] db_path`` (shared by every relay).
+        save: ``(name, texts, db_path)`` -> None (``RelaySetupError``).
+    """
+
+    def __init__(self, name, texts, db_path, save, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QComboBox, QFormLayout, QScrollArea
+
+        from kp_sync.gui.relay_setup import FIELDS, default_text
+
+        self.setWindowTitle(
+            tr("Edit relay {name}").format(name=name)
+            if name
+            else tr("Add a relay")
+        )
+        self._save = save
+        self.applying = False
+        self.saved = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "A relay gives a Windows KeePass the database over HTTPS "
+                    "through an intermediary reached by ssh. Empty fields "
+                    "keep their default, shown in grey. A running relay "
+                    "uses the change after Stop and Start."
+                )
+            )
+        )
+        form = QFormLayout()
+        self.name = QLineEdit(name)
+        self.name.setPlaceholderText("office")
+        self.db_path = QLineEdit(db_path or "")
+        self.db_path.setPlaceholderText("/vault/pass.kdbx")
+        rows = [
+            (tr("Name"), self.name),
+            (tr("Database URL path (every relay)"), self.db_path),
+        ]
+        self.fields = {}
+        for key, label, kind in FIELDS:
+            value = texts.get(key, "")
+            if kind in {"bool", "anonymous"}:
+                field = QComboBox()
+                default = default_text(key)
+                field.addItem(
+                    tr("Default ({value})").format(value=default), ""
+                )
+                choices = (
+                    ("true", "false") if kind == "bool" else ("ask", "deny")
+                )
+                for choice in choices:
+                    field.addItem(choice, choice)
+                index = field.findData(value)
+                field.setCurrentIndex(max(index, 0))
+            else:
+                field = QLineEdit(value)
+                field.setPlaceholderText(default_text(key, name or "NAME"))
+            self.fields[key] = field
+            rows.append((tr(label), field))
+        inner = QWidget()
+        inner.setLayout(form)
+        for label, field in rows:
+            field.setAccessibleName(label)
+            form.addRow(label, field)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(inner)
+        layout.addWidget(scroll, 1)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        self.buttons = QDialogButtonBox()
+        self.save = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Save
+        )
+        self.save.clicked.connect(self.save_now)
+        self.close_button = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self.name.textChanged.connect(self.update_buttons)
+        self.saving = Task(self)
+        self.saving.done.connect(self.saved_now)
+        self.update_buttons()
+        self.resize(640, 620)
+
+    def texts(self) -> dict[str, str]:
+        texts = {}
+        for key, field in self.fields.items():
+            if isinstance(field, QLineEdit):
+                texts[key] = field.text()
+            else:
+                texts[key] = field.currentData() or ""
+        return texts
+
+    def update_buttons(self) -> None:
+        self.save.setEnabled(
+            bool(self.name.text().strip())
+            and not self.applying
+            and not self.saved
+        )
+        self.close_button.setEnabled(not self.applying)
+
+    def save_now(self) -> None:
+        if self.applying or self.saved:
+            return
+        name = self.name.text().strip()
+        texts = self.texts()
+        db_path = self.db_path.text().strip()
+        self.applying = True
+        self.message.setText(tr("Saving..."))
+        save = self._save
+        self.saving.start(lambda: save(name, texts, db_path))
+        self.update_buttons()
+
+    def saved_now(self, _result, error) -> None:
+        self.applying = False
+        if error:
+            self.message.setText(tr("Not saved:") + " " + error)
+        else:
+            self.saved = True
+            self.message.setText(
+                tr(
+                    "Saved. A running relay uses the change after Stop and "
+                    "Start."
+                )
+            )
+        self.update_buttons()
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
+class RelayUserDialog(QDialog):
+    """A relay user's name and password: typed twice, or generated.
+
+    A generated password is shown once, with **Copy**, to type in
+    KeePass's Open URL dialog. The password is only kept in memory.
+    """
+
+    def __init__(self, generate, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QFormLayout
+
+        self.setWindowTitle(tr("Add a relay user"))
+        self._generate = generate
+        self.result_answer = None
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "KeePass for Windows types this user and password in its "
+                    "Open URL dialog; it is not the database's password. "
+                    "An existing user's password is replaced."
+                )
+            )
+        )
+        form = QFormLayout()
+        self.name = QLineEdit()
+        self.password = QLineEdit()
+        self.repeat = QLineEdit()
+        for field in (self.password, self.repeat):
+            field.setEchoMode(QLineEdit.EchoMode.Password)
+        for label, field in (
+            (tr("User"), self.name),
+            (tr("Password"), self.password),
+            (tr("Repeat the password"), self.repeat),
+        ):
+            field.setAccessibleName(label)
+            form.addRow(label, field)
+        layout.addLayout(form)
+        row = QHBoxLayout()
+        self.generate = QPushButton(tr("Generate"))
+        self.generate.setAccessibleName(tr("Generate a password"))
+        self.generate.clicked.connect(self.generate_now)
+        row.addWidget(self.generate)
+        self.shown = QLineEdit()
+        self.shown.setReadOnly(True)
+        self.shown.setAccessibleName(tr("Generated password"))
+        self.shown.setVisible(False)
+        row.addWidget(self.shown, 1)
+        self.copy = QPushButton(tr("Copy"))
+        self.copy.setAccessibleName(tr("Copy the generated password"))
+        self.copy.setVisible(False)
+        self.copy.clicked.connect(self.copy_now)
+        row.addWidget(self.copy)
+        layout.addLayout(row)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+        for field in (self.name, self.password, self.repeat):
+            field.textChanged.connect(self.update_buttons)
+        self.shown.setMinimumWidth(
+            self.fontMetrics().horizontalAdvance("M" * 22)
+        )
+        self.update_buttons()
+        self.resize(520, 300)
+
+    def generate_now(self) -> None:
+        password = self._generate()
+        self.password.setText(password)
+        self.repeat.setText(password)
+        self.shown.setText(password)
+        self.shown.setVisible(True)
+        self.copy.setVisible(True)
+        self.message.setText(
+            tr(
+                "Copy it now: it is shown only in this window and kp-sync "
+                "keeps only its hash."
+            )
+        )
+
+    def copy_now(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.clipboard().setText(self.shown.text())
+
+    def update_buttons(self) -> None:
+        typed = self.password.text()
+        same = typed == self.repeat.text()
+        ok = bool(self.name.text().strip()) and bool(typed) and same
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(ok)
+        if typed and self.repeat.text() and not same:
+            self.message.setText(tr("The passwords differ."))
+        elif self.message.text() == tr("The passwords differ."):
+            self.message.setText("")
+
+    def answer(self) -> tuple[str, str]:
+        return self.name.text().strip(), self.password.text()
+
+    def done(self, result):
+        # Nothing of the password stays in the widgets once closed.
+        answer = self.answer()
+        super().done(result)
+        self.result_answer = answer if result else None
+        for field in (self.password, self.repeat, self.shown):
+            field.clear()
+
+
+class RelayUsersDialog(QDialog):
+    """The users of a relay's users file: names only; add, remove."""
+
+    def __init__(self, path, read, add, remove, generate, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Relay users"))
+        self._read = read
+        self._add = add
+        self._remove = remove
+        self._generate = generate
+        self.names: list[str] = []
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "Users of {path}. Users with a password can open and "
+                    "save from KeePass; a running relay sees changes at once."
+                ).format(path=path)
+            )
+        )
+        self.list = QListWidget()
+        self.list.setAccessibleName(tr("Relay users"))
+        self.list.itemSelectionChanged.connect(self.update_buttons)
+        layout.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.add = QPushButton(tr("Add user..."))
+        self.add.clicked.connect(self.add_now)
+        row.addWidget(self.add)
+        self.remove = QPushButton(tr("Remove user"))
+        self.remove.clicked.connect(self.remove_now)
+        row.addWidget(self.remove)
+        row.addStretch(1)
+        layout.addLayout(row)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        self.close_button = buttons.button(
+            QDialogButtonBox.StandardButton.Close
+        )
+        layout.addWidget(buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.finished_task)
+        self.reading = Task(self)
+        self.reading.done.connect(self.filled)
+        self.update_buttons()
+        self.resize(480, 400)
+        self.load()
+
+    def load(self) -> None:
+        if not self.reading.running:
+            self.reading.start(self._read)
+
+    def filled(self, names, error) -> None:
+        if error:
+            self.message.setText(error)
+            names = []
+        self.names = list(names or ())
+        self.list.clear()
+        for name in self.names:
+            item = QListWidgetItem(name)
+            self.list.addItem(item)
+        self.update_buttons()
+
+    def selected(self) -> str | None:
+        items = self.list.selectedItems()
+        return items[0].text() if len(items) == 1 else None
+
+    def update_buttons(self) -> None:
+        busy = self.task.running
+        self.add.setEnabled(not busy)
+        self.remove.setEnabled(not busy and self.selected() is not None)
+        self.close_button.setEnabled(not busy)
+
+    def ask_user(self):
+        """The new user's name and password, or None."""
+        dialog = RelayUserDialog(self._generate, self)
+        dialog.exec()
+        return dialog.result_answer
+
+    def add_now(self) -> None:
+        if self.task.running:
+            return
+        answer = self.ask_user()
+        if answer is None:
+            return
+        name, password = answer
+        if name in self.names and not _ask(
+            self,
+            tr("Relay users"),
+            tr("Replace the password of {name}?").format(name=name),
+        ):
+            return
+        add = self._add
+        self.message.setText(tr("Saving {name}...").format(name=name))
+        self.task.start(
+            lambda: add(name, password)
+            or tr("Saved {name}.").format(name=name)
+        )
+        self.update_buttons()
+
+    def remove_now(self) -> None:
+        name = self.selected()
+        if name is None or self.task.running:
+            return
+        if not _ask(
+            self,
+            tr("Relay users"),
+            tr(
+                "Remove the user {name}? KeePass can no longer save with it."
+            ).format(name=name),
+        ):
+            return
+        remove = self._remove
+        self.task.start(
+            lambda: remove(name) or tr("Removed {name}.").format(name=name)
+        )
+        self.update_buttons()
+
+    def finished_task(self, text, error) -> None:
+        self.message.setText(error or text)
+        self.update_buttons()
+        self.load()
+
+    def reject(self):
+        if self.task.running:
+            return
+        super().reject()
+
+
+class RelayCertificateDialog(QDialog):
+    """Create a relay's certificate, or import an existing pair.
+
+    Args:
+        name: The relay.
+        host: The default host name for a new certificate.
+        exists: ``()`` -> whether its certificate or key file exists.
+        create: ``(host, days, force)`` -> ``Outcome``.
+        import_files: ``(cert, key, force)`` -> ``Outcome``.
+    """
+
+    def __init__(self, name, host, exists, create, import_files, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QFormLayout, QRadioButton, QSpinBox
+
+        self.setWindowTitle(tr("Certificate of {name}").format(name=name))
+        self._exists = exists
+        self._create = create
+        self._import = import_files
+        self.applying = False
+        layout = QVBoxLayout(self)
+        self.make = QRadioButton(tr("Create a self-signed certificate"))
+        self.make.setChecked(True)
+        self.take = QRadioButton(
+            tr("Import an existing certificate and key (kp-access's, say)")
+        )
+        layout.addWidget(self.make)
+        form = QFormLayout()
+        self.host = QLineEdit(host)
+        self.days = QSpinBox()
+        self.days.setRange(1, 3650)
+        self.days.setValue(825)
+        for label, field in (
+            (tr("Host name"), self.host),
+            (tr("Valid for (days)"), self.days),
+        ):
+            field.setAccessibleName(label)
+            form.addRow(label, field)
+        layout.addLayout(form)
+        layout.addWidget(self.take)
+        form = QFormLayout()
+        self.cert = QLineEdit()
+        self.key = QLineEdit()
+        self.browse = {}
+        for label, field in (
+            (tr("Certificate (PEM)"), self.cert),
+            (tr("Key (PEM, unencrypted)"), self.key),
+        ):
+            field.setAccessibleName(label)
+            row = QHBoxLayout()
+            row.addWidget(field, 1)
+            button = QPushButton(tr("Browse..."))
+            button.setAccessibleName(
+                tr("Choose the file: {label}").format(label=label)
+            )
+            button.clicked.connect(
+                lambda _=False, target=field: self.choose(target)
+            )
+            self.browse[field] = button
+            row.addWidget(button)
+            form.addRow(label, row)
+        layout.addLayout(form)
+        layout.addWidget(
+            _label(
+                tr(
+                    "The files are copied, 0600; the originals are left "
+                    "alone. A running relay uses the new certificate after "
+                    "Stop and Start."
+                )
+            )
+        )
+        self.output = _text()
+        self.output.setAccessibleName(tr("Certificate result"))
+        layout.addWidget(self.output, 1)
+        self.buttons = QDialogButtonBox()
+        self.apply = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Apply
+        )
+        self.apply.clicked.connect(self.apply_now)
+        self.close_button = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(self.buttons)
+        for field in (self.host, self.cert, self.key):
+            field.textChanged.connect(self.update_buttons)
+        self.make.toggled.connect(self.update_buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.applied)
+        self.update_buttons()
+        self.resize(600, 480)
+
+    def choose(self, target: QLineEdit) -> None:
+        from PySide6.QtWidgets import QFileDialog
+
+        path, _ = QFileDialog.getOpenFileName(
+            self, target.accessibleName(), target.text() or str(Path.home())
+        )
+        if path:
+            target.setText(path)
+
+    def update_buttons(self) -> None:
+        creating = self.make.isChecked()
+        for field in (self.host, self.days):
+            field.setEnabled(creating and not self.applying)
+        for field in (self.cert, self.key, *self.browse.values()):
+            field.setEnabled(not creating and not self.applying)
+        filled = (
+            bool(self.host.text().strip())
+            if creating
+            else bool(self.cert.text().strip() and self.key.text().strip())
+        )
+        self.apply.setEnabled(filled and not self.applying)
+        self.close_button.setEnabled(not self.applying)
+
+    def apply_now(self) -> None:
+        if self.applying:
+            return
+        force = False
+        if self._exists():
+            if not _ask(
+                self,
+                self.windowTitle(),
+                tr(
+                    "This relay has a certificate or key already. Replace "
+                    "them? Windows then has to trust the new certificate."
+                ),
+            ):
+                return
+            force = True
+        creating = self.make.isChecked()
+        host, days = self.host.text().strip(), self.days.value()
+        cert, key = self.cert.text().strip(), self.key.text().strip()
+        create, take = self._create, self._import
+
+        def work():
+            if creating:
+                return create(host, days, force)
+            return take(cert, key, force)
+
+        self.applying = True
+        self.output.setPlainText(tr("Working..."))
+        self.task.start(work)
+        self.update_buttons()
+
+    def applied(self, outcome, error) -> None:
+        self.applying = False
+        if error:
+            self.output.setPlainText(error)
+        else:
+            self.output.setPlainText(
+                (outcome.output or "")
+                + ("" if outcome.ok else "\n" + tr("Nothing was changed."))
+            )
+        self.update_buttons()
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 class Wizards:
     """The window's wizards for one profile, running its commands."""
 
@@ -2341,6 +2902,125 @@ class Wizards:
             after
             if after is not None
             else "The daemon forgets it when it next restarts."
+        )
+
+    def read_relays(self) -> list[dict]:
+        from kp_sync.gui import relay_setup
+
+        return relay_setup.relays(self.current_config())
+
+    def relay_service(self, action: str, name: str):
+        from kp_sync.gui import commands
+
+        return commands.relay_service(self.config, action, name)
+
+    def relay_check(self, name: str):
+        from kp_sync.gui import commands
+
+        return commands.relay_check(self.config, name)
+
+    def relay_log(self, name: str) -> str:
+        from kp_sync.gui import commands
+
+        return commands.relay_log(self.current_config(), name)
+
+    def _relay_stopped(self, config, name: str) -> None:
+        """Refuse while the relay's unit runs (asked again now)."""
+        from kp_sync.services import ServiceError, _state, service_unit
+
+        try:
+            state = _state(service_unit(config, "relay", name))
+        except ServiceError as exc:
+            raise RelaySetupError(str(exc)) from exc
+        if state in ACTIVE:
+            raise RelaySetupError(f"stop the relay {name} first")
+
+    def relay_dialog(self, row=None, parent=None) -> RelayDialog:
+        """Add a relay (``row`` None) or edit the one ``row`` shows."""
+        from kp_sync.gui import relay_setup as setup
+
+        config = self.current_config()
+        written = dict(row["written"]) if row else {}
+
+        def save(name, texts, db_path):
+            options = setup.form_options(texts)
+            current = self.current_config()
+            if row is None:
+                setup.add_relay(current, name, options, db_path)
+                return
+            if name != row["name"]:
+                self._relay_stopped(current, row["name"])
+            setup.edit_relay(
+                current,
+                row["name"],
+                written,
+                options,
+                new_name=name,
+                db_path=db_path,
+            )
+
+        return RelayDialog(
+            row["name"] if row else "",
+            setup.option_texts(written),
+            config.access.get("db_path") or "",
+            save,
+            parent,
+        )
+
+    def remove_relay(self, row) -> str:
+        from kp_sync.gui import relay_setup as setup
+
+        config = self.current_config()
+        self._relay_stopped(config, row["name"])
+        setup.remove_relay(config, row["name"], dict(row["written"]))
+        return (
+            f"Removed {row['name']}. Its certificate, key and users file "
+            "are kept."
+        )
+
+    def relay_users_dialog(self, row, parent=None) -> RelayUsersDialog:
+        from kp_sync.gui import relay_setup as setup
+
+        path = row["users_file"]
+        return RelayUsersDialog(
+            path,
+            lambda: setup.user_names(path),
+            lambda name, password: setup.add_user(path, name, password),
+            lambda name: setup.remove_user(path, name),
+            setup.generate_password,
+            parent,
+        )
+
+    def relay_certificate_dialog(
+        self, row, parent=None
+    ) -> RelayCertificateDialog:
+        import os
+
+        from kp_sync.gui import commands
+
+        config = self.config
+        name = row["name"]
+
+        def exists():
+            settings = self.current_config().relays.get(name) or {}
+            return any(
+                os.path.lexists(settings[key])
+                for key in ("tls_cert", "tls_key")
+                if key in settings
+            )
+
+        host = row["host"].rpartition("@")[2]
+        return RelayCertificateDialog(
+            name,
+            host,
+            exists,
+            lambda host, days, force: commands.relay_cert(
+                config, name, hostname=host, days=days, force=force
+            ),
+            lambda cert, key, force: commands.relay_cert(
+                config, name, files=(cert, key), force=force
+            ),
+            parent,
         )
 
     def end_session(self, session_id: str):

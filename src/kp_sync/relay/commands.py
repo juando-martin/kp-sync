@@ -195,7 +195,7 @@ def import_command(config, name, cert_source, key_source, *, force=False):
                 output.write(data)
                 output.flush()
                 os.fsync(output.fileno())
-        # The copies are checked, so what is written is what was checked.
+        # The copies are checked: what is written is what was checked.
         try:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(
