@@ -52,6 +52,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Changed
 
+- When the intermediary's Python is missing or older than 3.7, the
+  relay and `relay check` say to set `remote_python` in
+  `[relays.NAME]` (for example `python3.12`).
 - `post-install` (also when `upgrade` runs it) refuses while a kp-access
   owner unit runs: stop it with the previous release first. `upgrade`
   and `post-install` refuse while a relay runs.

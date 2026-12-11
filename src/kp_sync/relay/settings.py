@@ -43,6 +43,16 @@ _PYTHON = re.compile(r"[A-Za-z0-9._/+][A-Za-z0-9._/+-]*\Z")
 _KEY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 
 
+def python_hint(name: str, python: str) -> str:
+    """How to point relay ``name`` at another Python on the
+    intermediary, after ``python`` could not run the relay."""
+    return (
+        f"{python} on the intermediary is missing or older than 3.7: set "
+        f"remote_python in [relays.{name}] to another one there, e.g. "
+        f'"python3.12" or a full path'
+    )
+
+
 def relay_directory(home):
     """``~/.config/kp-sync/relay``, the relay's private files."""
     return Path(home) / ".config" / "kp-sync" / "relay"

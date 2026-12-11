@@ -18,6 +18,7 @@ import threading
 import time
 
 from kp_sync import log, relay, remote_bootstrap
+from kp_sync.relay.settings import python_hint
 
 HEARTBEAT = 10
 HEARTBEAT_TIMEOUT = 35
@@ -31,6 +32,16 @@ BACKOFF_RESET = 300
 BIND_ERROR_AFTER = 120
 #: Relay program errors that stop the service; others are retried.
 FATAL_CODES = {"config", "key"}
+
+
+def _python_missing(lines, settings) -> bool:
+    """Whether the intermediary's shell could not find the relay's
+    Python ("command not found" or "No such file" naming it)."""
+    python = settings["remote_python"]
+    return any(
+        python in line and ("not found" in line or "No such file" in line)
+        for line in lines
+    )
 
 
 class Fatal(Exception):
@@ -254,8 +265,12 @@ class Channel:
             relog.join(5)
             if any("SyntaxError" in line for line in self.stderr_lines):
                 raise Fatal(
-                    "the remote Python cannot run the relay program "
-                    "(Python 3.7 or newer is needed)"
+                    "the remote Python cannot run the relay program: "
+                    + python_hint(self.name, self.settings["remote_python"])
+                ) from exc
+            if _python_missing(self.stderr_lines, self.settings):
+                raise Fatal(
+                    python_hint(self.name, self.settings["remote_python"])
                 ) from exc
             log.error(f"relay {self.name}: ssh ended: {exc}")
             return 0, None

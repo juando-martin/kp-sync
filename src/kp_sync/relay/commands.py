@@ -18,7 +18,7 @@ from kp_sync import log, remote_bootstrap
 from kp_sync.paths import ensure_private_directory
 from kp_sync.relay import users
 from kp_sync.relay.channel import ssh_argv
-from kp_sync.relay.settings import relay_directory
+from kp_sync.relay.settings import python_hint, relay_directory
 
 
 def users_file(config, relay=None, file=None):
@@ -389,13 +389,30 @@ def check_command(
         reason = detail[-1] if detail else "no answer"
         if "forward" in errors.lower():
             reason += " (the server may forbid unix-socket forwarding)"
+        python = settings["remote_python"]
+        if "SyntaxError" in errors or any(
+            python in line and ("not found" in line or "No such file" in line)
+            for line in detail
+        ):
+            reason += f" ({python_hint(name, python)})"
         rows.append(("connection", False, reason))
     else:
         version = tuple(int(x) for x in result["python"].split(".")[:2])
         rows.append(
             ("ssh forward", result["forward"] == "ok", result["forward"])
         )
-        rows.append(("python", version >= (3, 7), result["python"]))
+        rows.append(
+            (
+                "python",
+                version >= (3, 7),
+                result["python"]
+                + (
+                    ""
+                    if version >= (3, 7)
+                    else f" ({python_hint(name, settings['remote_python'])})"
+                ),
+            )
+        )
         rows.append(
             (
                 "shred",

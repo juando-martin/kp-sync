@@ -683,8 +683,28 @@ class ServeTest(ServeBase):
         self.start_relay(config)
         self.thread.join(60)
         self.assertEqual(self.result["status"], 1)
-        self.assertTrue(self.log.seen("Python 3.7 or newer"))
+        self.assertTrue(self.log.seen("older than 3.7"))
+        self.assertTrue(self.log.seen("remote_python in [relays.office]"))
         self.assertEqual(self.client.operations(), ["BEGIN", "END"])
+
+    def test_a_missing_remote_python_names_the_setting(self):
+        missing = self.root / "no-such" / "python3.12"
+        config = self.load(relay=f'remote_python = "{missing}"\n')
+        self.start_relay(config)
+        self.thread.join(60)
+        self.assertEqual(self.result["status"], 1)
+        self.assertTrue(self.log.seen("remote_python in [relays.office]"))
+        out = io.StringIO()
+        status = commands.check_command(
+            config,
+            "office",
+            ssh_prefix=[str(self.fake_ssh)],
+            remote_dir=str(self.remote),
+            out=out,
+        )
+        self.assertEqual(status, 1)
+        self.assertIn("connection: ERROR", out.getvalue())
+        self.assertIn("remote_python in [relays.office]", out.getvalue())
 
 
 class BeginTest(unittest.TestCase):
