@@ -797,13 +797,18 @@ asks the password twice on the terminal; for an existing user it
 replaces the password. A running relay sees changes at once. Users with a password can save
 from KeePass; opening without one needs approval in a desktop dialog.
 .TP
-\fBrelay cert\fR \fINAME\fR \fB\-\-hostname\fR \fIHOST\fR [\fB\-\-days\fR \fIN\fR] [\fB\-\-force\fR]
+\fBrelay cert\fR \fINAME\fR (\fB\-\-hostname\fR \fIHOST\fR [\fB\-\-days\fR \fIN\fR] | \fB\-\-import\fR \fICERT\fR \fIKEY\fR) [\fB\-\-force\fR]
 Create a self-signed certificate and key for relay
 .I NAME
 with
-.BR openssl (1).
-Copying kp-access's certificate and key instead keeps Windows trusting
-the same certificate.
+.BR openssl (1),
+or, with
+.BR \-\-import ,
+copy an existing PEM certificate and its unencrypted key (kp-access's,
+say, so Windows keeps trusting the same certificate). The pair must
+match; the copies are written 0600 and the source files are left alone.
+Existing files are replaced only with
+.BR \-\-force .
 .TP
 \fBrelay check\fR \fINAME\fR
 Probe the relay's intermediary over ssh (this contacts it): unix-socket

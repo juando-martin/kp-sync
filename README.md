@@ -248,7 +248,7 @@ key_name = "pass.keyx"
 ```
 
 ```sh
-kp-sync relay cert office --hostname intermediary.example  # or copy one
+kp-sync relay cert office --hostname intermediary.example  # or --import CERT KEY
 kp-sync relay users add alice   # asks the password; needed to save
 kp-sync relay check office      # contacts the intermediary
 kp-sync service start relay office

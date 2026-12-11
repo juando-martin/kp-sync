@@ -176,10 +176,8 @@ reports it, and a kp-access `file-op-cmd` that still runs kp-sync).
 1. With the old release, stop the owner:
    `kp-sync --profile HOST service stop access-owner NAME`.
 2. Upgrade as above.
-3. Copy kp-access's certificate and key, so Windows keeps trusting the
-   same certificate, and its `users.ini` (the same format) into
-   `~/.config/kp-sync/relay/` (directory 0700, files 0600): as
-   `NAME.crt`, `NAME.key` and `users`, or set `tls_cert`, `tls_key` and
+3. Copy kp-access's `users.ini` (the same format) to
+   `~/.config/kp-sync/relay/users` (directory 0700, file 0600), or set
    `users_file`.
 4. Replace `[access_owners.NAME]` with `[relays.NAME]`, translating
    kp-access's options (owner or `--remote-` forms): `--server-host` →
@@ -191,7 +189,10 @@ reports it, and a kp-access `file-op-cmd` that still runs kp-sync).
    `--reapprove-window-secs` → `reapprove_window`,
    `--challenge-basic-auth` → `challenge_basic_auth`,
    `--max-put-body-bytes` → `max_put_bytes`, `--remote-python` →
-   `remote_python`. `--path-name` stays `[access].db_path`.
+   `remote_python`. `--path-name` stays `[access].db_path`. Then import
+   kp-access's certificate and key, so Windows keeps trusting the same
+   certificate: `kp-sync --profile HOST relay cert NAME --import CERT
+   KEY` (or the window's Relays page).
 5. `kp-sync --profile HOST relay check NAME` (contacts the
    intermediary), then `kp-sync --profile HOST service start relay NAME`;
    open the database from Windows as before. If KeePass remembered other

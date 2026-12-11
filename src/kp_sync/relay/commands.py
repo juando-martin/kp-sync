@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -141,6 +142,80 @@ def cert_command(
         os.replace(new_key, key)
         os.replace(new_cert, cert)
     log.info(f"wrote {cert} and {key} for {hostname}")
+    return 0
+
+
+MAX_PEM = 1024 * 1024
+
+
+class _Encrypted(Exception):
+    """The key asked for a passphrase."""
+
+
+def _no_passphrase():
+    raise _Encrypted
+
+
+def import_command(config, name, cert_source, key_source, *, force=False):
+    """Copy an existing certificate and key into relay ``name``'s files.
+
+    Both must load together as one TLS identity (a key that does not
+    match the certificate, or that needs a passphrase, is refused). The
+    copies are written 0600; the source files are left alone.
+    """
+    settings = config.relays.get(name)
+    if settings is None:
+        log.error(f"no configured relay named {name!r}")
+        return 1
+    cert, key = Path(settings["tls_cert"]), Path(settings["tls_key"])
+    if not force and (os.path.lexists(cert) or os.path.lexists(key)):
+        log.error(f"{cert} or {key} exists; add --force to replace them")
+        return 1
+    contents = []
+    for source in (cert_source, key_source):
+        path = Path(source).expanduser()
+        try:
+            with open(path, "rb") as stream:
+                data = stream.read(MAX_PEM + 1)
+        except OSError as exc:
+            log.error(f"cannot read {path}: {exc}")
+            return 1
+        if len(data) > MAX_PEM:
+            log.error(f"{path} is too large for a PEM file")
+            return 1
+        contents.append(data)
+    for path in (cert, key):
+        if not path.parent.exists():
+            ensure_private_directory(path.parent)
+    with tempfile.TemporaryDirectory(dir=key.parent) as work:
+        new_cert, new_key = Path(work) / "cert", Path(work) / "key"
+        for target, data in zip((new_cert, new_key), contents):
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as output:
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
+        # The copies are checked, so what is written is what was checked.
+        try:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(
+                str(new_cert), str(new_key), password=_no_passphrase
+            )
+        except _Encrypted:
+            log.error(
+                f"{key_source} needs a passphrase; the relay needs an "
+                "unencrypted key (openssl pkey -in KEY -out NEW_KEY)"
+            )
+            return 1
+        except (ssl.SSLError, OSError, ValueError) as exc:
+            log.error(
+                f"{cert_source} and {key_source} are not a PEM certificate "
+                f"and its matching key: {exc}"
+            )
+            return 1
+        os.replace(new_key, key)
+        os.replace(new_cert, cert)
+    log.info(f"wrote {cert} and {key} from {cert_source} and {key_source}")
     return 0
 
 

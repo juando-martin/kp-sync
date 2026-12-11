@@ -575,10 +575,12 @@ Steps (`examples/README.md`, "Migration from kp-access"):
 1. Before upgrading, stop the owner with the old release:
    `kp-sync service stop access-owner NAME`.
 2. Upgrade.
-3. Copy kp-access's certificate and key (so Windows keeps trusting them)
-   and `users.ini` into `~/.config/kp-sync/relay/` (0700; files 0600).
+3. Copy kp-access's `users.ini` to `~/.config/kp-sync/relay/users`
+   (0700; file 0600).
 4. Configure `[relays.NAME]` from `[access_owners.NAME]`'s host and
    kp-access's server options (address, ports, allow-list, key share
-   directory and name, key wait), then delete `[access_owners]`.
+   directory and name, key wait), then delete `[access_owners]`. Import
+   kp-access's certificate and key (so Windows keeps trusting them) with
+   `kp-sync relay cert NAME --import CERT KEY`.
 5. `kp-sync relay check NAME`, then `kp-sync service start relay NAME`.
 6. Uninstall kp-access on the intermediary and the laptop.

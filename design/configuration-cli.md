@@ -82,7 +82,7 @@ mistake. Keys:
   CIDR networks, IPv4 octet globs, `*.SUFFIX` for one label, `**.SUFFIX`
   for one or more, exact host names), `key_dir` and `key_name` (required
   with a key file; the profile's key file at most 512 KiB), `key_wait`
-  (60 s after the last delivery), `approve_timeout` (30),
+  (180 s after the last delivery), `approve_timeout` (30),
   `reapprove_window` (0; the reported peer can be forged, see the relay
   chapter), `anonymous_get` (`ask` or `deny`), `challenge_basic_auth`
   (true; HTTPS GET only), `challenge_window` (10), `max_put_bytes`

@@ -590,7 +590,15 @@ def _add_relay_arguments(command_parser) -> None:
         "cert", help="create a self-signed certificate for a relay"
     )
     cert.add_argument("name", metavar="NAME")
-    cert.add_argument("--hostname", required=True)
+    source = cert.add_mutually_exclusive_group(required=True)
+    source.add_argument("--hostname", help="create one for this host name")
+    source.add_argument(
+        "--import",
+        dest="import_files",
+        nargs=2,
+        metavar=("CERT", "KEY"),
+        help="copy an existing PEM certificate and its unencrypted key",
+    )
     cert.add_argument("--days", type=int, default=825)
     cert.add_argument("--force", action="store_true")
     check = actions.add_parser(
@@ -1337,6 +1345,10 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                     args.user,
                     args.file,
                     relay=args.relay,
+                )
+            if args.relay_action == "cert" and args.import_files:
+                return commands.import_command(
+                    config, args.name, *args.import_files, force=args.force
                 )
             if args.relay_action == "cert":
                 return commands.cert_command(

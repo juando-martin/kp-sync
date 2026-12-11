@@ -15,6 +15,7 @@ import os
 import shutil
 import socket
 import ssl
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -953,6 +954,84 @@ class CommandsTest(Base):
         )
         self.assertNotEqual(cert.read_bytes(), before)
         self.assertEqual(commands.cert_command(config, "office", "-bad"), 1)
+
+    @unittest.skipUnless(shutil.which("openssl"), "requires openssl")
+    def test_cert_import(self):
+        source = self.root / "kp-access"
+        source.mkdir()
+
+        def pair(stem, *passphrase):
+            cert, key = source / f"{stem}.crt", source / f"{stem}.key"
+            subprocess.run(
+                [
+                    "openssl",
+                    "req",
+                    "-x509",
+                    "-newkey",
+                    "ec",
+                    "-pkeyopt",
+                    "ec_paramgen_curve:P-256",
+                    "-days",
+                    "2",
+                    "-subj",
+                    f"/CN={stem}",
+                    "-keyout",
+                    str(key),
+                    "-out",
+                    str(cert),
+                    *(
+                        ["-passout", "pass:secret"]
+                        if passphrase
+                        else ["-nodes"]
+                    ),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            return cert, key
+
+        first, second, locked = pair("one"), pair("two"), pair("three", 1)
+        cert, key = (
+            self.root / "relay" / "c.crt",
+            self.root / "relay" / "c.key",
+        )
+        config = self.load(relay="")
+        config.relays["office"]["tls_cert"] = cert
+        config.relays["office"]["tls_key"] = key
+        originals = {path: path.read_bytes() for path in (*first, *second)}
+        self.assertEqual(commands.import_command(config, "office", *first), 0)
+        self.assertEqual(cert.read_bytes(), first[0].read_bytes())
+        self.assertEqual(key.read_bytes(), first[1].read_bytes())
+        self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(cert.stat().st_mode & 0o777, 0o600)
+        # Existing files need --force.
+        self.assertEqual(commands.import_command(config, "office", *second), 1)
+        self.assertEqual(cert.read_bytes(), first[0].read_bytes())
+        # A key of another certificate, or one with a passphrase.
+        for bad in ((first[0], second[1]), locked):
+            self.assertEqual(
+                commands.import_command(config, "office", *bad, force=True), 1
+            )
+            self.assertEqual(cert.read_bytes(), first[0].read_bytes())
+            self.assertEqual(key.read_bytes(), first[1].read_bytes())
+        self.assertEqual(
+            commands.import_command(config, "office", *second, force=True), 0
+        )
+        self.assertEqual(cert.read_bytes(), second[0].read_bytes())
+        self.assertEqual(
+            {path: path.read_bytes() for path in originals}, originals
+        )
+        self.assertEqual(
+            commands.import_command(
+                config, "office", source / "missing", second[1], force=True
+            ),
+            1,
+        )
+        self.assertEqual(
+            commands.import_command(config, "other", *second, force=True), 1
+        )
+        # No temporary file is left next to them.
+        self.assertEqual(sorted(cert.parent.iterdir()), sorted([cert, key]))
 
     def test_check(self):
         config = self.load()
