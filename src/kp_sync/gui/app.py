@@ -3774,6 +3774,17 @@ class MainWindow(QMainWindow):
             self.profile_menu.addAction(tr("No profiles found")).setEnabled(
                 False
             )
+        # A new profile comes with its database: a new one, or one that
+        # is in the cloud already (the Machines page's same wizards).
+        self.profile_menu.addSeparator()
+        self.new_profile_action = self.profile_menu.addAction(
+            tr("New profile with a new database...")
+        )
+        self.new_profile_action.triggered.connect(self.open_new_database)
+        self.join_profile_action = self.profile_menu.addAction(
+            tr("New profile for an existing database...")
+        )
+        self.join_profile_action.triggered.connect(self.open_join_database)
 
     def open_profile(self, profile: str | None) -> None:
         try:

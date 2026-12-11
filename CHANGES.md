@@ -7,6 +7,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Added
 
+- The window's Profile menu creates a profile: with a new database, or
+  for an existing one (the Machines page's New database and Join
+  windows).
 - `kp-sync retire-copy` retires a machine no longer used, or an old
   cloud remote, from the shared history now instead of after
   `keep_days`, with **Retire...** on the Machines and Copies pages. It

@@ -411,6 +411,10 @@ one starts this
 same Python installation as `python -m kp_sync --profile NAME gui`
 detached with stdio closed; no shell is used. The per-profile GUI lock and private socket decide whether
 an already-running window is shown or a new one starts.
+Below the profiles, **New profile with a new database...** and **New
+profile for an existing database...** open the Machines page's **New
+database** and **Join existing database** windows: a profile is always
+created with its database, never empty.
 
 **Join existing database...** is next to **New database...** on Machines.
 It requires a profile name, an existing `rclone REMOTE:PATH`, key file

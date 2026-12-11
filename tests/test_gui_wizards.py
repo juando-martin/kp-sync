@@ -3219,7 +3219,14 @@ class ProfileWindowTest(QtCase):
         actions = window.profile_menu.actions()
         self.assertEqual(
             [action.text() for action in actions],
-            ["Default profile", "lab", "work"],
+            [
+                "Default profile",
+                "lab",
+                "work",
+                "",
+                "New profile with a new database...",
+                "New profile for an existing database...",
+            ],
         )
         self.assertTrue(actions[2].isChecked())
         self.assertFalse(actions[0].isChecked())
@@ -3236,9 +3243,24 @@ class ProfileWindowTest(QtCase):
         custom = self.window(profile=None, default_profile=False)
         custom.fill_profiles()
         self.assertEqual(
-            [a.isChecked() for a in custom.profile_menu.actions()],
+            [a.isChecked() for a in custom.profile_menu.actions()[:3]],
             [False, False, False],
         )
+
+    def test_profile_menu_creates_a_profile_with_its_database(self):
+        window = self.window()
+        window.fill_profiles()
+        with (
+            patch.object(window, "open_new_database") as new,
+            patch.object(window, "open_join_database") as join,
+        ):
+            # Connected at fill time: refill so the patches are used.
+            window.fill_profiles()
+            window.new_profile_action.trigger()
+            new.assert_called_once()
+            join.assert_not_called()
+            window.join_profile_action.trigger()
+            join.assert_called_once()
 
     def test_a_config_file_is_the_default_profile_only_as_config_toml(self):
         import tempfile
