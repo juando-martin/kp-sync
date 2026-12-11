@@ -2573,6 +2573,19 @@ class EngineTest(unittest.TestCase):
         )
         state.save(self.run_dir / "state.json")
 
+        self.engine.ui = FakeUI()
+        preview = self.engine.restore(
+            "file", str(old_path), mode="replace", dry_run=True
+        )
+        # PLAN 30: the preview names the chosen version.
+        self.assertEqual(preview.action, "would restore")
+        self.assertEqual(preview.restored, old_sha)
+        self.assertEqual(preview.current, before_merge_sha)
+        self.assertEqual(
+            set(preview.changed), {"hub:test-host", "file:a", "file:b"}
+        )
+        self.assertEqual(sha256_file(str(self.hub_path))[0], before_merge_sha)
+
         restore_ui = FakeUI(
             reviews=[{f"restore:entry:{restored_id}:existence": "other"}],
             confirmations=[True, True],
@@ -2581,6 +2594,9 @@ class EngineTest(unittest.TestCase):
         merged = self.engine.restore("file", str(old_path), mode="merge")
 
         self.assertEqual(merged.action, "committed")
+        self.assertEqual(merged.restored, old_sha)
+        # The copies were unchanged before the run and rewritten by it.
+        self.assertEqual(set(merged.classifications.values()), {"rewritten"})
         merged_db = PyKeePass(
             str(self.hub_path), "test-password", keyfile=key_file
         )

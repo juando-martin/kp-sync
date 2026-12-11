@@ -132,6 +132,8 @@ class PreparedRestore:
     key_file: Path | None
     reason: str | None = None
     cancelled: bool = False
+    # The hash of the version, backup or file the user chose.
+    chosen: str | None = None
 
 
 @dataclass(frozen=True)
@@ -167,6 +169,8 @@ class SyncResult:
     cloud: dict[str, dict[str, object]] = field(default_factory=dict)
     # The history's database record (status only; PLAN 17).
     database: dict[str, str] = field(default_factory=dict)
+    # A restore's chosen version (its source's hash), as asked for.
+    restored: str | None = None
 
     @property
     def consistent(self) -> bool:
@@ -194,6 +198,7 @@ class SyncError(RuntimeError):
 RECHECK_WINDOW = 5.0
 # Result label of a copy proven empty and filled by this run.
 INSTALLED = "installed"
+REWRITTEN = "rewritten"
 
 
 def _drive_copy_identity(identity: str) -> str:
@@ -1265,6 +1270,7 @@ class SyncEngine:
                         decisions=PendingStore(self.run_directory).load()[
                             "decisions"
                         ],
+                        restored=restore_plan.chosen,
                     )
                 return SyncResult(
                     current=current,
@@ -1949,6 +1955,14 @@ class SyncEngine:
             self._forget_copy_passwords()
             self._confirm_replica_failures(set(copy_keys))
             self._report_refilled(candidate_sha, copy_keys)
+            # A restore names the copies it wrote over, which were
+            # classified before the run (usually unchanged).
+            rewritten = (
+                {item.identity for item in target_observations}
+                & set(copy_keys)
+                if restore_plan is not None
+                else set()
+            )
             return SyncResult(
                 current=current,
                 action="committed",
@@ -1960,7 +1974,11 @@ class SyncEngine:
                         INSTALLED
                         if key in copy_keys
                         and value.state == CopyState.MISSING
-                        else value.state.value
+                        else (
+                            REWRITTEN
+                            if key in rewritten
+                            else value.state.value
+                        )
                     )
                     for key, value in classified.items()
                 },
@@ -1978,6 +1996,9 @@ class SyncEngine:
                 ),
                 missing=tuple(sorted(missing)),
                 restarted=restarted,
+                restored=(
+                    restore_plan.chosen if restore_plan is not None else None
+                ),
             )
 
     def _check_drive_stores(self, *, dry_run: bool) -> None:
@@ -2787,9 +2808,13 @@ class SyncEngine:
             if source_info.sha256 in state.versions
             else None
         )
+
+        def prepared(*args, **kwargs):
+            return PreparedRestore(*args, chosen=source_info.sha256, **kwargs)
+
         password, key_file = self._request_credentials()
         if password is None:
-            return PreparedRestore(
+            return prepared(
                 None,
                 (),
                 None,
@@ -2811,7 +2836,7 @@ class SyncEngine:
                 credential_resolver=self._resolve_alternate_credentials,
             )
             if outcome.unresolved:
-                return PreparedRestore(
+                return prepared(
                     None,
                     (),
                     outcome.password,
@@ -2819,7 +2844,7 @@ class SyncEngine:
                     "restore conflicts need review; no copies were changed",
                 )
             if outcome.candidate is None:
-                return PreparedRestore(None, (current,), password, key_file)
+                return prepared(None, (current,), password, key_file)
             password = outcome.password or password
             key_file = (
                 outcome.key_file if outcome.password is not None else key_file
@@ -2871,7 +2896,7 @@ class SyncEngine:
             )
         )
         if candidate_info.sha256 == current:
-            return PreparedRestore(None, parents, password, key_file)
+            return prepared(None, parents, password, key_file)
 
         from pykeepass import PyKeePass
         from kp_sync.merge import _entity_equal, _entity_maps
@@ -2910,7 +2935,7 @@ class SyncEngine:
             )
             is not True
         ):
-            return PreparedRestore(None, (), None, None, cancelled=True)
+            return prepared(None, (), None, None, cancelled=True)
         endpoint = FileEndpoint(
             "restore candidate", candidate_path, readonly=True
         )
@@ -2922,7 +2947,7 @@ class SyncEngine:
             candidate_info.size,
             candidate_path,
         )
-        return PreparedRestore(source, parents, password, key_file)
+        return prepared(source, parents, password, key_file)
 
     def _plan_action(
         self,

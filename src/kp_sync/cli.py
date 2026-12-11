@@ -1294,13 +1294,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 versions=status_versions,
             )
         else:
-            print(f"{result.action}: {result.current or 'no known version'}")
-            for identity, state in sorted(result.classifications.items()):
-                print(f"  {copy_label(config, identity)}: {state}")
-            if result.pending:
-                print(f"  pending: {result.pending}")
-            if result.missing:
-                print(f"  unreachable: {', '.join(result.missing)}")
+            _print_result(result.to_dict(), config)
         if args.command == "status":
             return 10 if result_dict["action"] != "unchanged" else 0
         if result.pending:
@@ -1395,15 +1389,24 @@ def _print_result(result, config, *, daemon=False):
     from kp_sync.log import info
 
     output = info if daemon else print
-    output(
-        (
-            f"{result.get('action', 'completed')}: "
-            f"{result.get('current') or 'no known version'}"
-        )
-    )
+    action = result.get("action", "completed")
+    current = result.get("current") or "no known version"
+    restored = result.get("restored")
+    rewrites = set()
+    if restored and action == "would restore":
+        # The copies still hold the current version: name the chosen
+        # one, and what each copy would become.
+        output(f"would restore: {restored} (current: {current})")
+        rewrites = set(result.get("changed") or ())
+    elif restored and action == "committed":
+        output(f"committed: {current} (restored from {restored})")
+    else:
+        output(f"{action}: {current}")
     for identity, classification in sorted(
         result.get("classifications", {}).items()
     ):
+        if identity in rewrites:
+            classification = "would be rewritten"
         output(f"  {copy_label(config, identity)}: {classification}")
     if result.get("pending"):
         output(f"  pending: {result['pending']}")

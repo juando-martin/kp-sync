@@ -934,4 +934,10 @@ history that the old content is wanted.
   backups) and committed as a new version whose parents are the current
   version and, when known, the restored one. It is therefore never seen as
   stale: copies that missed the restore are merged with it normally.
-- `--dry-run` shows what would change without writing anything.
+- `--dry-run` shows what would change without writing anything: the
+  chosen version (`would restore: CHOSEN (current: CURRENT)`) and the
+  copies that would be rewritten. A merge whose differences need review
+  stays pending, since a preview asks nothing. The result names the new
+  current version and the chosen one (`committed: NEW (restored from
+  CHOSEN)`), and the copies it wrote over as `rewritten` (results carry
+  the chosen hash as `restored`).

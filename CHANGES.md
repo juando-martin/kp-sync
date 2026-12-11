@@ -42,6 +42,10 @@ hold the details; design decisions live in the `design/` chapters.
 - `upgrade --check --json` reports an installation it cannot upgrade
   (a checkout, an editable install) as a refusal in its report instead
   of failing without one, so the Upgrade page shows why.
+- `restore --dry-run` names the chosen version instead of the current
+  one, and which copies would be rewritten; a finished restore names
+  the version restored from and lists the copies it rewrote as
+  `rewritten` instead of `unchanged`.
 
 ## 0.13.0 (2026-12-08)
 

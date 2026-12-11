@@ -196,7 +196,8 @@ it is handled.
     as the only source; see "Unknown copies" in the sync algorithm.
   - `missing`: unreachable or absent. A committed run's summary shows a
     copy it filled (an attached drive or cloud folder without a
-    database, a missing hub) as `installed` instead.
+    database, a missing hub) as `installed` instead, and a restore the
+    copies it wrote over as `rewritten`.
   The **current version** is computed from the versions held by reachable
   copies: the **heads** are those that are not an ancestor of another one.
   With one head, it is the current version. With several (branches that

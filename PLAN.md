@@ -512,7 +512,9 @@ join this list as one line and wait their turn.
     (the environment refusal is the report's first). Proposed 2026-12-08
     (live check): it exits 1 with "runs from a checkout" and no JSON;
     report that as a refusal in the usual report. Small.
-30. **Restore wording.** Proposed 2026-12-08 (live check): the restore
+30. **Restore wording.** Done 2026-12-11 (results carry `restored`;
+    copies written over are `rewritten`). Proposed 2026-12-08 (live
+    check): the restore
     preview prints the current version ("would restore: CURRENT"), not
     the chosen one, and the result lists the rewritten copies as
     "unchanged" (their state before the run). Name the chosen version

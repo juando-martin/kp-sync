@@ -451,6 +451,56 @@ class SkeletonTest(unittest.TestCase):
             )
             serve.assert_called_once_with("test", "aabbccdd", diagnostic=True)
 
+    def test_restore_results_name_the_chosen_version(self):
+        # PLAN 30: not the current version, and what each copy becomes.
+        from unittest.mock import patch
+        from kp_sync.cli import _print_result
+
+        def printed(result):
+            output = io.StringIO()
+            with (
+                patch("kp_sync.cli.copy_label", lambda _, key: key),
+                contextlib.redirect_stdout(output),
+            ):
+                _print_result(result, None)
+            return output.getvalue().splitlines()
+
+        old, now, new = "a" * 64, "b" * 64, "c" * 64
+        self.assertEqual(
+            printed(
+                {
+                    "action": "would restore",
+                    "current": now,
+                    "restored": old,
+                    "changed": ["hub:h"],
+                    "classifications": {
+                        "hub:h": "unchanged",
+                        "file:ro": "unchanged",
+                    },
+                }
+            ),
+            [
+                f"would restore: {old} (current: {now})",
+                "  file:ro: unchanged",
+                "  hub:h: would be rewritten",
+            ],
+        )
+        self.assertEqual(
+            printed(
+                {
+                    "action": "committed",
+                    "current": new,
+                    "restored": old,
+                    "classifications": {"hub:h": "rewritten"},
+                }
+            ),
+            [f"committed: {new} (restored from {old})", "  hub:h: rewritten"],
+        )
+        self.assertEqual(
+            printed({"action": "committed", "current": new}),
+            [f"committed: {new}"],
+        )
+
     def test_restore_and_history_cli_routes(self):
         from unittest.mock import patch
         from types import SimpleNamespace
