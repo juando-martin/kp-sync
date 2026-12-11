@@ -308,9 +308,10 @@ its final, so a default upgrade never replaces it with that final.
 `--check` prints the installed and the available version and what would
 refuse the upgrade, and changes nothing. With `--json` it emits one
 report (`installed`, `newest`, `action`, `can_upgrade`, `refusals`,
-`extras`) and exits 1 for a refusal; an error before the report (PyPI
-unreachable, a lock held) also exits 1, with no JSON and its message on
-stderr. `--json` is refused without
+`extras`) and exits 1 for a refusal; an environment that step 1
+refuses (a checkout, say) is the report's first refusal. An error before
+the report (PyPI unreachable, a lock held) also exits 1, with no JSON
+and its message on stderr. `--json` is refused without
 `--check`. Only `upgrade` contacts PyPI;
 it sends nothing but the requests for its package. Steps:
 

@@ -1086,6 +1086,31 @@ class UpgradeTest(Base):
         self.assertFalse(report["can_upgrade"])
         self.assertTrue(any("drive:X" in item for item in report["refusals"]))
 
+    def test_check_json_reports_a_checkout_as_a_refusal(self):
+        refused = Mock(side_effect=up.UpgradeError("runs from a checkout"))
+        for newest in ("0.11.0", "0.9.0"):
+            self.pypi.releases = {newest: [{}]}
+            self.output.seek(0)
+            self.output.truncate()
+            with (
+                patch.object(up, "check_environment", refused),
+                patch.object(up, "_extras", return_value=[]),
+            ):
+                status = self.upgrade(check=True, json_output=True)
+            self.assertEqual(status, 1)
+            report = json.loads(self.output.getvalue().splitlines()[-1])
+            self.assertEqual(report["newest"], newest)
+            self.assertEqual(report["refusals"][0], "runs from a checkout")
+            self.assertFalse(report["can_upgrade"])
+        # Without --json it is still an error before anything else.
+        self.system.calls.clear()
+        self.pypi.asked.clear()
+        with patch.object(up, "check_environment", refused):
+            with self.assertRaisesRegex(up.UpgradeError, "checkout"):
+                self.upgrade(check=True)
+        self.assertEqual(self.system.calls, [])
+        self.assertEqual(self.pypi.asked, [])
+
     def test_custom_configuration_file_is_refused(self):
         path = self.root / "custom.toml"
         path.write_text("")

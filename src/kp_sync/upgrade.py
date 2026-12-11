@@ -1031,15 +1031,25 @@ def upgrade(
     _daemon_unit(config)  # refuses a custom --config
     if sha256 is not None and not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
         raise UpgradeError("--sha256 must be 64 hexadecimal digits")
+    if check and json_output:
+        # The report carries this refusal too, so a window can show it.
+        try:
+            check_environment(profile=config.profile, runner=runner)
+            environment = None
+        except UpgradeError as exc:
+            environment = str(exc)
+        release = find_release(version, opener=opener)
+        report = _check_report(
+            config, release, kp_sync.__version__, version, runner=runner
+        )
+        if environment:
+            report["refusals"].insert(0, environment)
+            report["can_upgrade"] = False
+        print(json.dumps(report, sort_keys=True), flush=True)
+        return 1 if report["refusals"] else 0
     command = check_environment(profile=config.profile, runner=runner)
     release = find_release(version, opener=opener)
     current = kp_sync.__version__
-    if check and json_output:
-        report = _check_report(
-            config, release, current, version, runner=runner
-        )
-        print(json.dumps(report, sort_keys=True), flush=True)
-        return 1 if report["refusals"] else 0
     print(f"installed: {current}; PyPI: {release.version}", flush=True)
     if release.version == current:
         print(

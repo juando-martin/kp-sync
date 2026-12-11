@@ -508,7 +508,8 @@ join this list as one line and wait their turn.
     the user types, besides KeePassXC. Owner chose KDBX 4 through
     pykeepass, checked by `keepassxc-cli`, over `keepassxc-cli`'s own
     KDBX 3.1 with AES key derivation. Small.
-29. **`upgrade --check --json` from a checkout.** Proposed 2026-12-08
+29. **`upgrade --check --json` from a checkout.** Done 2026-12-11
+    (the environment refusal is the report's first). Proposed 2026-12-08
     (live check): it exits 1 with "runs from a checkout" and no JSON;
     report that as a refusal in the usual report. Small.
 30. **Restore wording.** Proposed 2026-12-08 (live check): the restore

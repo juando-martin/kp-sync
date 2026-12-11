@@ -37,6 +37,12 @@ hold the details; design decisions live in the `design/` chapters.
   lease "relay" instead of "kp-access"; the identities stored in shared
   history keep their names, so existing records still match.
 
+### Fixed
+
+- `upgrade --check --json` reports an installation it cannot upgrade
+  (a checkout, an editable install) as a refusal in its report instead
+  of failing without one, so the Upgrade page shows why.
+
 ## 0.13.0 (2026-12-08)
 
 ### Changed
