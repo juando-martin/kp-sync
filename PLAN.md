@@ -535,10 +535,13 @@ join this list as one line and wait their turn.
 33. **Resizable panes.** Done 2026-12-11 (`Page.pane()`; positions
     remembered in `gui.ini`). Proposed 2026-12-10 (owner): every page with
     more than one pane gets a splitter, as History has. Small.
-34. **Edit SSH sessions in the window.** Proposed 2026-12-10 (owner):
+34. **Edit SSH sessions in the window.** Done 2026-12-11
+    (`session_setup.edit_session`; **Unconfined** in the window).
+    Proposed 2026-12-10 (owner):
     add, edit and remove `[ssh_sessions.NAME]` (today start/stop only).
     With 35. Medium.
-35. **Settings records as forms.** Proposed 2026-12-10 (owner): the
+35. **Settings records as forms.** Done 2026-12-11 (`gui/forms.py`,
+    `RecordForm`). Proposed 2026-12-10 (owner): the
     endpoint, application and alias dialogs show fields and choices per
     type instead of JSON text. Medium.
 36. **A Help menu.** Done 2026-12-11 (`gui/about.py`; Documentation,

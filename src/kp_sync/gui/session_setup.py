@@ -34,6 +34,7 @@ class NamedSession:
     target: str
     mode: str = "ro"
     mount_dir: str | None = None
+    unconfined: bool = False
 
     def check(self) -> None:
         """Refuse a name, target or mode the profile would not take.
@@ -55,6 +56,8 @@ class NamedSession:
             raise SessionSetupError(str(exc)) from exc
         if self.mode not in {"ro", "rw"}:
             raise SessionSetupError("the mode must be ro or rw")
+        if not isinstance(self.unconfined, bool):
+            raise SessionSetupError("unconfined must be true or false")
         if self.mount_dir is not None and (
             not self.mount_dir
             or any(char in self.mount_dir for char in "\x00\n\r")
@@ -106,10 +109,7 @@ def add_session(config, session: NamedSession, *, edit=None):
             sessions = tomlkit.table(is_super_table=True)
             document["ssh_sessions"] = sessions
         table = tomlkit.table()
-        table["target"] = session.target
-        table["mode"] = session.mode
-        if session.mount_dir:
-            table["mount_dir"] = session.mount_dir
+        _fill(table, session)
         sessions[session.name] = table
         settings = document.get("sessions")
         if settings is None:
@@ -117,6 +117,83 @@ def add_session(config, session: NamedSession, *, edit=None):
             document["sessions"] = settings
         if settings.get("enabled") is not True:
             settings["enabled"] = True
+
+    return _edit(config, change, edit=edit)
+
+
+def _fill(table, session: NamedSession) -> None:
+    # In place, so the comments of the keys that stay are kept.
+    wanted = {"target": session.target, "mode": session.mode}
+    if session.mount_dir:
+        wanted["mount_dir"] = session.mount_dir
+    if session.unconfined:
+        wanted["unconfined"] = True
+    for key in [key for key in table if key not in wanted]:
+        del table[key]
+    for key, value in wanted.items():
+        current = table.get(key)
+        if hasattr(current, "unwrap"):
+            current = current.unwrap()
+        if key not in table or current != value:
+            table[key] = value
+
+
+def written_sessions(config) -> dict[str, dict]:
+    """Each ``[ssh_sessions.NAME]`` table as the file has it."""
+    import tomllib
+
+    try:
+        with open(config_path(config), "rb") as stream:
+            data = tomllib.load(stream)
+    except (OSError, ValueError) as exc:
+        raise SessionSetupError(f"cannot read the profile: {exc}") from exc
+    return {
+        name: dict(table)
+        for name, table in (data.get("ssh_sessions") or {}).items()
+        if isinstance(table, dict)
+    }
+
+
+def edit_session(
+    config, name: str, original: dict, session: NamedSession, *, edit=None
+):
+    """Change ``[ssh_sessions.NAME]``, found by its name and
+    ``original`` (the table as the file had it when the window opened):
+    one changed or removed meanwhile is refused. ``session.name`` other
+    than ``name`` renames it (the caller refuses that while it runs).
+
+    Raises:
+        SessionSetupError: It changed, the new name is taken, the
+            answers are invalid, or the file could not be changed.
+    """
+    session.check()
+
+    def change(document):
+        import tomlkit
+
+        sessions = document.get("ssh_sessions")
+        if sessions is None or name not in sessions:
+            raise SessionSetupError(
+                f"there is no session named {name} any more"
+            )
+        current = sessions[name]
+        plain = current.unwrap() if hasattr(current, "unwrap") else current
+        if dict(plain) != original:
+            raise SessionSetupError(
+                f"the session {name} changed in the file since this window "
+                "opened; nothing written"
+            )
+        if session.name != name:
+            if session.name in sessions:
+                raise SessionSetupError(
+                    f"a session named {session.name} exists already"
+                )
+            table = tomlkit.table()
+            _fill(table, session)
+            del sessions[name]
+            sessions[session.name] = table
+        else:
+            _fill(current, session)
 
     return _edit(config, change, edit=edit)
 

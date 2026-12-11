@@ -234,12 +234,14 @@ class SessionCommandsTest(Base):
                     "target": "lab",
                     "mode": "ro",
                     "state": "inactive",
+                    "written": {"target": "lab"},
                 },
                 {
                     "name": "work",
                     "target": "bob@server:~/kp",
                     "mode": "rw",
                     "state": "active",
+                    "written": {"target": "bob@server:~/kp", "mode": "rw"},
                 },
             ],
         )
@@ -634,6 +636,12 @@ class FakeSessions:
         self.actions.append(("add", None))
         return QDialog(parent)
 
+    def edit_session_dialog(self, row, parent=None):
+        from PySide6.QtWidgets import QDialog
+
+        self.actions.append(("edit", row["name"]))
+        return QDialog(parent)
+
     def retire_sessions_dialog(self, parent=None):
         from PySide6.QtWidgets import QDialog
 
@@ -724,6 +732,18 @@ class SessionsPageTest(QtCase):
         page.configured.selectRow(1)
         self.assertFalse(page.start.isEnabled())
         self.assertTrue(page.stop.isEnabled())
+
+    def test_edit_opens_the_selected_session(self):
+        # PLAN 34.
+        page = self.page()
+        self.assertFalse(page.edit.isEnabled())
+        page.configured.selectRow(1)
+        self.assertTrue(page.edit.isEnabled())
+        reads = self.fake.reads
+        page.edit.click()
+        self.assertEqual(self.fake.actions, [("edit", "work")])
+        page.dialogs[-1].reject()
+        self.wait_for(lambda: self.fake.reads > reads)
 
     def test_one_action_at_a_time_then_read_again(self):
         page = self.page()
@@ -1592,38 +1612,32 @@ class SettingsPageTest(QtCase):
 
     def test_each_record_window_says_what_to_type(self):
         # Live check: the alias window's "Name" field took the drive
-        # identity, and nothing said what the JSON should hold.
-        import json
-
-        from PySide6.QtWidgets import QLabel
-
+        # identity, and nothing said what it should hold. PLAN 35:
+        # each record is a form with a field per key.
         page, _fake = self.page()
         page.edit_record("aliases")
         dialog = page.dialogs[-1]
         self.addCleanup(dialog.deleteLater)
         self.assertEqual(dialog.windowTitle(), "Add drive alias")
         self.assertIn("Drive identity", dialog.name.accessibleName())
-        self.assertEqual(json.loads(dialog.value.toPlainText()), {"name": ""})
-        texts = " ".join(label.text() for label in dialog.findChildren(QLabel))
-        self.assertIn('{"name": "Blue key drive"}', texts)
+        self.assertEqual(list(dialog.form.widgets), ["name"])
+        self.assertEqual(dialog.form.texts(), {"name": ""})
         page.alias_table.selectRow(0)
         page.edit_record("aliases", selected=True)
         edited = page.dialogs[-1]
         self.addCleanup(edited.deleteLater)
         self.assertEqual(edited.windowTitle(), "Edit drive alias")
         self.assertEqual(edited.name.text(), "SERIAL:0000-0001")
-        for kind, title in (
-            ("apps", "Add application"),
-            ("endpoints", "Add endpoint"),
+        self.assertTrue(edited.form.texts()["name"])
+        for kind, title, key in (
+            ("apps", "Add application", "command"),
+            ("endpoints", "Add endpoint", "remote"),
         ):
             page.edit_record(kind)
             other = page.dialogs[-1]
             self.addCleanup(other.deleteLater)
             self.assertEqual(other.windowTitle(), title)
-            texts = " ".join(
-                label.text() for label in other.findChildren(QLabel)
-            )
-            self.assertIn("for example", texts)
+            self.assertIn(key, other.form.widgets)
 
     def test_loads_scalars_and_tables_but_saves_only_changes(self):
         page, fake = self.page()
@@ -1662,7 +1676,7 @@ class SettingsPageTest(QtCase):
         self.assertEqual(fake.saved, [])
         self.assertIn("No settings changed", page.message.text())
 
-    def test_table_edit_uses_json_and_preserves_the_rest(self):
+    def test_table_edit_uses_a_form_and_preserves_the_rest(self):
         page, fake = self.page()
         page.endpoint_table.selectRow(0)
         release = threading.Event()
@@ -1677,9 +1691,7 @@ class SettingsPageTest(QtCase):
             page.endpoints_edit.click()
             dialog = page.dialogs[0]
             self.assertTrue(dialog.close_button.isDefault())
-            dialog.value.setPlainText(
-                '{"name":"cloud","type":"rclone","remote":"Drive:new"}'
-            )
+            dialog.form.widgets["remote"].setText("Drive:new")
             dialog.save_button.click()
             self.wait_for(lambda: save.called)
             self.assertFalse(dialog.close_button.isEnabled())
@@ -2064,6 +2076,33 @@ class AddSessionDialogTest(QtCase):
         self.addCleanup(dialog.deleteLater)
         dialog.show()
         return dialog
+
+    def test_editing_starts_from_the_written_table(self):
+        # PLAN 34: what the file has, not the defaults.
+        from kp_sync.gui.wizards import AddSessionDialog
+
+        saved = []
+        dialog = AddSessionDialog(
+            {"mode": "ro", "mount_dir": "~/kp", "enabled": True},
+            lambda target: (True, ""),
+            saved.append,
+            lambda: "The daemon is not running.",
+            None,
+            initial={"target": "lab", "mode": "rw", "unconfined": True},
+            name="lab",
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.windowTitle(), "Edit the SSH session lab")
+        self.assertEqual(dialog.mode.currentData(), "rw")
+        self.assertTrue(dialog.unconfined.isChecked())
+        self.assertEqual(dialog.mount_dir.text(), "")
+        self.assertTrue(dialog.save.isEnabled())
+        dialog.save.click()
+        self.wait_for(lambda: saved and not dialog.applying)
+        self.assertEqual(
+            (saved[0].name, saved[0].target, saved[0].unconfined),
+            ("lab", "lab", True),
+        )
 
     def fill(self, dialog):
         dialog.name.setText("work")

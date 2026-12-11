@@ -1188,6 +1188,99 @@ class DebugSyncDialog(QDialog):
         super().reject()
 
 
+class RecordForm(QWidget):
+    """One record's fields, from a :mod:`kp_sync.gui.forms` schema.
+
+    Text fields show the default (or an example) in grey; true/false and
+    choices are lists whose first item keeps the default. For an
+    endpoint, only its type's fields are shown and kept.
+    """
+
+    changed = Signal()
+
+    def __init__(self, fields, value: dict, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QComboBox, QFormLayout
+
+        from kp_sync.gui import forms
+
+        self.fields = tuple(fields)
+        shown, self.other = forms.texts(value, self.fields)
+        self.form = QFormLayout(self)
+        self.form.setContentsMargins(0, 0, 0, 0)
+        self.widgets = {}
+        for field in self.fields:
+            text = shown.get(field.key, "")
+            label = tr(field.label)
+            if field.kind in {"bool", "choice"}:
+                widget = QComboBox()
+                if not field.required:
+                    widget.addItem(
+                        tr("Default ({value})").format(
+                            value=tr(field.default) or tr("none")
+                        ),
+                        "",
+                    )
+                choices = (
+                    ("true", "false")
+                    if field.kind == "bool"
+                    else field.choices
+                )
+                for choice in choices:
+                    widget.addItem(choice, choice)
+                index = widget.findData(text)
+                if index < 0 and text:
+                    # Kept, so saving shows why it is not accepted.
+                    widget.addItem(text, text)
+                    index = widget.count() - 1
+                widget.setCurrentIndex(max(index, 0))
+                widget.currentIndexChanged.connect(self._changed)
+            else:
+                widget = QLineEdit(text)
+                example = field.hint or field.default
+                if example:
+                    widget.setPlaceholderText(
+                        tr(example) if field.default else example
+                    )
+                widget.textChanged.connect(self._changed)
+            widget.setAccessibleName(label)
+            self.widgets[field.key] = widget
+            self.form.addRow(label + (" *" if field.required else ""), widget)
+        self._show_type()
+
+    def _changed(self, *_args) -> None:
+        self._show_type()
+        self.changed.emit()
+
+    def kind(self) -> str | None:
+        return self.texts().get("type") or None
+
+    def _show_type(self) -> None:
+        from kp_sync.gui.forms import applies
+
+        kind = self.kind() if "type" in self.widgets else None
+        for field in self.fields:
+            if field.types:
+                self.form.setRowVisible(
+                    self.widgets[field.key], applies(field, kind)
+                )
+
+    def texts(self) -> dict[str, str]:
+        texts = {}
+        for key, widget in self.widgets.items():
+            if isinstance(widget, QLineEdit):
+                texts[key] = widget.text()
+            else:
+                texts[key] = widget.currentData() or ""
+        return texts
+
+    def value(self) -> dict:
+        """The record; raises ``forms.FormError`` naming a bad field."""
+        from kp_sync.gui import forms
+
+        return forms.record(self.texts(), self.other, self.fields)
+
+
 class SettingsRecordDialog(QDialog):
     """One endpoint/application/drive-alias edit, validated on save."""
 
@@ -1201,9 +1294,12 @@ class SettingsRecordDialog(QDialog):
         name_label: str | None = None,
         explained: str = "",
         restart=None,
+        fields=None,
         parent=None,
     ):
         super().__init__(parent)
+        from kp_sync.gui import forms
+
         self.setWindowTitle(title)
         self._save = save
         self._restart = restart
@@ -1217,14 +1313,15 @@ class SettingsRecordDialog(QDialog):
             layout.addWidget(self.name)
         else:
             self.name = None
-        import json
-
         if explained:
             layout.addWidget(_label(tr(explained)))
-        self.value = _text(read_only=False)
-        self.value.setAccessibleName(tr("TOML table as JSON"))
-        self.value.setPlainText(json.dumps(initial, indent=2, sort_keys=True))
-        layout.addWidget(self.value)
+        from PySide6.QtWidgets import QScrollArea
+
+        self.form = RecordForm(fields or forms.ENDPOINT, initial)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.form)
+        layout.addWidget(scroll, 1)
         self.message = _label("")
         layout.addWidget(self.message)
         buttons = QDialogButtonBox()
@@ -1243,17 +1340,17 @@ class SettingsRecordDialog(QDialog):
         self.task.done.connect(self.saved)
         self.restarting = Task(self)
         self.restarting.done.connect(self.restarted)
-        self.resize(720, 500)
+        self.resize(640, 600 if len(self.form.fields) > 3 else 300)
 
     def save_now(self) -> None:
         if self.applying:
             return
-        from kp_sync.gui.settings import decode_record
+        from kp_sync.gui.forms import FormError
 
         try:
-            value = decode_record(self.value.toPlainText())
-        except Exception as exc:
-            self.message.setText(str(exc))
+            value = self.form.value()
+        except FormError as exc:
+            self.message.setText(tr("Not saved:") + " " + str(exc))
             return
         name = self.name.text().strip() if self.name is not None else None
         self.applying = True
@@ -1904,13 +2001,30 @@ class AddSessionDialog(QDialog):
         daemon_after: ``()`` -> ``None`` when the daemon is idle (then
             **Restart now** is asked), else the sentence to show.
         restart: ``()`` -> the sentence after restarting.
+        initial: To edit a session (PLAN 34): its table as the file has
+            it; ``name`` is its name.
     """
 
     def __init__(
-        self, defaults, check_login, save, daemon_after, restart, parent=None
+        self,
+        defaults,
+        check_login,
+        save,
+        daemon_after,
+        restart,
+        parent=None,
+        *,
+        initial: dict | None = None,
+        name: str = "",
     ):
         super().__init__(parent)
-        self.setWindowTitle(tr("Add an SSH session"))
+        self.editing = initial is not None
+        initial = initial or {}
+        self.setWindowTitle(
+            tr("Edit the SSH session {name}").format(name=name)
+            if self.editing
+            else tr("Add an SSH session")
+        )
         from PySide6.QtWidgets import QComboBox, QFormLayout
 
         self._check_login = check_login
@@ -1933,22 +2047,27 @@ class AddSessionDialog(QDialog):
             )
         )
         form = QFormLayout()
-        self.name = QLineEdit()
+        self.name = QLineEdit(name)
         self.name.setPlaceholderText("work")
-        self.target = QLineEdit()
+        self.target = QLineEdit(str(initial.get("target", "")))
         self.target.setPlaceholderText("user@host")
         self.mode = QComboBox()
         self.mode.addItem(tr("Read only"), "ro")
         self.mode.addItem(tr("Read and write"), "rw")
-        if defaults.get("mode") == "rw":
+        if initial.get("mode", defaults.get("mode")) == "rw":
             self.mode.setCurrentIndex(1)
-        self.mount_dir = QLineEdit()
+        self.mount_dir = QLineEdit(str(initial.get("mount_dir", "")))
         self.mount_dir.setPlaceholderText(str(defaults.get("mount_dir") or ""))
+        self.unconfined = QCheckBox(
+            tr("Unconfined: no bwrap sandbox around its sftp-server")
+        )
+        self.unconfined.setChecked(initial.get("unconfined") is True)
         for label, field in (
             (tr("Name"), self.name),
             (tr("Remote ([USER@]HOST)"), self.target),
             (tr("Access"), self.mode),
             (tr("Folder on the remote (optional)"), self.mount_dir),
+            (tr("Sandbox"), self.unconfined),
         ):
             field.setAccessibleName(label)
             form.addRow(label, field)
@@ -2002,6 +2121,7 @@ class AddSessionDialog(QDialog):
             target=self.target.text().strip(),
             mode=self.mode.currentData(),
             mount_dir=self.mount_dir.text().strip() or None,
+            unconfined=self.unconfined.isChecked(),
         )
 
     def update_buttons(self) -> None:
@@ -2010,7 +2130,13 @@ class AddSessionDialog(QDialog):
         self.save.setEnabled(filled and not busy and not self.saved)
         self.check.setEnabled(bool(self.target.text().strip()) and not busy)
         self.close_button.setEnabled(not self.applying)
-        for field in (self.name, self.target, self.mode, self.mount_dir):
+        for field in (
+            self.name,
+            self.target,
+            self.mode,
+            self.mount_dir,
+            self.unconfined,
+        ):
             field.setEnabled(not self.applying and not self.saved)
 
     def check_now(self) -> None:
@@ -2070,11 +2196,11 @@ class AddSessionDialog(QDialog):
     def confirm_restart(self) -> bool:
         """**Restart now** or later; later is the default."""
         box = QMessageBox(self)
-        box.setWindowTitle(tr("Add an SSH session"))
+        box.setWindowTitle(self.windowTitle())
         box.setText(
             tr(
                 "The daemon is idle. Restart it now so that it uses the "
-                "new session?"
+                "change?"
             )
         )
         now = box.addButton(
@@ -2889,6 +3015,37 @@ class Wizards:
             lambda: setup.daemon_after_change(self.config, self.run_directory),
             lambda: setup.restart_daemon(self.config, self.run_directory),
             parent,
+        )
+
+    def edit_session_dialog(self, row, parent=None) -> AddSessionDialog:
+        """PLAN 34: change a named session; renaming one that runs is
+        refused."""
+        from kp_sync.gui import session_setup as setup
+        from kp_sync.services import ServiceError, _state, service_unit
+
+        original = dict(row.get("written") or {})
+        name = row["name"]
+
+        def save(session):
+            config = self.current_config()
+            if session.name != name:
+                try:
+                    state = _state(service_unit(config, "ssh-session", name))
+                except ServiceError as exc:
+                    raise SessionSetupError(str(exc)) from exc
+                if state in ACTIVE:
+                    raise SessionSetupError(f"stop the session {name} first")
+            setup.edit_session(config, name, original, session)
+
+        return AddSessionDialog(
+            self.session_defaults(),
+            setup.check_login,
+            save,
+            lambda: setup.daemon_after_change(self.config, self.run_directory),
+            lambda: setup.restart_daemon(self.config, self.run_directory),
+            parent,
+            initial=original,
+            name=name,
         )
 
     def remove_session(self, name: str) -> str:

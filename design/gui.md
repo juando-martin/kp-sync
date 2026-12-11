@@ -375,12 +375,20 @@ Types and allowed ranges are from `config.py` and the final document is
 validated before replacement.
 
 Endpoint, application and drive-alias tables have Add, Edit and Remove
-flows. Their record is entered as JSON and converted to the exact TOML
-table/list shape before the whole profile is validated. The window
-names the record (Add/Edit endpoint, application, drive alias), labels
-the key field for what it takes (the application name, or the drive
-identity `SERIAL:FS_UUID` of an alias), says what the JSON holds with
-an example, and starts a new alias as `{"name": ""}`. A change edits
+flows. Their record is a form (PLAN 35, `gui/forms.py`): one field per
+key, the default or an example shown in grey, true/false and choices
+as lists whose first item ("Default (...)") leaves the key out, and
+commands written as shell words (`rclone lsjson '{remote}'`) and
+stored as argument lists. An endpoint shows only its type's fields
+(file, rclone, command); changing the type drops the old type's keys.
+Keys the form has no field for are kept as they are. A field whose text
+is not a value of its kind (a number, true or false, a closed quote) is
+refused with its name before anything is written; everything else,
+required keys included, is the profile validation's to refuse. The
+window names the record (Add/Edit endpoint, application, drive alias),
+labels the key field for what it takes (the application name, or the
+drive identity `SERIAL:FS_UUID` of an alias) and says what the record
+is. A change edits
 that one record in place in the file as it is when saved, found by what
 it was when its window opened (the endpoint's table, the application's
 or alias's name and content), never by its row: a record that changed
@@ -472,7 +480,12 @@ command printed is shown.
   write, an optional remote folder; `[sessions] enabled = true` too when
   sessions are off) with `config_edit.edit_config`; **Check login**
   runs `ssh -o BatchMode=yes -- DESTINATION true` so a login that
-  would need typing shows before the first start. After saving, a
+  would need typing shows before the first start. **Edit...** (PLAN 34)
+  opens the same window on the selected session's table as the file has
+  it, with **Unconfined** too, and changes it in place (other keys'
+  comments stay); a table that changed or went since the window opened
+  is refused, and renaming a running session is refused (stop it
+  first). After saving, a
   running idle daemon is restarted only after **Restart now** (Later is
   the default); a busy or stopped one picks the change up later (see
   "Configuration changes and the running daemon"). **Remove** deletes a

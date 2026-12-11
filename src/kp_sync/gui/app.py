@@ -667,6 +667,10 @@ class SessionsPage(Page):
         self.add = QPushButton(tr("Add..."))
         self.add.clicked.connect(self.open_add)
         row.addWidget(self.add)
+        self.edit = QPushButton(tr("Edit..."))
+        self.edit.setAccessibleName(tr("Edit the session"))
+        self.edit.clicked.connect(self.open_edit)
+        row.addWidget(self.edit)
         self.remove = QPushButton(tr("Remove"))
         self.remove.clicked.connect(self.remove_selected)
         row.addWidget(self.remove)
@@ -837,6 +841,21 @@ class SessionsPage(Page):
         dialog.finished.connect(closed)
         dialog.show()
 
+    def open_edit(self) -> None:
+        row = self.selected()
+        if row is None or self.sessions is None:
+            return
+        dialog = self.sessions.edit_session_dialog(row, self)
+        self.dialogs.append(dialog)
+
+        def closed(_result=None):
+            if dialog in self.dialogs:
+                self.dialogs.remove(dialog)
+            self.load()
+
+        dialog.finished.connect(closed)
+        dialog.show()
+
     def confirm_remove(self, name: str) -> bool:
         """Last question; No is the default."""
         answer = QMessageBox.question(
@@ -916,6 +935,7 @@ class SessionsPage(Page):
         self.self_test.setEnabled(self.sessions is not None)
         self.add.setEnabled(self.sessions is not None)
         chosen = self.selected()
+        self.edit.setEnabled(self.sessions is not None and chosen is not None)
         self.remove.setEnabled(
             self.sessions is not None
             and not self.acting.running
@@ -2191,23 +2211,34 @@ _RECORD_TEXT = {
     "endpoints": (
         "endpoint",
         None,
-        'One [[endpoints]] table as JSON, for example {"name": "cloud", '
-        '"type": "rclone", "remote": "GoogleDrive:kp"}; "name" identifies '
-        "it (kp-sync-config(5), ENDPOINTS).",
+        "A copy of the database kp-sync keeps in step: a file, an rclone "
+        "remote or a pair of commands. Fields left empty keep their "
+        "default, shown in grey; * marks the required ones "
+        "(kp-sync-config(5), ENDPOINTS).",
     ),
     "apps": (
         "application",
         "Application name (its [apps.NAME] table)",
-        'Its settings as JSON, for example {"command": ["keepassxc"]} '
+        "An application kp-sync run starts. keepassxc and keepass-legacy "
+        "are predefined: fields left empty keep their values "
         "(kp-sync-config(5), [apps.NAME]).",
     ),
     "aliases": (
         "drive alias",
         "Drive identity (SERIAL:FS_UUID, as the Drives page shows it)",
-        'The name shown for that drive, as JSON: {"name": "Blue key '
-        'drive"}.',
+        "The name shown for that drive.",
     ),
 }
+
+
+def _record_fields(kind: str):
+    from kp_sync.gui import forms
+
+    return {
+        "endpoints": forms.ENDPOINT,
+        "apps": forms.APP,
+        "aliases": forms.ALIAS,
+    }[kind]
 
 
 class SettingsPage(Page):
@@ -2589,6 +2620,7 @@ class SettingsPage(Page):
             name=name,
             name_label=name_label,
             explained=explained,
+            fields=_record_fields(kind),
             parent=self,
         )
         self.dialogs.append(dialog)

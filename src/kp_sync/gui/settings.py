@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -361,17 +360,6 @@ def save_table(config, kind: str, rows):
         raise SettingsError(f"unknown settings table {kind}")
 
     return edit_config(path, change)
-
-
-def decode_record(text: str) -> dict:
-    """Decode one JSON object for an endpoint or application."""
-    try:
-        value = json.loads(text)
-    except ValueError as exc:
-        raise SettingsError(f"not a JSON object: {exc}") from exc
-    if not isinstance(value, dict):
-        raise SettingsError("the value must be a JSON object")
-    return value
 
 
 def after_change(config, run_directory=None, *, setup=None):

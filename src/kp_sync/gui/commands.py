@@ -188,16 +188,22 @@ def sessions(config, run_directory, *, runner=subprocess.run, now=None):
     """Named SSH sessions and the sessions running now; read-only.
 
     Returns ``{"configured": [...], "live": [...]}``. Each configured
-    entry has ``name``, ``target``, ``mode`` and ``state`` (its systemd
-    unit's state, or ``unknown``); each live one ``id``, ``host``,
+    entry has ``name``, ``target``, ``mode``, ``state`` (its systemd
+    unit's state, or ``unknown``) and ``written`` (its table as the
+    file has it); each live one ``id``, ``host``,
     ``user``, ``mode``, ``expires`` (Unix seconds), ``owner_alive``
     and ``expired``. Invalid records are left out.
     """
     import time
 
+    from kp_sync.gui.session_setup import SessionSetupError, written_sessions
     from kp_sync.services import ServiceError, _state, service_unit
     from kp_sync.sessions.records import SessionStore
 
+    try:
+        written = written_sessions(config)
+    except SessionSetupError:
+        written = {}
     configured = []
     for name, settings in sorted(config.ssh_sessions.items()):
         try:
@@ -212,6 +218,7 @@ def sessions(config, run_directory, *, runner=subprocess.run, now=None):
                 "target": settings["target"],
                 "mode": settings.get("mode") or "ro",
                 "state": state,
+                "written": written.get(name, {}),
             }
         )
     now = time.time() if now is None else now

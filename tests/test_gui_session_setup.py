@@ -357,6 +357,65 @@ class SessionSetupTest(Base):
         self.assertEqual(self.reload().ssh_sessions, {})
         self.assertNotIn("ssh_sessions", self.path.read_text())
 
+    def test_editing_in_place_renaming_and_refusals(self):
+        # PLAN 34.
+        setup.add_session(self.config, NamedSession("work", "server", "rw"))
+        text = self.path.read_text().replace(
+            'target = "server"', 'target = "server"  # the office'
+        )
+        self.path.write_text(text)
+        original = setup.written_sessions(self.reload())["work"]
+        self.assertEqual(original, {"target": "server", "mode": "rw"})
+        setup.edit_session(
+            self.reload(),
+            "work",
+            original,
+            NamedSession("work", "server", "ro", "/srv/kp", unconfined=True),
+        )
+        config = self.reload()
+        self.assertEqual(
+            config.ssh_sessions["work"],
+            {
+                "target": "server",
+                "mode": "ro",
+                "mount_dir": "/srv/kp",
+                "unconfined": True,
+            },
+        )
+        self.assertIn("# the office", self.path.read_text())
+        # The window's copy is out of date: refused, nothing written.
+        before = self.path.read_bytes()
+        for name, session, refusal in (
+            ("work", NamedSession("work", "other"), "changed"),
+            ("gone", NamedSession("gone", "other"), "no session"),
+        ):
+            with self.assertRaisesRegex(SessionSetupError, refusal):
+                setup.edit_session(self.reload(), name, original, session)
+        self.assertEqual(self.path.read_bytes(), before)
+        # Keys the window no longer sets go.
+        setup.edit_session(
+            self.reload(),
+            "work",
+            setup.written_sessions(self.reload())["work"],
+            NamedSession("work", "server", "rw"),
+        )
+        self.assertEqual(
+            self.reload().ssh_sessions["work"],
+            {"target": "server", "mode": "rw"},
+        )
+        self.assertIn("# the office", self.path.read_text())
+        current = setup.written_sessions(self.reload())["work"]
+        setup.add_session(self.reload(), NamedSession("lab", "lab"))
+        with self.assertRaisesRegex(SessionSetupError, "exists"):
+            setup.edit_session(
+                self.reload(), "work", current, NamedSession("lab", "server")
+            )
+        setup.edit_session(
+            self.reload(), "work", current, NamedSession("home", "server")
+        )
+        self.assertEqual(set(self.reload().ssh_sessions), {"home", "lab"})
+        self.assertNotIn("unconfined", self.path.read_text())
+
     def test_a_linked_profile_is_refused(self):
         real = self.root / "real.toml"
         real.write_text(PROFILE)
@@ -425,3 +484,56 @@ class SessionSetupTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(
+    importlib.util.find_spec("PySide6") is not None
+    and importlib.util.find_spec("tomlkit") is not None,
+    "PySide6 or tomlkit is not installed",
+)
+class EditSessionProviderTest(Base):
+    def setUp(self):
+        super().setUp()
+        import os
+
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+
+        self.app = QApplication.instance() or QApplication([])
+        self.path = self.home / ".config" / "kp-sync" / "t.toml"
+        self.path.write_text(PROFILE)
+        self.path.chmod(0o600)
+        setup.add_session(
+            load_config(None, profile="t"), NamedSession("work", "server")
+        )
+
+    def test_a_running_session_is_not_renamed(self):
+        # PLAN 34.
+        from unittest.mock import patch
+
+        from kp_sync.gui.wizards import Wizards
+
+        wizards = Wizards(load_config(None, profile="t"))
+        row = {"name": "work", "written": {"target": "server", "mode": "ro"}}
+        dialog = wizards.edit_session_dialog(row)
+        self.addCleanup(dialog.deleteLater)
+        before = self.path.read_bytes()
+        state = "kp_sync.services._systemctl"
+        active = subprocess.CompletedProcess([], 0, "active\n", "")
+        inactive = subprocess.CompletedProcess([], 3, "inactive\n", "")
+        with patch(state, return_value=active):
+            with self.assertRaisesRegex(SessionSetupError, "stop the session"):
+                dialog._save(NamedSession("home", "server"))
+            self.assertEqual(self.path.read_bytes(), before)
+            # Its other settings can change while it runs.
+            dialog._save(NamedSession("work", "server", "rw"))
+        sessions = load_config(None, profile="t").ssh_sessions
+        self.assertEqual(sessions["work"]["mode"], "rw")
+        with patch(state, return_value=inactive):
+            row["written"] = sessions["work"]
+            renamed = wizards.edit_session_dialog(row)
+            self.addCleanup(renamed.deleteLater)
+            renamed._save(NamedSession("home", "server", "rw"))
+        self.assertEqual(
+            set(load_config(None, profile="t").ssh_sessions), {"home"}
+        )

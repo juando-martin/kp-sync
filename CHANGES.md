@@ -30,6 +30,10 @@ hold the details; design decisions live in the `design/` chapters.
   Qt. Pages with two areas (SSH sessions, Relays, Daemon, Maintenance)
   have a divider to resize them, as History has; the window remembers
   where it was left.
+- The SSH sessions page edits a session (**Edit...**), including
+  **Unconfined**. Endpoints, applications and drive aliases on the
+  Settings page are forms, with each key's default shown and only an
+  endpoint type's own fields, instead of JSON text.
 
 ### Removed
 
