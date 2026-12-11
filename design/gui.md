@@ -387,7 +387,8 @@ or went meanwhile is refused, never another one changed or an edit made
 elsewhere overwritten, and other records keep their comments. The tables show the file: they are read again after a
 save, on the GUI thread, and a failed Remove leaves the row shown. `[access]`,
 `[relays]`, `[ssh_sessions]`, an ignored `[access_owners]` and other excluded sections are never rendered or
-rewritten. Writes contact no endpoint. Each completed change uses the
+rewritten here (the Relays page edits `[relays]` and `[access] db_path`;
+the SSH sessions page, `[ssh_sessions]`). Writes contact no endpoint. Each completed change uses the
 same idle-daemon rule: Restart now is offered with Later as the default,
 and a busy or stopped daemon reads it at its next start.
 
@@ -470,6 +471,43 @@ command printed is shown.
   **Self-test...** asks first, then runs `doctor --self-test --json`.
   Its applying dialog lists every check with the confined localhost
   SFTP check first and cannot close while the test runs.
+- **Relays** (PLAN 31, its own page): the `[relays.NAME]` entries with
+  their host, ports, the database's URL path (`[access] db_path`), the
+  unit's state (`systemctl --user is-active`, read only), the
+  certificate's host names and expiry (read from `tls_cert`; missing or
+  unreadable is shown, not an error) and the number of users. Nothing
+  on the page contacts the intermediary until a button is pressed.
+  - **Start**/**Stop** run `service start|stop relay -- NAME`, one at a
+    time, then the page is read again; **Journal** shows the unit's
+    recent lines as the Daemon page does. **Check** runs
+    `relay check NAME` (it contacts the intermediary over ssh, so only
+    on the button) and shows its output.
+  - **Add...**, **Edit...** and **Remove** change `[relays.NAME]` with
+    `config_edit.edit_config` and the Settings page's rules (the record
+    found by its name and its content when the window opened; the whole
+    profile validated; comments kept). The form has a field per key of
+    the configuration chapter, defaults shown as placeholders and left
+    out of the file unless changed; the URL path edits `[access]
+    db_path`, shared by every relay. A relay's settings are read when
+    it starts, so no daemon restart is offered: a running relay keeps
+    its old settings until **Stop** and **Start**, which the page says.
+    Renaming and **Remove** are refused while its unit is active;
+    **Remove** asks first (No the default) and leaves its certificate,
+    key and users file in place.
+  - **Users** lists the names in the relay's users file (never the
+    hashes). **Add user...** takes a name (the users file's rules) and
+    a password typed twice, or **Generate**, which fills both with a
+    random password (`secrets`, 20 URL-safe characters) shown once with
+    **Copy**; an existing name has its password replaced after asking.
+    The window writes the file in process with `relay.users`, as
+    `relay users add` does: the password stays in memory, never in a
+    command line, the environment or a log. **Remove user** asks first.
+    Users files are read at each check, so neither needs a restart.
+  - **Certificate...** creates one (`relay cert NAME --hostname H`,
+    the relay's host as the default name) or imports a pair (`relay
+    cert NAME --import CERT KEY`, two file pickers); replacing existing
+    files asks first and then adds `--force`. A running relay uses the
+    new pair after **Stop** and **Start**.
 - **New database** (Machines page), on `setup` and "Starting a new
   database" in the examples guide: profile name (refused when it
   exists), cloud folder, drive and history folders, key file (a path,
@@ -553,7 +591,7 @@ never refresh by themselves.
 | G5 | Maintenance previews | `cleanup`, `repair-history` |
 | G5 | Upgrade with live refusal reasons | `upgrade --check` |
 | G5 | KeePassXC pairing and test lookup | `keepassxc` module, `keepassxc-disconnect` |
-| — | Relay management (users, certificates, start/stop): not yet; a proposed improvement after the relay ships | `relay`, `service … relay` |
+| PLAN 31 | Relays: settings, users, certificates (create or import), check, start/stop, journal | `config_edit`, `relay.users`, `relay cert`, `relay check`, `service … relay`, `journalctl` |
 | G5 | Settings forms, profiles and switching | G2 `config_edit.py` |
 | all | Keyboard and screen-reader use: every focusable control has an accessible name and is in the Tab chain; toolbar actions are also in the **Actions** menu (Alt), since toolbar buttons take no focus; `tests/test_gui_accessibility.py` checks every page and dialog (G6.3) | Qt accessibility names |
 | later | Translations | Qt Linguist files |
