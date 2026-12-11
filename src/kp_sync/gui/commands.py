@@ -180,6 +180,34 @@ def retire(
     return run(config, *arguments, "--", drive, **_runner(runner))
 
 
+def retire_copy_preview(config, identity: str, *, runner=None) -> dict:
+    """``retire-copy --json``: what retiring a machine or cloud copy
+    does (PLAN 32). A blocked preview (status 1) is returned too."""
+    outcome = run(
+        config,
+        "retire-copy",
+        "--json",
+        "--",
+        identity,
+        **_runner(runner),
+    )
+    return _json(outcome, "retire-copy", accept=(0, 1))
+
+
+def retire_copy(config, identity: str, *, runner=None) -> Outcome:
+    """``retire-copy --confirm=IDENTITY IDENTITY``: the identity the
+    preview showed, so another copy is never retired. Exit status 3:
+    retired here, not yet published everywhere."""
+    return run(
+        config,
+        "retire-copy",
+        f"--confirm={identity}",
+        "--",
+        identity,
+        **_runner(runner),
+    )
+
+
 def _runner(runner) -> dict:
     return {} if runner is None else {"runner": runner}
 

@@ -585,6 +585,153 @@ class RetireDialog(QDialog):
         super().reject()
 
 
+def retire_copy_text(preview: dict) -> str:
+    """The retire-copy preview as text (PLAN 32)."""
+    lines = [f"{tr('Copy')}: {preview.get('identity', '?')}"]
+    if preview.get("version"):
+        lines.append(
+            tr(
+                "{host}: holds version {version}, last recorded {when}."
+            ).format(
+                host=preview.get("host") or "?",
+                version=str(preview["version"])[:12],
+                when=preview.get("recorded_at") or "?",
+            )
+        )
+    elif preview.get("marker"):
+        marker = preview["marker"]
+        lines.append(
+            tr("Already retired on {date} by {host}.").format(
+                date=str(marker.get("at", ""))[:10], host=marker.get("host")
+            )
+        )
+    if preview.get("held_by"):
+        lines.append(
+            tr(
+                "That version, or a later one, is also held by: {copies}."
+            ).format(copies=", ".join(preview["held_by"]))
+        )
+    for name, outcome in sorted((preview.get("shared_stores") or {}).items()):
+        lines.append(f"{tr('Shared store')} {name}: {outcome}")
+    for warning in preview.get("warnings") or ():
+        lines.append(f"{tr('Note')}: {warning}.")
+    for reason in preview.get("blockers") or ():
+        lines.append(f"{tr('Blocked')}: {reason}.")
+    return "\n".join(lines)
+
+
+class RetireCopyDialog(QDialog):
+    """Retire a machine's hub or a cloud copy (PLAN 32): preview,
+    confirm, apply.
+
+    Args:
+        identity: The copy (``hub:...`` or ``cloud:...``).
+        preview: ``(identity)`` -> the retire-copy preview.
+        retire: ``(identity)`` -> ``Outcome``.
+    """
+
+    def __init__(self, identity: str, preview, retire, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("Retire a copy"))
+        self.copy = identity
+        self._preview = preview
+        self._retire = retire
+        self.identity: str | None = None
+        self.applying = False
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "Retiring removes this copy's record from the shared "
+                    "history now instead of after keep_days: it stops "
+                    "holding old versions and leaves the lists. Nothing "
+                    "is deleted anywhere, and a machine or remote still in "
+                    "use is recorded again at its next sync. The preview "
+                    "reads the shared history (the cloud too)."
+                )
+            )
+        )
+        self.view = _text()
+        self.view.setAccessibleName(tr("Preview"))
+        layout.addWidget(self.view)
+        self.buttons = QDialogButtonBox()
+        self.apply = self.buttons.addButton(
+            tr("Retire"), QDialogButtonBox.ButtonRole.DestructiveRole
+        )
+        self.apply.setAutoDefault(False)
+        self.apply.setEnabled(False)
+        self.apply.clicked.connect(self.confirm_and_apply)
+        self.close_button = self.buttons.addButton(
+            QDialogButtonBox.StandardButton.Close
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(self.buttons)
+        self.task = Task(self)
+        self.task.done.connect(self.previewed)
+        self.apply_task = Task(self)
+        self.apply_task.done.connect(self.applied)
+        self.resize(640, 420)
+
+    def ask(self) -> None:
+        self.identity = None
+        self.apply.setEnabled(False)
+        self.view.setPlainText(tr("Asking retire-copy for its preview..."))
+        self.task.start(lambda: self._preview(self.copy))
+
+    def previewed(self, preview, error):
+        if error:
+            self.view.setPlainText(tr("No preview:") + "\n" + error)
+            return
+        self.view.setPlainText(retire_copy_text(preview))
+        if preview.get("eligible") and preview.get("identity"):
+            self.identity = str(preview["identity"])
+            self.apply.setEnabled(True)
+
+    def confirm(self) -> bool:
+        """Last question; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("Retire a copy"),
+            tr(
+                "Retire {identity} from the shared history? It comes back "
+                "if it syncs again."
+            ).format(identity=self.identity),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def confirm_and_apply(self) -> None:
+        if self.identity is None or not self.confirm():
+            return
+        identity = self.identity
+        self.applying = True
+        for widget in (self.apply, self.close_button):
+            widget.setEnabled(False)
+        self.view.setPlainText(tr("Retiring..."))
+        self.apply_task.start(lambda: self._retire(identity))
+
+    def applied(self, outcome, error):
+        self.applying = False
+        self.close_button.setEnabled(True)
+        self.identity = None
+        if error:
+            self.view.setPlainText(error)
+            return
+        text = outcome.output or tr("Done.")
+        if outcome.returncode == 3:
+            text += "\n" + tr(
+                "Retired here; the shared stores not reached get it at a "
+                "later sync."
+            )
+        self.view.setPlainText(text)
+
+    def reject(self):
+        if self.applying:
+            return
+        super().reject()
+
+
 def retire_session_text(outcome) -> str:
     """``retire-session --confirm``'s JSON answer as sentences."""
     import json
@@ -3245,6 +3392,25 @@ class Wizards:
             lambda mount, name, rclone: commands.drive_setup(
                 config, mount, name, rclone=rclone
             ),
+            parent,
+        )
+
+    def this_hub(self) -> str:
+        """This machine's hub identity: never retired from here."""
+        from kp_sync.host_identity import hub_identity
+
+        return hub_identity(self.config)
+
+    def retire_copy_dialog(
+        self, identity: str, parent=None
+    ) -> RetireCopyDialog:
+        from kp_sync.gui import commands
+
+        config = self.config
+        return RetireCopyDialog(
+            identity,
+            lambda identity: commands.retire_copy_preview(config, identity),
+            lambda identity: commands.retire_copy(config, identity),
             parent,
         )
 

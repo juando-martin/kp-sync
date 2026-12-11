@@ -471,15 +471,15 @@ command printed is shown.
   is the default) and runs `drive-retire --confirm IDENTITY` with the
   identity the preview showed, so another drive is never retired.
 
-- **Retire...** (PLAN 32, designed; Machines page, a selected machine
-  other than this one; Copies page, a selected cloud copy): runs
-  `retire-copy --json IDENTITY` (it reads the shared history, the
+- **Retire...** (PLAN 32; Machines page, a selected machine other than
+  this one; Copies page, a selected cloud copy): runs
+  `retire-copy --json -- IDENTITY` (it reads the shared history, the
   cloud too, only when the dialog is opened) and shows the preview:
   last record, the copies that hold its version, warnings (recorded
   recently; it is not revocation) and blockers, with which it cannot
   be applied. **Retire** asks once more (No is the default) and runs
-  `retire-copy --confirm IDENTITY` with the identity the preview
-  showed; the page is read again and exit status 3 says it is retired
+  `retire-copy --confirm=IDENTITY -- IDENTITY` with the identity the
+  preview showed; the page is read again and exit status 3 says it is retired
   here and published later.
 
 - **SSH sessions** (G4, its own page): the `[ssh_sessions.NAME]`

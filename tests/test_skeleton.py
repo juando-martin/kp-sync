@@ -155,6 +155,7 @@ class SkeletonTest(unittest.TestCase):
                 "restore",
                 "history",
                 "retire-session",
+                "retire-copy",
                 "end-session",
                 "cleanup",
                 "repair-history",

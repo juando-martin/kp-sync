@@ -434,9 +434,24 @@ class CopiesPage(Page):
             ]
         )
         self.table.setAccessibleName(tr("Copies"))
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
         self.layout_.addWidget(self.table)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        # PLAN 32: a cloud copy no longer used. Machines retire on the
+        # Machines page, drives and sessions on theirs.
+        self.retire = QPushButton(tr("Retire..."))
+        self.retire.setAccessibleName(tr("Retire the cloud copy"))
+        self.retire.setEnabled(False)
+        row.addWidget(self.retire)
+        self.layout_.addLayout(row)
+        self.rows: list[dict] = []
 
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        selected = self.selected()
+        self.rows = model.copies(snapshot.status)
         self.table.fill(
             [
                 (
@@ -450,9 +465,25 @@ class CopiesPage(Page):
                     ],
                     row["identity"],
                 )
-                for row in model.copies(snapshot.status)
+                for row in self.rows
             ]
         )
+        self._reselect(selected)
+
+    def selected(self) -> dict | None:
+        rows = {index.row() for index in self.table.selectedIndexes()}
+        if len(rows) != 1:
+            return None
+        row = rows.pop()
+        return self.rows[row] if 0 <= row < len(self.rows) else None
+
+    def _reselect(self, selected: dict | None) -> None:
+        for index, row in enumerate(self.rows):
+            if (
+                selected is not None
+                and row["identity"] == selected["identity"]
+            ):
+                self.table.selectRow(index)
 
 
 class MachinesPage(Page):
@@ -483,7 +514,11 @@ class MachinesPage(Page):
             ]
         )
         self.table.setAccessibleName(tr("Machines"))
+        self.table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
         self.layout_.addWidget(self.table)
+        self.rows: list[dict] = []
         row = QHBoxLayout()
         self.new_database = QPushButton(tr("New database..."))
         self.new_database.setEnabled(False)
@@ -494,9 +529,16 @@ class MachinesPage(Page):
         row.addStretch(1)
         self.another = QPushButton(tr("Set up another machine..."))
         row.addWidget(self.another)
+        # PLAN 32: a machine no longer used (not this one).
+        self.retire = QPushButton(tr("Retire..."))
+        self.retire.setAccessibleName(tr("Retire the machine"))
+        self.retire.setEnabled(False)
+        row.addWidget(self.retire)
         self.layout_.addLayout(row)
 
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
+        selected = self.selected()
+        self.rows = model.machines(snapshot.status)
         self.table.fill(
             [
                 (
@@ -509,9 +551,25 @@ class MachinesPage(Page):
                     ],
                     row["identity"],
                 )
-                for row in model.machines(snapshot.status)
+                for row in self.rows
             ]
         )
+        self._reselect(selected)
+
+    def selected(self) -> dict | None:
+        rows = {index.row() for index in self.table.selectedIndexes()}
+        if len(rows) != 1:
+            return None
+        row = rows.pop()
+        return self.rows[row] if 0 <= row < len(self.rows) else None
+
+    def _reselect(self, selected: dict | None) -> None:
+        for index, row in enumerate(self.rows):
+            if (
+                selected is not None
+                and row["identity"] == selected["identity"]
+            ):
+                self.table.selectRow(index)
 
 
 class DecisionsPage(Page):
@@ -3299,12 +3357,13 @@ class MainWindow(QMainWindow):
         self.wizards = wizards
         self.dialogs: list = []
         self.machines = MachinesPage()
+        self.copies = CopiesPage()
         self.profile_menu = self.menuBar().addMenu(tr("&Profile"))
         self.profile_menu.aboutToShow.connect(self.fill_profiles)
         self.status_page = StatusPage()
         self.pages: list[Page] = [
             self.status_page,
-            CopiesPage(),
+            self.copies,
             self.machines,
             self.history,
             self.maintenance,
@@ -3416,6 +3475,14 @@ class MainWindow(QMainWindow):
             lambda: self.remove_drive(self.drives.selected())
         )
         self.drives.table.itemSelectionChanged.connect(self.update_actions)
+        self.machines.table.itemSelectionChanged.connect(self.update_actions)
+        self.copies.table.itemSelectionChanged.connect(self.update_actions)
+        self.machines.retire.clicked.connect(
+            lambda: self.open_retire_copy(self.machines.selected())
+        )
+        self.copies.retire.clicked.connect(
+            lambda: self.open_retire_copy(self.copies.selected())
+        )
         self.remove_action.triggered.connect(self.remove_from_tray)
         self.password.forget.clicked.connect(self.forget_passwords)
         self.drives.new_drive.clicked.connect(self.open_drive_wizard)
@@ -3584,6 +3651,18 @@ class MainWindow(QMainWindow):
         self.drives.retire.setEnabled(
             self.wizards is not None and selected is not None
         )
+        machine = self.machines.selected()
+        self.machines.retire.setEnabled(
+            self.wizards is not None
+            and machine is not None
+            and machine["identity"] != self.this_hub()
+        )
+        copy = self.copies.selected()
+        self.copies.retire.setEnabled(
+            self.wizards is not None
+            and copy is not None
+            and str(copy["identity"]).startswith("cloud:")
+        )
         self.password.forget.setEnabled(
             self._forget is not None and self.snapshot.password is not False
         )
@@ -3713,6 +3792,25 @@ class MainWindow(QMainWindow):
         if self.wizards is None:
             return
         self._keep(self.wizards.drive_wizard(self))
+
+    def this_hub(self) -> str | None:
+        """This machine's hub identity, once (it never changes while
+        the window runs)."""
+        if not hasattr(self, "_this_hub"):
+            try:
+                self._this_hub = (
+                    self.wizards.this_hub() if self.wizards else None
+                )
+            except Exception:  # unknown: the preview still refuses it
+                self._this_hub = None
+        return self._this_hub
+
+    def open_retire_copy(self, row: dict | None) -> None:
+        if self.wizards is None or row is None:
+            return
+        dialog = self.wizards.retire_copy_dialog(str(row["identity"]), self)
+        self._keep(dialog)
+        dialog.ask()
 
     def open_retire(self, row: dict | None) -> None:
         if self.wizards is None or row is None:

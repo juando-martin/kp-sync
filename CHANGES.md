@@ -7,6 +7,12 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Added
 
+- `kp-sync retire-copy` retires a machine no longer used, or an old
+  cloud remote, from the shared history now instead of after
+  `keep_days`, with **Retire...** on the Machines and Copies pages. It
+  deletes nothing, and a machine that syncs again is recorded again.
+  Upgrade every machine that shares the history before the first
+  retirement: earlier releases cannot read it (state schema 4).
 - The relay gives a Windows KeePass the database ("Open URL") over
   HTTPS and the key file through a file share on an intermediary host
   reached by SSH, replacing kp-access: nothing is installed on the

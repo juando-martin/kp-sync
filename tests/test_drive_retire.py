@@ -85,7 +85,7 @@ class DriveMarkerStateTest(unittest.TestCase):
         self.assertEqual(loaded.drive_markers, plain.drive_markers)
         self.assertEqual(loaded.drive_markers[DRIVE].name, "key-extra")
         with self.assertRaises(StateError):
-            HistoryState.from_dict(payload | {"schema_version": 4})
+            HistoryState.from_dict(payload | {"schema_version": 5})
 
     def test_enrolment_lifts_marker_but_keeps_old_records_hidden(self):
         stale = self.history()

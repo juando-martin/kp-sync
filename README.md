@@ -102,6 +102,16 @@ session and staging evidence and reports local versus shared publication.
 It does not delete database copies. Do not treat a missing remote session
 or an unavailable store as evidence that its changes were synchronized.
 
+`kp-sync retire-copy COPY` removes a machine you no longer use (its name
+or `hub:ID`) or an old cloud remote (`cloud:REMOTE`) from the shared
+history now, instead of after `keep_days`. Without `--confirm` it only
+shows what it would do; `--confirm IDENTITY` applies it. It deletes
+nothing, and a machine that syncs again is simply recorded again. It is
+not revocation: for a lost machine, revoke its cloud token and change
+the database password or key file. Upgrade every machine that shares
+the history first: earlier releases cannot read a history with a
+retired copy.
+
 ## Maintenance
 
 Configured writable pendrives keep synchronization history and retained

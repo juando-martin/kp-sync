@@ -307,8 +307,7 @@ Rules:
     exercises the unknown-copy path (password needed; an outdated copy is
     overwritten after a backup), not the empty-drive fill; testing that
     needs the drive's kp-sync files removed first.
-- **Retired machines and cloud copies (PLAN 32; designed, not
-  implemented).** `kp-sync retire-copy` removes a machine's hub record
+- **Retired machines and cloud copies (PLAN 32, implemented).** `kp-sync retire-copy` removes a machine's hub record
   (`hub:ID`, or an older `hub:HOST`) or a cloud copy's record
   (`cloud:REMOTE`) from the shared history now, instead of waiting
   `keep_days` for it to expire. It is that expiry brought forward: it

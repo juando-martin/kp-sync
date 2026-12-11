@@ -528,10 +528,11 @@ join this list as one line and wait their turn.
     imported from an existing pair (new `relay cert --import CERT KEY`
     in the CLI too, checking that they match); a user's password is
     typed twice or generated and shown once. After 29 and 30.
-32. **Retire a machine or a cloud copy.** Designed 2026-12-12 ("Retired
-    machines and cloud copies" in the history chapter; `retire-copy`;
-    Machines/Copies **Retire...**); awaiting the owner's review (Open
-    points), then implementation. Proposed 2026-12-10 (owner):
+32. **Retire a machine or a cloud copy.** Done 2026-12-12 ("Retired
+    machines and cloud copies" in the history chapter; `retire-copy`,
+    `retire_copy.py`; Machines/Copies **Retire...**; owner: the name,
+    and a returning machine is recorded again without enrolment).
+    Not yet seen live. Proposed 2026-12-10 (owner):
     remove a machine's hub or a copy from history, from the CLI and the
     window (today only sessions and drives retire). Changes shared
     history and unknown-copy checks: design first. Large.

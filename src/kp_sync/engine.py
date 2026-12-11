@@ -212,6 +212,48 @@ def _drive_copy_identity(identity: str) -> str:
     return identity
 
 
+#: A machine recorded more recently than this is still in use, most
+#: likely: retiring it is allowed but warned about (PLAN 32).
+RECENT_COPY_DAYS = 14
+
+
+def _resolve_copy(state: HistoryState, copy: str) -> str:
+    """The ``hub:``/``cloud:`` identity ``retire-copy COPY`` names: an
+    exact identity, or a machine's host name held by exactly one hub
+    record (PLAN 32)."""
+    from kp_sync.state import valid_retirable_identity
+
+    if not isinstance(copy, str) or not copy:
+        raise SyncError("name a copy: an identity or a machine's name")
+    if copy.startswith("session:"):
+        raise SyncError(
+            f"{copy} is a session; use kp-sync retire-session for it"
+        )
+    if copy.startswith("drive:"):
+        raise SyncError(
+            f"{copy} is a key drive; use kp-sync drive-retire for it"
+        )
+    if valid_retirable_identity(copy):
+        return copy
+    if ":" in copy or any(ord(char) < 32 for char in copy):
+        raise SyncError(
+            f"{copy!r} is not a hub:... or cloud:... copy identity"
+        )
+    named = sorted(
+        identity
+        for identity, record in state.copies.items()
+        if identity.startswith("hub:") and record.host == copy
+    )
+    if len(named) == 1:
+        return named[0]
+    if not named:
+        raise SyncError(f"no machine named {copy} in the history")
+    raise SyncError(
+        f"{len(named)} hub records are named {copy}: give one of "
+        + ", ".join(named)
+    )
+
+
 RECOVERED_PREFIX = "recovered:"
 # What this machine's hub last held, by this machine's own account.
 HUB_VERSION_FILE = "hub-version.json"
@@ -699,6 +741,219 @@ class SyncEngine:
                 )
         return reasons
 
+    def _copy_retire_report(self, state: HistoryState, copy: str) -> dict:
+        """What retiring ``copy`` would do (PLAN 32), from ``state``."""
+        identity = _resolve_copy(state, copy)
+        record = state.copies.get(identity)
+        marker = state.copy_markers.get(identity)
+        blockers: list[str] = []
+        warnings: list[str] = []
+        held_by: list[str] = []
+        if identity == self.hub_identity:
+            blockers.append(
+                "this is this machine's own hub; retire it from another "
+                "machine, or let it expire"
+            )
+        if identity.startswith("cloud:") and identity in {
+            endpoint.identity for endpoint in self.endpoints
+        }:
+            blockers.append(
+                "it is an enabled endpoint of this profile and would be "
+                "recorded again at the next sync; remove or disable the "
+                "endpoint first"
+            )
+        if record is None:
+            if marker is None:
+                blockers.append("it has no record in the history")
+        else:
+            # The holders drive-retire accepts: another hub's record may
+            # be this hub's own under an earlier identity.
+            for key, other in sorted(state.copies.items()):
+                if key == identity or (
+                    key.startswith("hub:") and key != self.hub_identity
+                ):
+                    continue
+                if other.version == record.version or is_ancestor(
+                    record.version, other.version, state.versions
+                ):
+                    held_by.append(key)
+            if not held_by:
+                blockers.append(
+                    f"its recorded version {record.version[:12]} is not "
+                    "held or merged by any other copy; sync that machine "
+                    "once more, or bring that version back with kp-sync "
+                    "restore --merge, first"
+                )
+            for name, what in (
+                ("pending.json", "a pending decision"),
+                ("inflight.json", "an unfinished write"),
+                ("write-race.json", "an unresolved concurrent write"),
+            ):
+                try:
+                    text = (self.run_directory / name).read_text(
+                        errors="replace"
+                    )
+                except OSError:
+                    continue
+                if identity in text:
+                    blockers.append(f"{what} refers to it ({name})")
+            try:
+                age = (
+                    datetime.now(timezone.utc)
+                    - datetime.fromisoformat(
+                        record.synced_at.replace("Z", "+00:00")
+                    )
+                ).days
+            except ValueError:
+                age = None
+            if age is not None and age < RECENT_COPY_DAYS:
+                warnings.append(
+                    f"it was recorded {age} day(s) ago; a machine or "
+                    "remote still in use records itself again at its "
+                    "next sync"
+                )
+            if identity.startswith("hub:") and record.host == self.config.host:
+                warnings.append(
+                    "it has this machine's name: probably this machine's "
+                    "hub under an earlier identity (an earlier release or "
+                    "hub path)"
+                )
+        if identity.startswith("hub:"):
+            warnings.append(
+                "retiring does not revoke access: for a lost or given-away "
+                "machine, revoke its cloud (rclone) token and change the "
+                "database password or key file"
+            )
+        if not state.copy_markers and record is not None:
+            warnings.append(
+                "this is the first retired copy: the shared history moves "
+                "to schema 4, which earlier kp-sync releases cannot read; "
+                "upgrade every machine that shares this history first"
+            )
+        return {
+            "identity": identity,
+            "kind": identity.partition(":")[0],
+            "host": None if record is None else record.host,
+            "recorded_at": None if record is None else record.synced_at,
+            "version": None if record is None else record.version,
+            "held_by": held_by,
+            "marker": (
+                None
+                if marker is None
+                else {"at": marker.at, "host": marker.host}
+            ),
+            "eligible": record is not None and not blockers,
+            "blockers": blockers,
+            "warnings": warnings,
+        }
+
+    def copy_retire_preview(self, copy: str) -> dict[str, object]:
+        """Report what ``retire-copy COPY`` does; changes nothing."""
+        with tempfile.TemporaryDirectory(
+            dir=self.run_directory, prefix="retire-copy-preview-"
+        ) as temporary_name:
+            baseline = BaselineManager(
+                self.run_directory,
+                self.baseline_stores,
+                keep_days=self.config.baseline["keep_days"],
+            )
+            state = baseline.load(Path(temporary_name), read_only=True)
+        return self._copy_retire_report(state, copy) | {
+            "shared_stores": dict(baseline.publication_outcomes)
+        }
+
+    def retire_copy(self, copy: str, *, confirm: str) -> dict[str, object]:
+        """Retire a hub or cloud copy from the history (PLAN 32).
+
+        ``copy`` must resolve to ``confirm`` in the history as it is
+        now. Revalidates every blocker under the access-operation and
+        engine locks, then commits the marker to runtime history and
+        publishes it to the available shared stores.
+
+        Raises:
+            SyncError: The copy resolves elsewhere or a blocker remains.
+        """
+        validate_hub_encryption(self.config)
+        self._ensure_runtime_dirs()
+        with file_lock(
+            self.run_directory / ACCESS_LOCK_FILE,
+            self.config.sync["lock_timeout"],
+        ):
+            with file_lock(
+                self.run_directory / "lock", self.config.sync["lock_timeout"]
+            ):
+                with tempfile.TemporaryDirectory(
+                    dir=self.run_directory / "tmp", prefix="retire-copy-"
+                ) as temporary_name:
+                    temporary = Path(temporary_name)
+                    baseline = BaselineManager(
+                        self.run_directory,
+                        self.baseline_stores,
+                        keep_days=self.config.baseline["keep_days"],
+                    )
+                    state = baseline.load(temporary)
+                    self._baseline = baseline
+                    # Never publish to an attached decommissioned drive.
+                    self._exclude_decommissioned(state.decommissioned())
+                    report = self._copy_retire_report(state, copy)
+                    if report["identity"] != confirm:
+                        raise SyncError(
+                            f"{copy} is {report['identity']} now, not "
+                            f"{confirm}; preview it again"
+                        )
+                    if report["blockers"]:
+                        raise SyncError(
+                            f"cannot retire {report['identity']}: "
+                            + "; ".join(report["blockers"])
+                        )
+                    changed = state.retire_copy(
+                        report["identity"],
+                        self.config.host,
+                        name=report["host"],
+                    )
+                    publication_error = None
+                    if changed:
+                        state.prune(
+                            keep_days=self.config.baseline["keep_days"]
+                        )
+                        state.save(self.run_directory / "state.json")
+                        try:
+                            baseline.save(state, temporary)
+                        except Exception as exc:
+                            publication_error = f"{type(exc).__name__}: {exc}"
+                    return report | {
+                        "changed": changed,
+                        "runtime_history": (
+                            "committed" if changed else "unchanged"
+                        ),
+                        "shared_stores": dict(baseline.publication_outcomes),
+                        "publication_error": publication_error,
+                    }
+
+    def _notify_retired(self, state: HistoryState, *, dry_run: bool) -> None:
+        """Tell this machine once that it had been retired (PLAN 32);
+        this sync records it again."""
+        marker = state.copy_markers.get(self.hub_identity)
+        if marker is None or self.hub_identity in state.copies:
+            return
+        path = self.run_directory / "retired-notices.json"
+        try:
+            notified = json.loads(path.read_text())
+            if not isinstance(notified, dict):
+                notified = {}
+        except (OSError, ValueError):
+            notified = {}
+        if notified.get(self.hub_identity) == marker.at:
+            return
+        self.ui.notify(
+            f"This machine had been retired from the shared history on "
+            f"{marker.at[:10]} by {marker.host}; it is recorded again from "
+            "this sync."
+        )
+        if not dry_run:
+            notified[self.hub_identity] = marker.at
+            atomic_write(path, json.dumps(notified, sort_keys=True))
+
     def drive_decommission_preview(self, identity: str) -> dict[str, object]:
         """Report what decommissioning ``identity`` would do."""
         identity = _drive_copy_identity(identity)
@@ -1087,6 +1342,7 @@ class SyncEngine:
             state = self._baseline.load(temporary)
             self._exclude_decommissioned(state.decommissioned())
             self._notify_decommissioned(dry_run=dry_run)
+            self._notify_retired(state, dry_run=dry_run)
             self._inflight_candidates = self._load_inflight_candidates(state)
             if not dry_run:
                 state.save(state_path)

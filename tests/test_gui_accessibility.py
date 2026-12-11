@@ -155,6 +155,9 @@ class AccessibilityTest(QtCase):
             "retire drive": lambda: wizards.RetireDialog(
                 "key-daily", none, none
             ),
+            "retire copy": lambda: wizards.RetireCopyDialog(
+                "hub:beta", none, none
+            ),
             "retire sessions": lambda: wizards.RetireSessionsDialog(
                 none, none
             ),

@@ -141,6 +141,26 @@ class CommandsTest(Base):
             ],
         )
 
+    def test_retire_copy_previews_then_confirms_that_identity(self):
+        # PLAN 32.
+        blocked = {"identity": "hub:x", "blockers": ["busy"]}
+        run = self.runner(1, stdout=json.dumps(blocked))
+        self.assertEqual(
+            commands.retire_copy_preview(self.config, "hub:x", runner=run),
+            blocked,
+        )
+        self.assertEqual(
+            self.calls[-1][0][-4:], ["retire-copy", "--json", "--", "hub:x"]
+        )
+        outcome = commands.retire_copy(
+            self.config, "-hub:odd", runner=self.runner(3, stdout="done\n")
+        )
+        self.assertEqual(outcome.returncode, 3)
+        self.assertEqual(
+            self.calls[-1][0][-4:],
+            ["retire-copy", "--confirm=-hub:odd", "--", "-hub:odd"],
+        )
+
     def test_timeouts_and_missing_programs_are_command_errors(self):
         def slow(argv, **kwargs):
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
@@ -2943,6 +2963,155 @@ class DrivesPageWizardsTest(QtCase):
         for dialog in list(window.dialogs):
             dialog.reject()
         self.assertEqual(window.dialogs, [])
+
+
+RETIRE_COPY = {
+    "identity": "hub:beta",
+    "kind": "hub",
+    "host": "beta",
+    "recorded_at": "2026-10-01T00:00:00+00:00",
+    "version": "b" * 64,
+    "held_by": ["cloud:remote:"],
+    "marker": None,
+    "eligible": True,
+    "blockers": [],
+    "warnings": ["retiring does not revoke access"],
+    "shared_stores": {"cloud": "available"},
+}
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class RetireCopyDialogTest(QtCase):
+    wait_for = DriveWizardTest.wait_for
+
+    def dialog(self, preview=None, outcome=None):
+        from kp_sync.gui.wizards import RetireCopyDialog
+
+        self.asked = []
+        self.retired = []
+
+        def ask(identity):
+            self.asked.append(identity)
+            return preview if preview is not None else RETIRE_COPY
+
+        def retire(identity):
+            self.retired.append(identity)
+            return outcome or Outcome(0, "Retired in runtime history.")
+
+        dialog = RetireCopyDialog("hub:beta", ask, retire)
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        dialog.ask()
+        self.wait_for(lambda: not dialog.task.running and self.asked)
+        self.settle(None, 0.05)
+        return dialog
+
+    def test_preview_then_confirmed_apply(self):
+        dialog = self.dialog()
+        text = dialog.view.toPlainText()
+        self.assertIn("beta: holds version bbbbbbbbbbbb", text)
+        self.assertIn("also held by: cloud:remote:", text)
+        self.assertIn("Note: retiring does not revoke access.", text)
+        with patch.object(dialog, "confirm", return_value=False):
+            dialog.apply.click()
+        self.assertEqual(self.retired, [])
+        with patch.object(dialog, "confirm", return_value=True):
+            dialog.apply.click()
+        self.wait_for(lambda: self.retired and not dialog.applying)
+        self.assertEqual(self.retired, ["hub:beta"])
+        self.assertIn("Retired", dialog.view.toPlainText())
+        self.assertFalse(dialog.apply.isEnabled())
+
+    def test_blocked_or_ineligible_is_not_applied(self):
+        blocked = self.dialog(
+            dict(RETIRE_COPY, eligible=False, blockers=["it is busy"])
+        )
+        self.assertFalse(blocked.apply.isEnabled())
+        self.assertIn("Blocked: it is busy.", blocked.view.toPlainText())
+        gone = self.dialog(
+            dict(
+                RETIRE_COPY,
+                eligible=False,
+                version=None,
+                marker={"at": "2026-12-01T00:00:00+00:00", "host": "alpha"},
+            )
+        )
+        self.assertFalse(gone.apply.isEnabled())
+        self.assertIn("Already retired on 2026-12-01", gone.view.toPlainText())
+
+    def test_not_yet_published_is_said(self):
+        dialog = self.dialog(outcome=Outcome(3, "Retired in runtime history."))
+        with patch.object(dialog, "confirm", return_value=True):
+            dialog.apply.click()
+        self.wait_for(lambda: self.retired and not dialog.applying)
+        self.assertIn("later sync", dialog.view.toPlainText())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class RetireCopyPagesTest(QtCase):
+    def test_machines_and_copies_pages_open_it(self):
+        import tempfile
+        from pathlib import Path
+
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QDialog
+
+        from kp_sync.gui import model
+        from kp_sync.gui.app import MainWindow
+        from tests.test_gui_app import status
+
+        opened = []
+
+        class Fake(QDialog):
+            def ask(self):
+                opened.append("asked")
+
+        class Wizards:
+            def this_hub(self):
+                return "hub:alpha"
+
+            def retire_copy_dialog(self, identity, parent=None):
+                opened.append(identity)
+                return Fake(parent)
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        snapshot = model.Snapshot(status(), True)
+        window = MainWindow(
+            lambda: snapshot,
+            profile="t",
+            settings=QSettings(
+                str(Path(temp.name) / "gui.ini"), QSettings.Format.IniFormat
+            ),
+            wizards=Wizards(),
+        )
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window._shutdown)
+        deadline = time.monotonic() + 5
+        while not window.snapshot.status:
+            self.assertLess(time.monotonic(), deadline)
+            self.settle(None, 0.01)
+        machines, copies = window.machines, window.copies
+        self.assertFalse(machines.retire.isEnabled())
+        machines.table.selectRow(0)  # alpha: this machine
+        self.assertFalse(machines.retire.isEnabled())
+        machines.table.selectRow(1)
+        self.assertTrue(machines.retire.isEnabled())
+        machines.retire.click()
+        rows = [row["identity"] for row in copies.rows]
+        copies.table.selectRow(rows.index("drive:SERIAL1:0000-0001"))
+        self.assertFalse(copies.retire.isEnabled())
+        copies.table.selectRow(rows.index("cloud:remote:"))
+        self.assertTrue(copies.retire.isEnabled())
+        copies.retire.click()
+        self.assertEqual(
+            opened, ["hub:beta", "asked", "cloud:remote:", "asked"]
+        )
+        # A new snapshot keeps the selection.
+        window.show_snapshot(snapshot)
+        self.assertEqual(machines.selected()["identity"], "hub:beta")
+        for dialog in list(window.dialogs):
+            dialog.reject()
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from kp_sync.history import (
     CopyRecord,
     HistoryError,
     Version,
+    _timestamp_key,
     copy_record_order,
     prune_history,
     validate_graph,
@@ -25,6 +26,9 @@ SCHEMA_VERSION = 2
 # Written only while the state holds drive markers, so clients that
 # predate them keep reading ordinary history; they reject schema 3.
 DRIVE_MARKER_SCHEMA_VERSION = 3
+# Written only while the state holds copy markers (PLAN 32; drive
+# markers may be there too); clients that predate them reject schema 4.
+COPY_MARKER_SCHEMA_VERSION = 4
 DRIVE_DECOMMISSIONED = "decommissioned"
 DRIVE_ENROLLED = "enrolled"
 
@@ -174,6 +178,73 @@ class DriveMarker:
         return record.generation <= self.generation
 
 
+def valid_retirable_identity(identity: object) -> bool:
+    """Return whether ``identity`` is a ``hub:`` or ``cloud:`` copy key,
+    the kinds ``retire-copy`` removes (PLAN 32)."""
+    return (
+        isinstance(identity, str)
+        and any(
+            identity.startswith(prefix) and len(identity) > len(prefix)
+            for prefix in ("hub:", "cloud:")
+        )
+        and not any(ord(char) < 32 or ord(char) == 127 for char in identity)
+    )
+
+
+@dataclass(frozen=True)
+class CopyMarker:
+    """A retired machine's hub or cloud copy (PLAN 32).
+
+    Suppresses every record of the identity written up to its
+    ``generation``; a later record (the machine or remote is still in
+    use) is not suppressed, so it comes back by itself. Dropped
+    ``keep_days`` after ``at``, when such records have expired anyway.
+    """
+
+    generation: int
+    at: str
+    host: str
+    name: str | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.generation, bool)
+            or not isinstance(self.generation, int)
+            or self.generation < 0
+        ):
+            raise StateError("copy marker generation must not be negative")
+        if not isinstance(self.host, str) or not self.host:
+            raise StateError("copy marker host must be a non-empty string")
+        if self.name is not None and (
+            not isinstance(self.name, str)
+            or not self.name
+            or any(ord(char) < 32 or ord(char) == 127 for char in self.name)
+        ):
+            raise StateError("invalid copy marker name")
+        try:
+            datetime.fromisoformat(self.at.replace("Z", "+00:00"))
+        except (AttributeError, ValueError) as exc:
+            raise StateError("invalid copy marker timestamp") from exc
+
+    def order(self) -> tuple[int, str, str]:
+        """Return the ordering that reconciles markers across stores."""
+        return self.generation, self.at, self.host
+
+    def suppresses(self, record: CopyRecord) -> bool:
+        """Return whether this marker hides ``record``."""
+        return record.generation <= self.generation
+
+
+def _apply_copy_markers(
+    copies: dict[str, CopyRecord], markers: dict[str, CopyMarker]
+) -> dict[str, CopyRecord]:
+    return {
+        identity: record
+        for identity, record in copies.items()
+        if identity not in markers or not markers[identity].suppresses(record)
+    }
+
+
 def _apply_drive_markers(
     copies: dict[str, CopyRecord], markers: dict[str, DriveMarker]
 ) -> dict[str, CopyRecord]:
@@ -194,6 +265,7 @@ class HistoryState:
     retirements: dict[str, RetirementRecord] = field(default_factory=dict)
     drive_markers: dict[str, DriveMarker] = field(default_factory=dict)
     database: DatabaseIdentity | None = None
+    copy_markers: dict[str, CopyMarker] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.database is not None and not isinstance(
@@ -221,13 +293,22 @@ class HistoryState:
             for identity, marker in self.drive_markers.items()
         ):
             raise StateError("drive markers must name drive copies")
-        self.copies = _apply_drive_markers(
-            {
-                identity: record
-                for identity, record in self.copies.items()
-                if identity not in self.retirements
-            },
-            self.drive_markers,
+        if any(
+            not valid_retirable_identity(identity)
+            or not isinstance(marker, CopyMarker)
+            for identity, marker in self.copy_markers.items()
+        ):
+            raise StateError("copy markers must name hub or cloud copies")
+        self.copies = _apply_copy_markers(
+            _apply_drive_markers(
+                {
+                    identity: record
+                    for identity, record in self.copies.items()
+                    if identity not in self.retirements
+                },
+                self.drive_markers,
+            ),
+            self.copy_markers,
         )
         try:
             validate_graph(self.versions)
@@ -253,7 +334,12 @@ class HistoryState:
             isinstance(schema_version, bool)
             or not isinstance(schema_version, int)
             or schema_version
-            not in {1, SCHEMA_VERSION, DRIVE_MARKER_SCHEMA_VERSION}
+            not in {
+                1,
+                SCHEMA_VERSION,
+                DRIVE_MARKER_SCHEMA_VERSION,
+                COPY_MARKER_SCHEMA_VERSION,
+            }
         ):
             raise StateError(
                 f"unsupported state schema version: {schema_version!r}"
@@ -265,6 +351,9 @@ class HistoryState:
         raw_markers = payload.get("drive_markers", {})
         if not isinstance(raw_markers, dict):
             raise StateError("state drive markers must be an object")
+        raw_copy_markers = payload.get("copy_markers", {})
+        if not isinstance(raw_copy_markers, dict):
+            raise StateError("state copy markers must be an object")
         raw_database = payload.get("database")
         database = None
         if raw_database is not None:
@@ -387,6 +476,21 @@ class HistoryState:
                 raise StateError(
                     f"invalid drive marker {identity!r}: {exc}"
                 ) from exc
+        copy_markers: dict[str, CopyMarker] = {}
+        for identity, raw in raw_copy_markers.items():
+            if not isinstance(identity, str) or not isinstance(raw, dict):
+                raise StateError(f"copy marker {identity!r} must be an object")
+            try:
+                copy_markers[identity] = CopyMarker(
+                    generation=raw["generation"],
+                    at=raw["at"],
+                    host=raw["host"],
+                    name=raw.get("name"),
+                )
+            except (KeyError, TypeError, StateError) as exc:
+                raise StateError(
+                    f"invalid copy marker {identity!r}: {exc}"
+                ) from exc
         try:
             return cls(
                 generation,
@@ -395,6 +499,7 @@ class HistoryState:
                 retirements,
                 drive_markers,
                 database,
+                copy_markers,
             )
         except (HistoryError, StateError) as exc:
             raise StateError(f"invalid state: {exc}") from exc
@@ -434,9 +539,13 @@ class HistoryState:
         """Return this state as deterministic JSON data."""
         payload = {
             "schema_version": (
-                DRIVE_MARKER_SCHEMA_VERSION
-                if self.drive_markers
-                else SCHEMA_VERSION
+                COPY_MARKER_SCHEMA_VERSION
+                if self.copy_markers
+                else (
+                    DRIVE_MARKER_SCHEMA_VERSION
+                    if self.drive_markers
+                    else SCHEMA_VERSION
+                )
             ),
             "generation": self.generation,
             "versions": {
@@ -488,6 +597,16 @@ class HistoryState:
                     **({"name": marker.name} if marker.name else {}),
                 }
                 for identity, marker in sorted(self.drive_markers.items())
+            }
+        if self.copy_markers:
+            payload["copy_markers"] = {
+                identity: {
+                    "generation": marker.generation,
+                    "at": marker.at,
+                    "host": marker.host,
+                    **({"name": marker.name} if marker.name else {}),
+                }
+                for identity, marker in sorted(self.copy_markers.items())
             }
         return payload
 
@@ -628,6 +747,32 @@ class HistoryState:
         self.copies = _apply_drive_markers(self.copies, self.drive_markers)
         return True
 
+    def retire_copy(
+        self,
+        identity: str,
+        host: str,
+        *,
+        name: str | None = None,
+        at: str | None = None,
+    ) -> bool:
+        """Retire a machine's hub or a cloud copy (PLAN 32): its record
+        leaves the history now; return whether one was removed."""
+        if not valid_retirable_identity(identity):
+            raise StateError(
+                f"only a hub or cloud copy can be retired: {identity!r}"
+            )
+        if identity not in self.copies:
+            return False
+        self.generation += 1
+        self.copy_markers[identity] = CopyMarker(
+            generation=self.generation,
+            at=at or datetime.now(timezone.utc).isoformat(),
+            host=host,
+            name=name,
+        )
+        self.copies = _apply_copy_markers(self.copies, self.copy_markers)
+        return True
+
     def retire(
         self,
         identity: str,
@@ -659,13 +804,24 @@ class HistoryState:
     def prune(
         self, *, now: datetime | None = None, keep_days: int = 180
     ) -> None:
-        """Prune expired copy records and contract unused history."""
+        """Prune expired copy records and contract unused history.
+
+        Copy markers older than ``keep_days`` go too: every record they
+        could hide is at least as old, so it has expired by itself.
+        """
         self.versions, self.copies = prune_history(
             self.versions,
             self.copies,
             now=now,
             keep_days=keep_days,
         )
+        moment = now or datetime.now(timezone.utc)
+        cutoff = moment.timestamp() - keep_days * 86400
+        self.copy_markers = {
+            identity: marker
+            for identity, marker in self.copy_markers.items()
+            if _timestamp_key(marker.at) >= cutoff
+        }
 
 
 def load_and_merge(paths: Iterable[str | Path]) -> HistoryState:
@@ -685,6 +841,7 @@ def merge_states(states: Iterable[HistoryState]) -> HistoryState:
     copies: dict[str, CopyRecord] = {}
     retirements: dict[str, RetirementRecord] = {}
     drive_markers: dict[str, DriveMarker] = {}
+    copy_markers: dict[str, CopyMarker] = {}
     database: DatabaseIdentity | None = None
     for state in states:
         generation = max(generation, state.generation)
@@ -766,10 +923,19 @@ def merge_states(states: Iterable[HistoryState]) -> HistoryState:
                 or marker.order() > current_marker.order()
             ):
                 drive_markers[identity] = marker
+        for identity, marker in state.copy_markers.items():
+            current_copy_marker = copy_markers.get(identity)
+            if (
+                current_copy_marker is None
+                or marker.order() > current_copy_marker.order()
+            ):
+                copy_markers[identity] = marker
 
     for identity in retirements:
         copies.pop(identity, None)
-    copies = _apply_drive_markers(copies, drive_markers)
+    copies = _apply_copy_markers(
+        _apply_drive_markers(copies, drive_markers), copy_markers
+    )
 
     try:
         validate_graph(versions)
@@ -778,5 +944,11 @@ def merge_states(states: Iterable[HistoryState]) -> HistoryState:
     except HistoryError as exc:
         raise StateError(f"merged state is invalid: {exc}") from exc
     return HistoryState(
-        generation, versions, copies, retirements, drive_markers, database
+        generation,
+        versions,
+        copies,
+        retirements,
+        drive_markers,
+        database,
+        copy_markers,
     )

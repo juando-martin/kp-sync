@@ -43,6 +43,7 @@ COMMANDS = (
     ("restore", "Restore older database content"),
     ("history", "List retained database versions"),
     ("retire-session", "Preview or retire exact legacy session records"),
+    ("retire-copy", "Retire a machine's hub or a cloud copy from history"),
     ("end-session", "End a running session now and withdraw its key"),
     ("cleanup", "Preview or remove obsolete baseline files"),
     ("repair-history", "Preview or repair versions with missing bases"),
@@ -470,6 +471,22 @@ def _build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="show what would be written, change nothing",
             )
+        elif name == "retire-copy":
+            command_parser.add_argument(
+                "copy",
+                metavar="COPY",
+                help="hub:ID, hub:HOST or cloud:REMOTE, or a machine's name",
+            )
+            command_parser.add_argument(
+                "--confirm",
+                metavar="IDENTITY",
+                help="apply, confirming this exact identity",
+            )
+            command_parser.add_argument(
+                "--json",
+                action="store_true",
+                help="without --confirm: emit the preview as JSON",
+            )
         elif name == "drive-retire":
             command_parser.add_argument(
                 "drive",
@@ -850,6 +867,35 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             OSError,
             StateError,
             SyncError,
+        ) as exc:
+            error(str(exc))
+            return 1
+    if args.command == "retire-copy":
+        from kp_sync.retire_copy import retire
+
+        if args.json and args.confirm is not None:
+            error("--json is for the preview, not with --confirm")
+            return 2
+        try:
+            config = load_config(args.config, profile=args.profile)
+            run_directory = ensure_run_dir(config.profile)
+            engine = SyncEngine(
+                config,
+                endpoints_from_config(config, run_directory),
+                run_directory=run_directory,
+            )
+            if args.json:
+                report = engine.copy_retire_preview(args.copy)
+                print(json.dumps(report, sort_keys=True))
+                return 1 if report["blockers"] else 0
+            return retire(engine, args.copy, confirm=args.confirm)
+        except (
+            ConfigError,
+            OSError,
+            StateError,
+            SyncError,
+            RuntimeError,
+            ValueError,
         ) as exc:
             error(str(exc))
             return 1
