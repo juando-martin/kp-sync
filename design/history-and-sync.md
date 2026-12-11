@@ -326,8 +326,13 @@ Rules:
     A record written later (generation greater than the marker's) is
     not suppressed: a machine or remote that is still in use records
     itself again at its next sync. That is the intended reversal; no
-    enrolment step exists, unlike drive markers, because a returning
-    hub or cloud copy is handled by the ordinary rules below.
+    enrolment step exists, unlike drive markers (owner, 2026-12-12): a
+    drive marker stops a stick that may now be someone else's from
+    receiving the database, while a machine keeps its own copy and its
+    credentials whatever the history says, so blocking it protects
+    nothing that revoking its access does not, and would strand its
+    edits. A returning hub or cloud copy is handled by the ordinary
+    rules below.
   - A retired machine that syncs again: its hub is compared with
     `hub-version.json` as usual (PLAN 19). When its version was pruned
     meanwhile it is an unknown copy (password needed, never promoted,
