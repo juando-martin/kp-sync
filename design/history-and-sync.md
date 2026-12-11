@@ -307,6 +307,70 @@ Rules:
     exercises the unknown-copy path (password needed; an outdated copy is
     overwritten after a backup), not the empty-drive fill; testing that
     needs the drive's kp-sync files removed first.
+- **Retired machines and cloud copies (PLAN 32; designed, not
+  implemented).** `kp-sync retire-copy` removes a machine's hub record
+  (`hub:ID`, or an older `hub:HOST`) or a cloud copy's record
+  (`cloud:REMOTE`) from the shared history now, instead of waiting
+  `keep_days` for it to expire. It is that expiry brought forward: it
+  needs nothing from the retired machine or remote, touches no database
+  copy, base, endpoint or file, and is no safer or riskier than letting
+  the record age out. Sessions and key drives keep their own commands
+  (`retire-session`, `drive-retire`), which it names when given one of
+  their identities.
+  - A **copy marker** keyed by the exact identity holds the history
+    generation of the commit that writes it, time, host and the alias
+    shown (`CopyRecord.host`) for audit; never database bytes or
+    credentials, and it pins no version. It suppresses every record of
+    that identity whose generation is not greater than its own, from
+    any store, so a long-offline store cannot bring the record back.
+    A record written later (generation greater than the marker's) is
+    not suppressed: a machine or remote that is still in use records
+    itself again at its next sync. That is the intended reversal; no
+    enrolment step exists, unlike drive markers, because a returning
+    hub or cloud copy is handled by the ordinary rules below.
+  - A retired machine that syncs again: its hub is compared with
+    `hub-version.json` as usual (PLAN 19). When its version was pruned
+    meanwhile it is an unknown copy (password needed, never promoted,
+    merged without undoing deletions), as a machine unused for longer
+    than `keep_days` is today. It notifies once that the machine had
+    been retired (host, date) and is recorded again.
+  - Markers merge across stores newest first by (generation, time,
+    host). A marker is dropped by pruning `keep_days` after its time:
+    by then any record it could suppress has expired by itself (its
+    time is not later than the marker's). A machine with a longer
+    `keep_days` than the retiring one may briefly see such a record
+    again; it only pins versions until it expires there.
+  - State is written as schema 4 only while it holds a copy marker
+    (drive markers, schema 3, are allowed in it too), so ordinary
+    history stays readable by older clients; those reject schema 4, so
+    every client that shares the history is upgraded before the first
+    retirement (CHANGES says so; nothing can check other machines'
+    releases).
+  - Eligibility, checked by the preview and again when applying:
+    the identity is a `hub:` or `cloud:` record in the merged history;
+    it is not this machine's current hub identity (its earlier
+    identities, `hub:HOST` of earlier releases or another hub path,
+    are retirable and the preview names them as probably this
+    machine's); a `cloud:` identity is not an enabled endpoint of this
+    profile (it would be recorded again at the next run: remove the
+    endpoint first); its recorded version, or a descendant, is held by
+    another copy record (the holders `drive-retire`'s check accepts),
+    so no content exists only in that record (otherwise: sync that
+    machine, or `restore --merge` that version first); and no local
+    pending decision, in-flight write or recovery progress references
+    it. A machine recorded recently is a warning, not a refusal,
+    stating its last record's date: it records itself again at its
+    next sync.
+  - Applying needs `--confirm IDENTITY` matching byte for byte, holds
+    the engine lock, reloads the runtime and every available shared
+    history and revalidates, commits the marker to runtime history and
+    publishes it with the same deferral and per-store reporting as
+    drive and session markers (exit 3 when a store has not received
+    it yet).
+  - It is not revocation: a retired machine keeps whatever access it
+    had (key file, password, rclone token). For a lost or given-away
+    machine the preview says to revoke its cloud token and change the
+    database password or key file.
 - **Pruning**: a version (and its base file) is kept while any copy record
   points to it, or while it is the merge-base of two such versions. When a
   version is pruned, its children take over its parents (the graph is

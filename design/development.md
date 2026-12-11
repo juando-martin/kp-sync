@@ -188,4 +188,7 @@
 
 ## Open points
 
-- None at the moment.
+- PLAN 32 (retired machines and cloud copies, Baseline store): the
+  owner reviews the design before implementation, in particular the
+  command name `retire-copy` and that a retired machine which syncs
+  again is recorded again without an enrolment step.
