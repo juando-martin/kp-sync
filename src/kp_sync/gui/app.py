@@ -299,6 +299,25 @@ class Page(QWidget):
         heading.setFont(font)
         self.layout_.addWidget(heading)
 
+    #: The page's resizable panes, when it has several (PLAN 33).
+    panes: QSplitter | None = None
+
+    def pane(self) -> QVBoxLayout:
+        """Start a pane below the previous one, with a divider the user
+        can drag; the widgets added to the returned layout go in it."""
+        if self.panes is None:
+            self.panes = QSplitter(Qt.Orientation.Vertical)
+            self.panes.setChildrenCollapsible(False)
+            self.panes.setAccessibleName(
+                tr("{page} panes").format(page=tr(self.title))
+            )
+            self.layout_.addWidget(self.panes, 1)
+        widget = QWidget()
+        layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.panes.addWidget(widget)
+        return layout
+
     def show_snapshot(self, snapshot: model.Snapshot) -> None:
         raise NotImplementedError
 
@@ -634,6 +653,7 @@ class SessionsPage(Page):
                 )
             )
         )
+        pane = self.pane()
         self.configured = Table(
             [tr("Session"), tr("Target"), tr("Mode"), tr("Service")]
         )
@@ -642,7 +662,7 @@ class SessionsPage(Page):
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self.configured.itemSelectionChanged.connect(self.update_buttons)
-        self.layout_.addWidget(self.configured)
+        pane.addWidget(self.configured)
         row = QHBoxLayout()
         self.add = QPushButton(tr("Add..."))
         self.add.clicked.connect(self.open_add)
@@ -658,8 +678,9 @@ class SessionsPage(Page):
             row.addWidget(button)
         self.start.clicked.connect(lambda: self.act("start"))
         self.stop.clicked.connect(lambda: self.act("stop"))
-        self.layout_.addLayout(row)
-        self.layout_.addWidget(_plain(tr("Running now")))
+        pane.addLayout(row)
+        pane = self.pane()
+        pane.addWidget(_plain(tr("Running now")))
         self.live = Table(
             [
                 tr("Host"),
@@ -674,7 +695,7 @@ class SessionsPage(Page):
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self.live.itemSelectionChanged.connect(self.update_buttons)
-        self.layout_.addWidget(self.live)
+        pane.addWidget(self.live)
         row = QHBoxLayout()
         self.self_test = QPushButton(tr("Self-test..."))
         self.self_test.clicked.connect(self.open_self_test)
@@ -687,7 +708,7 @@ class SessionsPage(Page):
         self.end.setEnabled(False)
         self.end.clicked.connect(self.end_selected)
         row.addWidget(self.end)
-        self.layout_.addLayout(row)
+        pane.addLayout(row)
         self.message = _plain("")
         self.message.setWordWrap(True)
         self.layout_.addWidget(self.message)
@@ -979,6 +1000,7 @@ class RelaysPage(Page):
                 )
             )
         )
+        pane = self.pane()
         self.table = Table(
             [
                 tr("Relay"),
@@ -995,7 +1017,7 @@ class RelaysPage(Page):
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self.table.itemSelectionChanged.connect(self.update_buttons)
-        self.layout_.addWidget(self.table)
+        pane.addWidget(self.table)
         row = QHBoxLayout()
         self.add = QPushButton(tr("Add..."))
         self.add.setAccessibleName(tr("Add a relay"))
@@ -1017,7 +1039,7 @@ class RelaysPage(Page):
         self.stop.clicked.connect(lambda: self.act("stop"))
         row.addWidget(self.start)
         row.addWidget(self.stop)
-        self.layout_.addLayout(row)
+        pane.addLayout(row)
         row = QHBoxLayout()
         self.users = QPushButton(tr("Users..."))
         self.users.setAccessibleName(tr("The relay's users"))
@@ -1037,14 +1059,15 @@ class RelaysPage(Page):
             row.addWidget(button)
         row.addStretch(1)
         row.addWidget(self.journal)
-        self.layout_.addLayout(row)
+        pane.addLayout(row)
         self.message = _plain("")
         self.message.setWordWrap(True)
-        self.layout_.addWidget(self.message)
+        pane.addWidget(self.message)
+        pane = self.pane()
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
         self.output.setAccessibleName(tr("Relay output"))
-        self.layout_.addWidget(self.output, 1)
+        pane.addWidget(self.output, 1)
         self.rows: list[dict] = []
         self.dialogs: list = []
         self.action = ""
@@ -1712,13 +1735,14 @@ class MaintenancePage(Page):
                 )
             )
         )
+        pane = self.pane()
         row = QHBoxLayout()
         row.addWidget(_plain(tr("Obsolete base cleanup")))
         row.addStretch(1)
         self.cleanup_read = QPushButton(tr("Preview cleanup"))
         self.cleanup_read.clicked.connect(self.preview_cleanup)
         row.addWidget(self.cleanup_read)
-        self.layout_.addLayout(row)
+        pane.addLayout(row)
         self.cleanup = Table(
             [
                 tr("Scope"),
@@ -1733,7 +1757,7 @@ class MaintenancePage(Page):
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self.cleanup.itemSelectionChanged.connect(self.selection_changed)
-        self.layout_.addWidget(self.cleanup)
+        pane.addWidget(self.cleanup)
         row = QHBoxLayout()
         self.writers_paused = QCheckBox(
             tr("Other machines' kp-sync is paused for this operation")
@@ -1745,14 +1769,15 @@ class MaintenancePage(Page):
         self.cleanup_apply = QPushButton(tr("Apply cleanup..."))
         self.cleanup_apply.clicked.connect(self.apply_cleanup)
         row.addWidget(self.cleanup_apply)
-        self.layout_.addLayout(row)
+        pane.addLayout(row)
+        pane = self.pane()
         row = QHBoxLayout()
         row.addWidget(_plain(tr("Missing-base history repair")))
         row.addStretch(1)
         self.repair_read = QPushButton(tr("Preview repair"))
         self.repair_read.clicked.connect(self.preview_repair)
         row.addWidget(self.repair_read)
-        self.layout_.addLayout(row)
+        pane.addLayout(row)
         self.repair = Table(
             [
                 tr("Version"),
@@ -1762,7 +1787,7 @@ class MaintenancePage(Page):
             ]
         )
         self.repair.setAccessibleName(tr("Versions needing repair"))
-        self.layout_.addWidget(self.repair)
+        pane.addWidget(self.repair)
         row = QHBoxLayout()
         # Its own confirmation: one for cleanup must not enable repair.
         self.repair_paused = QCheckBox(
@@ -1775,7 +1800,7 @@ class MaintenancePage(Page):
         self.repair_apply = QPushButton(tr("Apply repair..."))
         self.repair_apply.clicked.connect(self.apply_repair)
         row.addWidget(self.repair_apply)
-        self.layout_.addLayout(row)
+        pane.addLayout(row)
         self.message = _plain("")
         self.layout_.addWidget(self.message)
         self.cleanup_rows: list[tuple[str, dict]] = []
@@ -2894,14 +2919,15 @@ class DaemonPage(Page):
                 )
             )
         )
+        pane = self.pane()
         self.state = _plain("")
         font = self.state.font()
         font.setBold(True)
         self.state.setFont(font)
         self.state.setAccessibleName(tr("Daemon state"))
-        self.layout_.addWidget(self.state)
+        pane.addWidget(self.state)
         self.details = _plain("")
-        self.layout_.addWidget(self.details)
+        pane.addWidget(self.details)
         row = QHBoxLayout()
         self.start = QPushButton(tr("Start"))
         self.stop = QPushButton(tr("Stop"))
@@ -2927,20 +2953,21 @@ class DaemonPage(Page):
             button.clicked.connect(lambda _=False, a=action: self.act(a))
             row.addWidget(button)
         row.addStretch(1)
-        self.layout_.addLayout(row)
+        pane.addLayout(row)
         self.debug = QPushButton(tr("Sync now with details"))
         self.debug.clicked.connect(self.debug_sync)
-        self.layout_.addWidget(self.debug)
+        pane.addWidget(self.debug)
         self.message = _plain("")
         self.message.setWordWrap(True)
-        self.layout_.addWidget(self.message)
+        pane.addWidget(self.message)
+        pane = self.pane()
         row = QHBoxLayout()
         row.addWidget(_plain(tr("Messages (daemon and sync service)")))
         row.addStretch(1)
         self.refresh = QPushButton(tr("Refresh"))
         self.refresh.clicked.connect(self.load_log)
         row.addWidget(self.refresh)
-        self.layout_.addLayout(row)
+        pane.addLayout(row)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -2948,7 +2975,7 @@ class DaemonPage(Page):
             QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         )
         self.log.setAccessibleName(tr("Daemon messages"))
-        self.layout_.addWidget(self.log, 1)
+        pane.addWidget(self.log, 1)
         self.info: dict = {}
         self.reading = Task(self)
         self.reading.done.connect(self.filled)
@@ -3356,6 +3383,11 @@ class MainWindow(QMainWindow):
             self.watcher.start()
 
         self.resize(settings.value(self._key("size"), QSize(820, 520)))
+        for page in self.pages:
+            state = settings.value(self._pane_key(page))
+            if page.panes is not None and state is not None:
+                # A state from another layout is refused, not applied.
+                page.panes.restoreState(state)
         last = settings.value(self._key("page"), 0)
         try:
             last = int(last)
@@ -3368,6 +3400,9 @@ class MainWindow(QMainWindow):
 
     def _key(self, name: str) -> str:
         return f"{self.profile or 'default'}/{name}"
+
+    def _pane_key(self, page) -> str:
+        return self._key(f"panes/{type(page).__name__}")
 
     def _tray(self) -> QSystemTrayIcon:
         tray = QSystemTrayIcon(self)
@@ -3629,6 +3664,11 @@ class MainWindow(QMainWindow):
 
     def _save(self) -> None:
         self.settings.setValue(self._key("size"), self.size())
+        for page in self.pages:
+            if page.panes is not None:
+                self.settings.setValue(
+                    self._pane_key(page), page.panes.saveState()
+                )
         self.settings.setValue(self._key("page"), self.categories.currentRow())
         self.settings.sync()
 

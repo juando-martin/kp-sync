@@ -532,7 +532,8 @@ join this list as one line and wait their turn.
     remove a machine's hub or a copy from history, from the CLI and the
     window (today only sessions and drives retire). Changes shared
     history and unknown-copy checks: design first. Large.
-33. **Resizable panes.** Proposed 2026-12-10 (owner): every page with
+33. **Resizable panes.** Done 2026-12-11 (`Page.pane()`; positions
+    remembered in `gui.ini`). Proposed 2026-12-10 (owner): every page with
     more than one pane gets a splitter, as History has. Small.
 34. **Edit SSH sessions in the window.** Proposed 2026-12-10 (owner):
     add, edit and remove `[ssh_sessions.NAME]` (today start/stop only).
@@ -540,6 +541,9 @@ join this list as one line and wait their turn.
 35. **Settings records as forms.** Proposed 2026-12-10 (owner): the
     endpoint, application and alias dialogs show fields and choices per
     type instead of JSON text. Medium.
+36. **A Help menu.** Proposed 2026-12-11 (owner): the window gets a
+    Help menu with at least an About entry; owner asked for 33-36
+    together. Small.
 
 ## Deferred and supervised work
 

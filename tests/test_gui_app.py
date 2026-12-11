@@ -534,16 +534,38 @@ class WindowTest(QtCase):
         # Five presses during one reading: one more reading, not five.
         self.assertEqual(len(calls), 2)
 
-    def test_settings_keep_only_size_and_page(self):
+    def test_settings_keep_only_the_layout(self):
         window = self.window()
         window.categories.setCurrentRow(2)
+        # PLAN 33: a moved divider is remembered.
+        panes = window.daemon_page.panes
+        panes.setSizes([100, 300])
+        moved = panes.sizes()
         window.close()
         keys = set(self.settings.allKeys())
-        self.assertEqual(keys, {"t/size", "t/page"})
+        self.assertEqual(
+            {key for key in keys if not key.startswith("t/panes/")},
+            {"t/size", "t/page"},
+        )
+        self.assertIn("t/panes/DaemonPage", keys)
         text = (self.root / "gui.ini").read_text()
         self.assertNotIn("a" * 12, text)
         again = self.window()
         self.assertEqual(again.categories.currentRow(), 2)
+        self.assertEqual(again.daemon_page.panes.sizes(), moved)
+
+    def test_pages_with_two_areas_have_dividers(self):
+        window = self.window()
+        for page in (
+            window.sessions,
+            window.relays_page,
+            window.daemon_page,
+            window.maintenance,
+            window.history,
+        ):
+            with self.subTest(page=type(page).__name__):
+                self.assertGreaterEqual(page.panes.count(), 2)
+                self.assertFalse(page.panes.childrenCollapsible())
 
     def test_screenshots(self):
         target = os.environ.get("KP_SYNC_GUI_SHOTS")

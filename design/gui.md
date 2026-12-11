@@ -48,8 +48,9 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   session: one instance per profile, held by `gui.lock` in the
   profile's runtime directory; a second start connects to the first's
   private local socket `gui.sock` beside it, which shows the window,
-  and exits. Its settings (window size, last page, whether to keep
-  running in the tray; per profile) go to
+  and exits. Its settings (window size, last page, the positions of
+  the dividers between a page's panes, whether to keep running in the
+  tray; per profile) go to
   `$XDG_CONFIG_HOME/kp-sync/gui.ini`, never anything secret. Its menu
   entry is a template, `examples/kp-sync-gui.desktop`, that the user
   copies with the profile filled in; kp-sync installs no entry for it
