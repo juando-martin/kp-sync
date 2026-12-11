@@ -397,7 +397,8 @@ join this list as one line and wait their turn.
     restart, a failed or reset unit, a daemon started meanwhile or an
     unreadable state still fails. Tested with 6 mutations killed. Not
     run live yet (the next release's `test`).
-25. **Replace kp-access with the relay.** Decided 2026-12-03 and
+25. **Replace kp-access with the relay.** Done 2026-12-11 (merged
+    to `main`; not yet released). Decided 2026-12-03 and
     2026-12-09 (kp-access deprecated and removed in the release that
     ships the relay; no kp-access code used). Design:
     [relay chapter](design/relay.md). Phases, each on its own branch:
@@ -517,7 +518,11 @@ join this list as one line and wait their turn.
     and what each copy became. Small.
 31. **Relay management in the window.** Proposed 2026-12-10 (owner):
     relays, their users, certificates, check, start/stop in the window
-    (today CLI only). First after the relay ships. Medium.
+    (today CLI only). Medium. Owner, 2026-12-11: the page also adds,
+    edits and removes `[relays.NAME]`; certificates are created or
+    imported from an existing pair (new `relay cert --import CERT KEY`
+    in the CLI too, checking that they match); a user's password is
+    typed twice or generated and shown once. After 29 and 30.
 32. **Retire a machine or a cloud copy.** Proposed 2026-12-10 (owner):
     remove a machine's hub or a copy from history, from the CLI and the
     window (today only sessions and drives retire). Changes shared
