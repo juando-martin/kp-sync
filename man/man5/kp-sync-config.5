@@ -931,7 +931,9 @@ and how long the dialog waits.
 .BR reapprove_window " (integer, default 0)"
 Seconds an approval of an address is reused. The address is the one the
 intermediary reports, which it could forge; keep 0 unless the
-intermediary is trusted.
+intermediary is trusted. KeePass for Windows reads the database twice
+per open, so without credentials it opens only with a window longer
+than the dialog takes.
 .TP
 .BR challenge_basic_auth " (boolean, default true), " challenge_window " (integer, default 10)"
 Ask an anonymous HTTPS client for credentials once per window before the

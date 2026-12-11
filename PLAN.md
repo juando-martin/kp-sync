@@ -457,7 +457,13 @@ join this list as one line and wait their turn.
       Fixed: `challenge_basic_auth` on by default, 401s logged,
       `key_wait` 180, BEGIN waits for the previous relay's cleanup;
       Windows setup notes in README and the migration steps. Run 2
-      (save, reopen, anonymous dialog, cut save) pending.
+      (2026-12-11, `5bf1556`): open with the dialog's credentials (no
+      approval), save committed, reopen, restart right after a stop and
+      key file removal passed. KeePass reads the file twice per open, so
+      without credentials it opens only with `reapprove_window`
+      (documented; owner chose that over a built-in short reuse). The
+      cleanup-pending refusal is logged as INFO. Cut save not run on
+      Windows (covered by part one). P5 done.
     - P6 remove the kp-access glue. Done 2026-12-10 on the branch:
       `access_op.py`, the `access-op` command and the `access-owner`
       resource removed; `[access_owners]` ignored with a warning;

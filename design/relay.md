@@ -130,7 +130,8 @@ stays free of network listeners and Qt.
 3. **BEGIN** (daemon `access-op`); failure exits 1 and nothing listens.
    While the daemon refuses it because the previous relay's END cleanup
    is still being retired (a restart right after a stop), BEGIN is
-   retried every 2 s for up to 60 s, logged once.
+   retried every 2 s for up to 60 s, logged once (the daemon logs that
+   refusal as `INFO:`, not `ERROR:`).
 4. Create `$RUN/relay/` (0700), bind `http.sock` there, serve.
 5. Keep the SSH connection (below) until a stop signal.
 6. **Stopping** (SIGTERM, SIGINT, SIGHUP): stop reconnecting. KeePass
@@ -325,7 +326,11 @@ addresses):
    fail (Windows acceptance, owner, 2026-12-10). With it, a credentialed
    open is identified and skips the dialog, and wrong credentials fail
    at open (step 1); a client without credentials fails once, and its
-   retry within the window reaches the dialog.
+   retry within the window reaches the dialog. KeePass reads the file
+   twice per open, so without credentials it opens only when
+   `reapprove_window` covers the second read; with the defaults KeePass
+   needs credentials (Windows acceptance run 2, owner, 2026-12-11,
+   kept this over a built-in short reuse).
 3. `anonymous_get = "deny"` → 403.
 4. A dialog approval of this peer within `reapprove_window` (when > 0)
    → approved; otherwise the dialog, after the rate limits (no display,

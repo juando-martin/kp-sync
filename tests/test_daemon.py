@@ -259,6 +259,28 @@ class DaemonTest(unittest.TestCase):
             0o600,
         )
 
+    def test_a_pending_relay_cleanup_is_reported_as_info(self):
+        from kp_sync.access_ops import CLEANUP_PENDING, AccessOperationError
+
+        controller = self.controller()
+        refusal = AccessOperationError(f"{CLEANUP_PENDING}; retry later")
+        failure = RuntimeError("synthetic failure")
+        with (
+            patch("kp_sync.daemon.server.info") as info,
+            patch("kp_sync.daemon.server.error") as error,
+        ):
+            self.server(controller)
+            for exc in (refusal, failure):
+                with patch.object(controller, "handle", side_effect=exc):
+                    with self.assertRaises(ClientError):
+                        Client(self.config).request(
+                            "sync", ui="none", dry_run=True, activate=False
+                        )
+        logged = f"daemon request failed: {refusal}"
+        self.assertIn(unittest.mock.call(logged), info.call_args_list)
+        self.assertNotIn(unittest.mock.call(logged), error.call_args_list)
+        error.assert_any_call("daemon request failed: synthetic failure")
+
     def test_the_socket_appears_private_and_listening(self):
         controller = self.controller()
         path = controller.directory / "control.sock"

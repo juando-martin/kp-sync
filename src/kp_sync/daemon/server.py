@@ -2410,7 +2410,9 @@ class Server:
             ValueError,
             concurrent.futures.CancelledError,
         ) as exc:
-            error(f"daemon request failed: {exc}")
+            # A relay retries BEGIN while the old cleanup runs.
+            report = info if CLEANUP_PENDING in str(exc) else error
+            report(f"daemon request failed: {exc}")
             if traced is not None:
                 traced.close()
             try:

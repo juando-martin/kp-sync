@@ -85,7 +85,7 @@ mistake. Keys:
   (60 s after the last delivery), `approve_timeout` (30),
   `reapprove_window` (0; the reported peer can be forged, see the relay
   chapter), `anonymous_get` (`ask` or `deny`), `challenge_basic_auth`
-  (false; HTTPS GET only), `challenge_window` (10), `max_put_bytes`
+  (true; HTTPS GET only), `challenge_window` (10), `max_put_bytes`
   (64 MiB), `tls_cert`/`tls_key` (default
   `~/.config/kp-sync/relay/NAME.crt`/`.key`, required with HTTPS) and
   `users_file` (default `~/.config/kp-sync/relay/users`, read only with
