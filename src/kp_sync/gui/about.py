@@ -16,22 +16,9 @@ import subprocess
 from pathlib import Path
 
 import kp_sync
+from kp_sync.checkout import checkout_root
 
 COPYRIGHT = "Copyright (C) 2026 Juan Domingo Martín"
-
-
-def checkout_root(package_file: str | None = None) -> Path | None:
-    """The source checkout this ``kp_sync`` is imported from (``src/``
-    layout, with ``.git``), or ``None`` for an installed package."""
-    package = Path(package_file or kp_sync.__file__).resolve().parent
-    root = package.parent.parent
-    if (
-        package.parent.name == "src"
-        and (root / "pyproject.toml").is_file()
-        and (root / ".git").exists()
-    ):
-        return root
-    return None
 
 
 def checkout_revision(root: Path, runner=subprocess.run) -> str:
@@ -89,7 +76,8 @@ def project_info(*, root=_DETECT, revision=None) -> dict:
     ``checkout``: ``None``, or the checkout's revision and folder.
 
     ``root`` (a checkout folder, or ``None`` for an installed
-    package) defaults to :func:`checkout_root`; ``revision`` to
+    package) defaults to :func:`kp_sync.checkout.checkout_root`;
+    ``revision`` to
     :func:`checkout_revision`.
     """
     info = {

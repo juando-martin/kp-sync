@@ -191,6 +191,17 @@ class Client:
                 return
 
     def _start(self):
+        from kp_sync.checkout import checkout_root
+        from kp_sync.log import detail
+
+        if checkout_root() is not None:
+            # The unit runs the installed release, which may not read
+            # what this checkout writes (a live check: a newer history
+            # schema left a checkout window with an empty, failing
+            # daemon). A checkout starts its own.
+            detail("running from a source checkout: starting its daemon")
+            self._start_private()
+            return
         unit = (
             f"kp-sync@{self.config.profile}.socket"
             if self.config.profile
@@ -204,8 +215,6 @@ class Client:
                 timeout=10,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            from kp_sync.log import detail
-
             detail(
                 f"systemd activation unavailable: {type(exc).__name__}; "
                 "starting private daemon"
@@ -213,12 +222,13 @@ class Client:
         else:
             if result.returncode == 0:
                 return
-            from kp_sync.log import detail
-
             detail(
                 "systemd socket activation unavailable; "
                 "starting private daemon"
             )
+        self._start_private()
+
+    def _start_private(self):
         argv = [sys.executable, "-m", "kp_sync"]
         if self.config.profile:
             argv += ["--profile", self.config.profile]
