@@ -3328,6 +3328,29 @@ class MainWindow(QMainWindow):
             self.open_keepassxc,
         ):
             self.actions_menu.addAction(action)
+        # PLAN 36: last, as desktops place it.
+        self.help_menu = self.menuBar().addMenu(tr("&Help"))
+        self.documentation_action = QAction(tr("&Documentation"), self)
+        self.documentation_action.setShortcut(
+            QKeySequence.StandardKey.HelpContents
+        )
+        self.documentation_action.setToolTip(
+            tr("Open kp-sync's documentation in the web browser")
+        )
+        self.documentation_action.triggered.connect(self.open_documentation)
+        self.about_action = QAction(tr("&About kp-sync"), self)
+        self.about_action.triggered.connect(self.show_about)
+        self.about_qt_action = QAction(tr("About &Qt"), self)
+        self.about_qt_action.triggered.connect(
+            lambda: QMessageBox.aboutQt(self, tr("About Qt"))
+        )
+        for action in (
+            self.documentation_action,
+            self.about_action,
+            self.about_qt_action,
+        ):
+            self.help_menu.addAction(action)
+        self.documentation_action.setEnabled(bool(self.documentation_url()))
         self.remove_action = QAction(tr("Safely remove drive"), self)
         self.sync_action.triggered.connect(lambda: self.send("sync"))
         self.decisions.resolve.clicked.connect(lambda: self.send("resolve"))
@@ -3397,6 +3420,41 @@ class MainWindow(QMainWindow):
             last if 0 <= last < len(self.pages) else 0
         )
         self.reader.request()
+
+    @staticmethod
+    def documentation_url() -> str:
+        from kp_sync.gui.about import project_info
+
+        urls = project_info()["urls"]
+        return urls.get("Documentation") or urls.get("Homepage") or ""
+
+    def open_documentation(self) -> None:
+        """Opens the browser only when chosen; nothing else is sent."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        url = self.documentation_url()
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
+
+    def about_box(self) -> QMessageBox:
+        from PySide6 import __version__ as pyside_version
+
+        from kp_sync.gui.about import about_text, project_info
+
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("About kp-sync"))
+        box.setIconPixmap(self.windowIcon().pixmap(64, 64))
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(about_text(project_info(), pyside_version))
+        box.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        box.setStandardButtons(QMessageBox.StandardButton.Close)
+        return box
+
+    def show_about(self) -> None:
+        self.about_box().exec()
 
     def _key(self, name: str) -> str:
         return f"{self.profile or 'default'}/{name}"

@@ -418,6 +418,21 @@ never replaces an existing profile: for one, it names the terminal
 `kp-sync setup` command that finishes a setup that stopped partway. The
 window cannot close while setup runs.
 
+## Help menu and panes
+
+The **Help** menu, last in the menu bar (PLAN 36), has
+**Documentation** (F1), which opens the package's documentation link in
+the web browser only when chosen, **About kp-sync** (version, summary,
+copyright, license, Python and Qt versions and the project's links, as
+plain selectable text from the installed package's metadata; a checkout
+without an installation shows no links) and **About Qt**. Nothing is
+contacted to show them.
+
+A page with two or more areas (SSH sessions, Relays, Daemon,
+Maintenance, History) puts them in a vertical splitter (`Page.pane()`,
+PLAN 33) whose panes never collapse; the window remembers each page's
+divider positions with its size.
+
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would

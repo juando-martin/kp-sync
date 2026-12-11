@@ -26,6 +26,10 @@ hold the details; design decisions live in the `design/` chapters.
   users (a password typed twice or generated and shown once), create or
   import the certificate, check the intermediary, start and stop a
   relay and read its journal.
+- The window has a Help menu: Documentation, About kp-sync and About
+  Qt. Pages with two areas (SSH sessions, Relays, Daemon, Maintenance)
+  have a divider to resize them, as History has; the window remembers
+  where it was left.
 
 ### Removed
 

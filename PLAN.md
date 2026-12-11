@@ -541,7 +541,8 @@ join this list as one line and wait their turn.
 35. **Settings records as forms.** Proposed 2026-12-10 (owner): the
     endpoint, application and alias dialogs show fields and choices per
     type instead of JSON text. Medium.
-36. **A Help menu.** Proposed 2026-12-11 (owner): the window gets a
+36. **A Help menu.** Done 2026-12-11 (`gui/about.py`; Documentation,
+    About kp-sync, About Qt). Proposed 2026-12-11 (owner): the window gets a
     Help menu with at least an About entry; owner asked for 33-36
     together. Small.
 

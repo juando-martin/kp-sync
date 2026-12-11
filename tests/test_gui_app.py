@@ -554,6 +554,46 @@ class WindowTest(QtCase):
         self.assertEqual(again.categories.currentRow(), 2)
         self.assertEqual(again.daemon_page.panes.sizes(), moved)
 
+    def test_help_menu(self):
+        # PLAN 36: last in the menu bar; About says what this is.
+        from PySide6.QtCore import Qt
+
+        import kp_sync
+
+        window = self.window()
+        self.assertEqual(
+            window.menuBar().actions()[-1].menu(), window.help_menu
+        )
+        self.assertEqual(
+            window.help_menu.actions(),
+            [
+                window.documentation_action,
+                window.about_action,
+                window.about_qt_action,
+            ],
+        )
+        box = window.about_box()
+        self.addCleanup(box.deleteLater)
+        text = box.text()
+        self.assertIn(f"kp-sync {kp_sync.__version__}", text)
+        self.assertIn("GPL-3.0-or-later", text)
+        self.assertIn("Copyright (C) 2026", text)
+        self.assertEqual(box.textFormat(), Qt.TextFormat.PlainText)
+        opened = []
+        with (
+            patch.object(
+                type(window),
+                "documentation_url",
+                staticmethod(lambda: "https://docs.example/"),
+            ),
+            patch(
+                "PySide6.QtGui.QDesktopServices.openUrl",
+                side_effect=lambda url: opened.append(url.toString()),
+            ),
+        ):
+            window.documentation_action.trigger()
+        self.assertEqual(opened, ["https://docs.example/"])
+
     def test_pages_with_two_areas_have_dividers(self):
         window = self.window()
         for page in (
