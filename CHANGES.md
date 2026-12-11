@@ -28,8 +28,9 @@ hold the details; design decisions live in the `design/` chapters.
   relay and read its journal.
 - The window has a Help menu: Documentation, About kp-sync and About
   Qt. Pages with two areas (SSH sessions, Relays, Daemon, Maintenance)
-  have a divider to resize them, as History has; the window remembers
-  where it was left.
+  and the Settings tables have dividers to resize them, as History has;
+  the window remembers where they were left. Run from a source
+  checkout, the window title and About name its Git revision.
 - The SSH sessions page edits a session (**Edit...**), including
   **Unconfined**. Endpoints, applications and drive aliases on the
   Settings page are forms, with each key's default shown and only an

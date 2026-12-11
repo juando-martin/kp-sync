@@ -2274,21 +2274,32 @@ class SettingsPage(Page):
                 self.controls[(section, setting.key)] = control
                 form.addRow(setting.label, control)
             self.tabs.addTab(page, section.capitalize())
-        table_page = QWidget()
-        table_layout = QVBoxLayout(table_page)
+        # The three tables share the tab with dividers between them,
+        # remembered as this page's panes (PLAN 33).
+        self.panes = QSplitter(Qt.Orientation.Vertical)
+        self.panes.setChildrenCollapsible(False)
+        self.panes.setAccessibleName(tr("Settings tables"))
+
+        def table_pane():
+            widget = QWidget()
+            layout = QVBoxLayout(widget)
+            layout.setContentsMargins(0, 0, 0, 0)
+            self.panes.addWidget(widget)
+            return layout
+
         self.endpoint_table = self._add_table(
-            table_layout,
+            table_pane(),
             "Endpoints",
             ("Name", "Type", "Enabled", "Destination"),
             "endpoints",
         )
         self.app_table = self._add_table(
-            table_layout, "Applications", ("Name", "Command"), "apps"
+            table_pane(), "Applications", ("Name", "Command"), "apps"
         )
         self.alias_table = self._add_table(
-            table_layout, "Drive aliases", ("Identity", "Name"), "aliases"
+            table_pane(), "Drive aliases", ("Identity", "Name"), "aliases"
         )
-        self.tabs.addTab(table_page, tr("Tables"))
+        self.tabs.addTab(self.panes, tr("Tables"))
         row = QHBoxLayout()
         row.addStretch(1)
         self.save = QPushButton(tr("Save settings"))
@@ -3253,9 +3264,20 @@ class MainWindow(QMainWindow):
         self.default_profile = (
             profile is None if default_profile is None else default_profile
         )
+        from kp_sync.gui.about import checkout_revision, checkout_root
+
+        # A checkout says so: not to be taken for the installed release.
+        root = checkout_root()
+        self.checkout = checkout_revision(root) if root else None
         self.setWindowTitle(
             tr("KeePass sync")
             + (f" ({profile})" if profile else "")  # profile names are plain
+            + (
+                " - "
+                + tr("checkout {revision}").format(revision=self.checkout)
+                if self.checkout
+                else ""
+            )
         )
         self.snapshot = model.Snapshot({}, False)
         self.sync_event: dict | None = None
@@ -3457,7 +3479,8 @@ class MainWindow(QMainWindow):
     def documentation_url() -> str:
         from kp_sync.gui.about import project_info
 
-        urls = project_info()["urls"]
+        # The links only: no need to ask Git for the revision.
+        urls = project_info(revision=lambda _root: "")["urls"]
         return urls.get("Documentation") or urls.get("Homepage") or ""
 
     def open_documentation(self) -> None:
@@ -3478,7 +3501,18 @@ class MainWindow(QMainWindow):
         box.setWindowTitle(tr("About kp-sync"))
         box.setIconPixmap(self.windowIcon().pixmap(64, 64))
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setText(about_text(project_info(), pyside_version))
+        box.setText(
+            about_text(
+                project_info(
+                    revision=(
+                        (lambda _root: self.checkout)
+                        if self.checkout
+                        else None
+                    )
+                ),
+                pyside_version,
+            )
+        )
         box.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )

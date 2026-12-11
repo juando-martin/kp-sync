@@ -579,6 +579,24 @@ class WindowTest(QtCase):
         self.assertIn("GPL-3.0-or-later", text)
         self.assertIn("Copyright (C) 2026", text)
         self.assertEqual(box.textFormat(), Qt.TextFormat.PlainText)
+        # Live check: a checkout run looked like the installed release.
+        with (
+            patch("kp_sync.gui.about.checkout_root", return_value=Path("/r")),
+            patch(
+                "kp_sync.gui.about.checkout_revision",
+                return_value="v0.13.0-5-gabc1234-dirty",
+            ),
+        ):
+            checkout = self.window()
+        self.assertIn(
+            "checkout v0.13.0-5-gabc1234-dirty", checkout.windowTitle()
+        )
+        box = checkout.about_box()
+        self.addCleanup(box.deleteLater)
+        self.assertIn("v0.13.0-5-gabc1234-dirty", box.text())
+        with patch("kp_sync.gui.about.checkout_root", return_value=None):
+            installed = self.window()
+        self.assertNotIn("checkout", installed.windowTitle())
         opened = []
         with (
             patch.object(
@@ -595,17 +613,33 @@ class WindowTest(QtCase):
         self.assertEqual(opened, ["https://docs.example/"])
 
     def test_pages_with_two_areas_have_dividers(self):
+        # PLAN 33: every page with more than one area. Live check: the
+        # Settings tables were missed when the pages were listed by
+        # hand, so this looks at every page.
+        from PySide6.QtWidgets import (
+            QListWidget,
+            QPlainTextEdit,
+            QTableWidget,
+        )
+
         window = self.window()
-        for page in (
-            window.sessions,
-            window.relays_page,
-            window.daemon_page,
-            window.maintenance,
-            window.history,
-        ):
+        checked = []
+        for page in window.pages:
+            areas = [
+                widget
+                for kind in (QTableWidget, QPlainTextEdit, QListWidget)
+                for widget in page.findChildren(kind)
+            ]
+            if len(areas) < 2:
+                continue
+            checked.append(type(page).__name__)
             with self.subTest(page=type(page).__name__):
+                self.assertIsNotNone(page.panes)
                 self.assertGreaterEqual(page.panes.count(), 2)
                 self.assertFalse(page.panes.childrenCollapsible())
+                for widget in areas:
+                    self.assertTrue(page.panes.isAncestorOf(widget))
+        self.assertIn("SettingsPage", checked)
 
     def test_screenshots(self):
         target = os.environ.get("KP_SYNC_GUI_SHOTS")

@@ -432,14 +432,18 @@ The **Help** menu, last in the menu bar (PLAN 36), has
 **Documentation** (F1), which opens the package's documentation link in
 the web browser only when chosen, **About kp-sync** (version, summary,
 copyright, license, Python and Qt versions and the project's links, as
-plain selectable text from the installed package's metadata; a checkout
-without an installation shows no links) and **About Qt**. Nothing is
-contacted to show them.
+plain selectable text) and **About Qt**. The text comes from the
+metadata of the distribution `kp_sync` was imported from, never from
+another installed release. Run from a source checkout (`src/` layout
+with `.git`), it comes from its `pyproject.toml` instead, and the window
+title and About name the checkout's `git describe --tags --always
+--dirty`, so a checkout is not taken for the installed release of the
+same version. Nothing is contacted to show them.
 
-A page with two or more areas (SSH sessions, Relays, Daemon,
-Maintenance, History) puts them in a vertical splitter (`Page.pane()`,
-PLAN 33) whose panes never collapse; the window remembers each page's
-divider positions with its size.
+Every page with two or more areas (tables, lists, text) puts them in a
+vertical splitter (`Page.pane()`, PLAN 33; on the Settings page, its
+three tables) whose panes never collapse; the window remembers each
+page's divider positions with its size.
 
 ## Wizards
 
