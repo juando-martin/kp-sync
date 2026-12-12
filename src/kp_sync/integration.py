@@ -436,6 +436,22 @@ def udevmon_checks(
                 for warning in report.get("warnings") or []
                 if any(f"'{name}'" in str(warning) for name in quoted if name)
             ]
+        if (
+            udevmon.OWNER_FEATURE in tool.features()
+            and udevmon.dropin_exists(report)
+            and udevmon.dropin_owner(report) != udevmon.OWNER
+        ):
+            checks.append(
+                Check(
+                    "udevmon:owner",
+                    False,
+                    f"config.d/{udevmon.DROP_IN}.toml is not marked as "
+                    "managed by kp-sync, so udevmon's editor would let its "
+                    "key-drive entries be changed; run kp-sync drive-setup "
+                    "again, or udevmon files own "
+                    f"{udevmon.DROP_IN} {udevmon.OWNER}",
+                )
+            )
         errors = [str(error) for error in report.get("errors") or []]
         checks.append(
             Check(

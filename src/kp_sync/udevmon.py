@@ -20,6 +20,11 @@ from typing import Callable
 from kp_sync.log import logged
 
 DROP_IN = "50-kp-sync"
+#: The drop-in's owner line names this program, so udevmon's own editor
+#: (its GUI) shows kp-sync's entries read-only. Optional: an udevmon
+#: without the feature works as before, without the line.
+OWNER = "kp-sync"
+OWNER_FEATURE = "dropin-owner"
 #: Named in the message when ``udevmon version --json`` itself fails.
 MIN_VERSION = (0, 9, 0)
 
@@ -51,6 +56,24 @@ TRIGGER_MESSAGES = {
     "unplugged",
 }
 OUTPUT_LINES = 10
+
+
+def dropin_owner(report: dict) -> str | None:
+    """The owner ``check --json`` gives kp-sync's drop-in (``None``:
+    none, the file is missing, or udevmon does not say)."""
+    for entry in report.get("files") or ():
+        if isinstance(entry, dict) and entry.get("dropin") == DROP_IN:
+            owner = entry.get("owner")
+            return owner if isinstance(owner, str) else None
+    return None
+
+
+def dropin_exists(report: dict) -> bool:
+    """Whether ``check --json`` read kp-sync's drop-in."""
+    return any(
+        isinstance(entry, dict) and entry.get("dropin") == DROP_IN
+        for entry in report.get("files") or ()
+    )
 
 
 class UdevmonError(RuntimeError):
@@ -183,6 +206,19 @@ class Udevmon:
     def check(self) -> dict:
         """``check --json``; exit 1 means configuration errors."""
         return self.json("check", statuses=(0, 1))
+
+    def own_step(self) -> list[str] | None:
+        """The ``apply`` step that marks kp-sync's drop-in as its own,
+        or ``None`` when udevmon cannot or it is marked already."""
+        if OWNER_FEATURE not in self.features():
+            return None
+        if "check-json" in self.features():
+            try:
+                if dropin_owner(self.check()) == OWNER:
+                    return None
+            except UdevmonError:
+                pass  # asked anyway: the step changes nothing then
+        return ["files", "own", DROP_IN, OWNER]
 
     def status(self) -> dict:
         """``status --json``; exit 3 no daemon, 7 no usable answer."""

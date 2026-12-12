@@ -237,13 +237,16 @@ class ContractTest(unittest.TestCase):
             )
 
         first = planned()
+        # The owner line (udevmon's dropin-owner, optional) comes last.
+        owned = "dropin-owner" in self.tool.features()
         self.assertEqual(
             [step[:2] for step in first.steps],
             [
                 ["devices", "tag"],
                 ["actions", "set"],
                 ["actions", "add"],
-            ],
+            ]
+            + ([["files", "own"]] if owned else []),
         )
         before = self.drop_in.read_text()
         diff = self.tool.apply(first.steps, dry_run=True)
@@ -258,6 +261,16 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(device["tags"], ["keepass", "rclone"])
         self.assertEqual(planned().steps, [])
         self.assertTrue(self.tool.check()["ok"])
+        if owned:
+            self.assertEqual(
+                self.drop_in.read_text().splitlines()[0],
+                "# udevmon: managed by kp-sync",
+            )
+            from kp_sync import udevmon
+
+            self.assertEqual(
+                udevmon.dropin_owner(self.tool.check()), "kp-sync"
+            )
 
     def test_retire_preview_and_remove(self):
         before = self.drop_in.read_text()

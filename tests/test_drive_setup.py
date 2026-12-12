@@ -174,6 +174,38 @@ class DriveSetupTest(unittest.TestCase):
         self.assertFalse(any("starts the application" in x for x in lines))
         self.assertTrue(any("never overwritten" in line for line in lines))
 
+    def test_the_drop_in_is_marked_as_kp_syncs_when_udevmon_can(self):
+        # udevmon's request (2026-12-11): feature dropin-owner.
+        self.udevmon.devices = [device("old-key", "SERIAL1", "UUID-1")]
+        self.udevmon.actions = [
+            action(
+                "keepass-attach",
+                drive_sync("beta", "up", "secondary", PROGRAM),
+            ),
+            action(
+                "keepass-detach",
+                drive_sync("beta", "down", "secondary", PROGRAM),
+                on=("unmounted",),
+            ),
+        ]
+        config = self.config(persistent=False)
+        self.run_setup(config)
+        self.assertEqual(self.steps(), [], "an older udevmon: no step")
+        self.udevmon.features.append("dropin-owner")
+        self.udevmon.applied.clear()
+        status, lines = self.run_setup(config)
+        self.assertEqual(
+            self.steps(), [["files", "own", "50-kp-sync", "kp-sync"]]
+        )
+        self.assertTrue(any("managed by kp-sync" in line for line in lines))
+        self.udevmon.check["files"] = [
+            {"dropin": "50-kp-sync", "owner": "kp-sync", "file": "x"}
+        ]
+        self.udevmon.applied.clear()
+        status, lines = self.run_setup(config)
+        self.assertEqual(self.steps(), [])
+        self.assertIn("udevmon: nothing to change.", lines)
+
     def test_known_drive_gets_missing_tags_and_is_enabled(self):
         self.udevmon.devices = [
             device("old-key", "SERIAL1", "UUID-1", tags=(), status="ignored")

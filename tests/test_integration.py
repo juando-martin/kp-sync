@@ -1050,6 +1050,30 @@ class UdevmonDoctorTest(unittest.TestCase):
         self.assertEqual(len(actions), 3)
         self.assertEqual(self.udevmon.edits(), [])
 
+    def test_an_unmarked_drop_in_is_reported(self):
+        # udevmon's request (2026-12-11): its editor leaves kp-sync's
+        # drop-in alone only when its first line names kp-sync.
+        drop_in = {
+            "file": "/c/config.d/50-kp-sync.toml",
+            "dropin": "50-kp-sync",
+        }
+        self.udevmon.check["files"] = [dict(drop_in, owner=None)]
+        checks, _ = self.checks()
+        self.assertNotIn("udevmon:owner", checks, "udevmon cannot say")
+        self.udevmon.features.append("dropin-owner")
+        checks, _ = self.checks()
+        self.assertFalse(checks["udevmon:owner"].ok)
+        self.assertIn(
+            "files own 50-kp-sync kp-sync", checks["udevmon:owner"].message
+        )
+        self.udevmon.check["files"] = [dict(drop_in, owner="kp-sync")]
+        checks, _ = self.checks()
+        self.assertNotIn("udevmon:owner", checks)
+        self.udevmon.check["files"] = []  # no drop-in: nothing to mark
+        checks, _ = self.checks()
+        self.assertNotIn("udevmon:owner", checks)
+        self.assertEqual(self.udevmon.edits(), [])
+
     def test_not_installed_is_fine_and_too_old_fails(self):
         self.udevmon.installed = False
         checks, actions = self.checks()

@@ -91,6 +91,19 @@
       diff is the preview. `apply` exits 0 even when the running daemon
       refuses the reload (a warning only), so the following `trigger` is
       what proves the daemon loaded the change.
+    - *Owner line.* udevmon's own editor (its GUI, from udevmon's
+      feature `dropin-owner`) shows a drop-in whose first line is
+      `# udevmon: managed by kp-sync` read-only, so the user is not
+      offered to rename, retag, switch off or remove kp-sync's
+      key-drive devices and `drive-sync` actions behind its back.
+      `drive-setup` adds udevmon's `files own 50-kp-sync kp-sync` as the
+      last step of its `apply` when udevmon has the feature and `check
+      --json` does not already give the drop-in `owner` kp-sync (udevmon
+      keeps the line through every later edit). kp-sync never writes the
+      line itself. Optional: an udevmon without the feature works as
+      before. `doctor` reports (`udevmon:owner`) a drop-in that exists
+      but is not marked, with the fix; `drive-retire` changes nothing
+      about it.
     - *Program path.* New actions name kp-sync by the absolute path of the
       running program (`installed_executable()`, symlinks kept, as for
       the units), so no `[daemon] script_dir` is needed in the user's

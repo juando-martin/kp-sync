@@ -7,6 +7,10 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Added
 
+- `drive-setup` marks kp-sync's udevmon drop-in as kp-sync's
+  (`# udevmon: managed by kp-sync`, through udevmon's `files own`) when
+  udevmon offers it, so udevmon's own editor leaves kp-sync's key-drive
+  entries alone; `doctor` reports a drop-in that is not marked.
 - The window's Profile menu creates a profile: with a new database, or
   for an existing one (the Machines page's New database and Join
   windows).

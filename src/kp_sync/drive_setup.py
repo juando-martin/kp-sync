@@ -348,6 +348,16 @@ def plan(
         if "up" in action["run"] and "--mode" in action["run"][:-1]
     }
     starts = "main" in up_modes if up_modes else mode == "main"
+    try:
+        own = tool.own_step()
+    except udevmon.UdevmonError:
+        own = None
+    if own is not None:
+        steps.append(own)
+        lines.append(
+            f"udevmon: mark config.d/{udevmon.DROP_IN}.toml as managed by "
+            "kp-sync, so udevmon's own editor leaves its entries alone."
+        )
     if not steps:
         lines.append("udevmon: nothing to change.")
     lines.append(
