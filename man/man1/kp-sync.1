@@ -422,7 +422,7 @@ ask to pair again.
 Open the profile's main window (needs the
 .B gui
 extra, PySide6). Its pages are status, copies, machines, drives, SSH
-sessions, daemon, doctor, history, maintenance, upgrade, settings,
+sessions, relays, daemon, doctor, history, maintenance, upgrade, settings,
 pending decisions, password and activity; each does what the commands
 named below do, and the command-line interface stays available for
 everything. It shows the
@@ -534,9 +534,30 @@ and drive aliases with full
 .B load_config
 validation before an atomic replacement. Comments and unknown keys stay;
 .BR [access] ", " [relays] " and " [ssh_sessions]
-are not edited. A change restarts an idle daemon only after
-Restart now is chosen (Later is the default).
-The Profile menu starts another named profile with this installation.
+are left to the relays and SSH sessions pages. A change restarts an idle
+daemon only after Restart now is chosen (Later is the default); a running
+relay of this profile, a live session or a running application holds it
+back.
+The SSH sessions page also edits a session
+.RB ( Edit... ).
+The relays page adds, edits and removes
+.B [relays.NAME]
+tables, manages their users (a password typed twice, or generated and
+shown once), creates or imports the certificate
+.RB ( "relay cert" ),
+checks the intermediary
+.RB ( "relay check" ),
+starts and stops a relay and shows its journal.
+The machines and copies pages have
+.B Retire...
+for another machine or a cloud copy that is not an endpoint: the
+.B retire\-copy
+preview, then, after a No-default confirmation,
+.B \-\-confirm
+with the identity shown.
+The Profile menu starts another named profile with this installation,
+and creates one with a new database or for an existing one (the two
+machines page windows below).
 The machines page's
 .B Join existing database...
 previews
@@ -571,7 +592,12 @@ Apart from these buttons it never starts the daemon or contacts an
 endpoint. One window per profile: starting it again shows
 the open one. Its size and
 last page are kept in
-.IR $XDG_CONFIG_HOME/kp\-sync/gui.ini .
+.IR $XDG_CONFIG_HOME/kp\-sync/gui.ini ,
+with the positions of each page's dividers. The Help menu opens the
+documentation link in the web browser and shows About kp-sync (version,
+license, links) and About Qt. Run from a source checkout, the title and
+About name its Git revision, and its clients start their own daemon,
+refusing while the installed release's daemon unit serves the profile.
 .SS "Removable drives"
 A drive is identified by
 .IR SERIAL:FS_UUID ,
@@ -1113,6 +1139,49 @@ and
 and
 .B shared_stores
 (how each store was read). Not with
+.BR \-\-confirm .
+.RE
+.TP
+\fBretire\-copy\fR [\fB\-\-confirm\fR \fIIDENTITY\fR | \fB\-\-json\fR] \fICOPY\fR
+Retire a machine no longer used
+.RB ( hub:ID ,
+or its name when one machine has it) or an old cloud remote
+.RB ( cloud:REMOTE )
+from the shared history now, instead of after
+.BR keep_days .
+A marker in the history hides its records from every store; no database
+copy, base or file is deleted, and a machine or remote that syncs again
+is simply recorded again. It is refused for this machine, a cloud that is
+one of this profile's endpoints, a copy holding a version no other copy
+has, and a copy a pending decision or unfinished write names; sessions
+and drives have
+.B retire\-session
+and
+.BR drive\-retire .
+It is not revocation: for a lost machine, revoke its cloud token and
+change the database password or key file. Earlier releases cannot read a
+history with a retired copy (state schema 4): upgrade every machine that
+shares it first. Without options it previews (it may contact baseline
+stores) and exits 1 when blocked.
+.RS
+.TP
+.BI \-\-confirm " IDENTITY"
+Apply it; the value must be the exact identity the preview named. Rechecked
+under lock before anything changes. Exits 3 if a shared store could not be
+updated; the local record publishes it later.
+.TP
+.B \-\-json
+Print the preview as one JSON object
+.RB ( identity ,
+.BR kind ,
+.BR host ,
+.BR version ,
+.BR held_by ,
+.BR eligible ,
+.BR blockers ,
+.BR warnings ,
+.BR shared_stores ).
+Not with
 .BR \-\-confirm .
 .RE
 .TP

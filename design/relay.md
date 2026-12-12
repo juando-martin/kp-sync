@@ -61,7 +61,9 @@ Owner decisions of 2026-12-03 and 2026-12-09.
   credentials are ever checked, accepted or solicited over it.
 - **Allow-list**: IP and host-name patterns as kp-access users know them;
   host names only by forward-confirmed reverse DNS.
-- **Remote Python**: 3.7 or newer, nothing else.
+- **Remote Python**: 3.7 or newer, nothing else (`remote_python`, default
+  `python3`; when it is missing or too old, the relay and `relay check`
+  name that setting).
 - **Remote forward socket**: `/tmp/kp-sync-relay-<32 hex>.sock`, created
   by sshd (its `StreamLocalBindMask`, default 0600), verified and unlinked
   by the relay program.

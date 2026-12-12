@@ -389,6 +389,8 @@ value. Changing it does not migrate existing history.
 .BR keep_days " (integer, default 180)"
 Age in days after which unused versions and copy records not seen since
 are pruned. Ancestry needed by retained versions is kept.
+.B kp-sync retire-copy
+removes a machine's or a cloud remote's records before that.
 .SH [drives]
 .TP
 .BR notify_stale " (boolean, default true)"
@@ -922,7 +924,12 @@ Ports on the intermediary; 0 turns one off. Plain HTTP sends the
 encrypted database in clear and never accepts credentials.
 .TP
 .BR listen_address " (string, default \(dq0.0.0.0\(dq), " remote_python " (string, default \(dqpython3\(dq)"
-Address the relay listens on and the intermediary's Python.
+Address the relay listens on, and the Python the intermediary runs the
+relay program with: a name on its
+.B PATH
+or an absolute path (for example
+.BR python3.12 ),
+which must be 3.7 or newer.
 .TP
 .BR anonymous_get " (\(dqask\(dq or \(dqdeny\(dq, default \(dqask\(dq), " approve_timeout " (integer, default 30)"
 Whether a client without credentials is asked about in a desktop dialog,

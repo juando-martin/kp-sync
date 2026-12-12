@@ -215,7 +215,10 @@ architecture chapter).
   configured writable pendrives for offline use; stores are merged
   record by record (versions unioned, newest record `generation` wins,
   ties by time then host). Pruning contracts the graph so ancestry
-  survives.
+  survives. `retire-copy` adds a copy marker that hides a `hub:` or
+  `cloud:` identity's records up to its generation (a later record
+  brings it back); markers make the state schema 4, which earlier
+  releases refuse, so a checkout never uses the release's daemon.
 - **Classification and merge**: one changed copy is promoted; several are
   3-way merged (own pykeepass engine, per field, ancestor = merge-base) and
   verified before promotion. A copy holding an older known version is

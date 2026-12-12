@@ -69,7 +69,8 @@ and the `alias` line stay yours to install.
    units exist yet. Link `~/.local/bin/kp-sync` to the environment's
    `kp-sync`. The graphical window (`kp-sync gui`) is optional: use
    `--extra gui` with the release tool (or install `kp-sync[gui]`) when
-   that machine should run it; its Machines page can also do step 2 and
+   that machine should run it; its Machines page (or the Profile menu's
+   **New profile for an existing database...**) can also do step 2 and
    `setup` for you (**Join existing database...**).
 2. Write `~/.config/kp-sync/HOST.toml` (mode 0600) from
    [second-laptop.toml](second-laptop.toml) or
@@ -204,7 +205,9 @@ reports it, and a kp-access `file-op-cmd` that still runs kp-sync).
 ## Starting a new database or adopting an existing one
 
 The command line never creates a database. Create it with KeePassXC, or
-with the window's **New database** wizard (**Create it here...**, which
+with the window's **New database** wizard (Machines page, or the
+Profile menu's **New profile with a new database...**; **Create it
+here...**, which
 also creates the cloud folder and runs the steps below), put it in one
 place, and the first sync records that copy as the first version of the
 history, publishes the history and fills the other places.

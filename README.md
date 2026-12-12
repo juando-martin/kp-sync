@@ -278,7 +278,8 @@ credentials per URL in its recent files: remove an old entry for the
 same URL (from kp-access, say) before opening it with new ones. KeePass
 reads the file twice per open, so with the default settings it opens
 only with credentials (see `reapprove_window` in kp-sync-config(5)). If the
-intermediary's `python3` is older than 3.7, set `remote_python`;
+intermediary's `python3` is missing or older than 3.7, set
+`remote_python` to another one there (`python3.12`, a full path);
 `key_dir` must be an absolute path.
 
 ## Upgrading

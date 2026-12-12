@@ -23,7 +23,8 @@ hold the details; design decisions live in the `design/` chapters.
 - The relay gives a Windows KeePass the database ("Open URL") over
   HTTPS and the key file through a file share on an intermediary host
   reached by SSH, replacing kp-access: nothing is installed on the
-  intermediary (Python 3.7 or newer is enough), TLS ends on the laptop,
+  intermediary (Python 3.7 or newer is enough; `remote_python` chooses
+  which, such as `python3.12`), TLS ends on the laptop,
   and the intermediary never holds the TLS key or sees passwords.
   `[relays.NAME]`, `kp-sync service start|stop|status relay NAME`,
   `kp-sync relay users|cert|check`; see README's "Windows access through
@@ -62,9 +63,6 @@ hold the details; design decisions live in the `design/` chapters.
 - Run from a source checkout, kp-sync starts its own daemon and
   refuses, with the command that stops it, while the installed
   release's daemon unit serves that profile.
-- When the intermediary's Python is missing or older than 3.7, the
-  relay and `relay check` say to set `remote_python` in
-  `[relays.NAME]` (for example `python3.12`).
 - `post-install` (also when `upgrade` runs it) refuses while a kp-access
   owner unit runs: stop it with the previous release first. `upgrade`
   and `post-install` refuse while a relay runs.

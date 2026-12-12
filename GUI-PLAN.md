@@ -149,18 +149,13 @@ and menu; Sync now, Open KeePassXC; the Qt shutdown rescue question;
 `examples/kp-sync-gui.desktop` (copied by hand). Merged by the owner
 2026-12-02. Details in the GUI chapter's "Process model".
 
-### Releases (owner, 2026-12-04)
+### Releases
 
-0.12.0 was released on 2026-12-03 (G4, G6.1, G6.2, the window as a
-preview). Owner, 2026-12-04: no interim 0.13.0 or 0.14.0; the next
-release comes when everything planned is implemented:
-
-- the rest of this route: G4's live checks (the New database wizard
-  done 2026-12-08, with KeePassXC and with Create it here), G6.2
-  (documentation: the window is no longer a preview) and G6.3
-  (accessibility), both done 2026-12-08; G6.1 is decided (owner,
-  2026-12-07: the desktop entry stays manual);
-- PLAN 25 (kp-access replaced by a kp-sync access server).
+0.12.0 was released on 2026-12-03 and 0.13.0 on 2026-12-08, with
+G4's live check of the New database wizard, G6.2 (documentation) and
+G6.3 (accessibility); G6.1 is decided (owner, 2026-12-07: the desktop
+entry stays manual). The relay (PLAN 25) and PLAN 29-36 wait for the
+next release, which comes only on the owner's word.
 
 G5 (all eight items) is done, reviewed and merged into `main` with the
 owner's approval (2026-12-05), with the review fixes. Later work stacks
@@ -244,8 +239,8 @@ sessions page (add/remove, check login, start/stop, end, old records),
 
 Owner (2026-12-03): the window covers everything the CLI does, except
 the kp-access service and its owners, since replaced by the relay
-(PLAN 25), whose management is not in the window yet. `session TARGET` (ad hoc, may need typing) stays in
-the terminal. Work items, in this order; each is one branch.
+(PLAN 25), which the Relays page manages (PLAN 31). `session TARGET`
+(ad hoc, may need typing) stays in the terminal. Work items, in this order; each is one branch.
 
 1. **Large-deletion confirmation listing entries:** waits for an owner
    decision (it needs an engine field); not started without one.
