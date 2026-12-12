@@ -217,14 +217,25 @@ def _text(field: Field, value) -> str:
 
 def texts(value: dict, fields) -> tuple[dict[str, str], dict]:
     """The form's texts for a record, and the keys it has no field for
-    (kept as they are by :func:`record`)."""
+    or no text for (kept as they are by :func:`record`)."""
     known = {field.key: field for field in fields}
+
+    def empty_list(key, item) -> bool:
+        # An empty field means the default; an empty list written in
+        # the file (``process = []``: no process names) is not that,
+        # so it is kept as it is unless the field is filled in.
+        return known[key].kind == "names" and item == []
+
     shown = {
         key: _text(known[key], item)
         for key, item in value.items()
-        if key in known
+        if key in known and not empty_list(key, item)
     }
-    other = {key: item for key, item in value.items() if key not in known}
+    other = {
+        key: item
+        for key, item in value.items()
+        if key not in known or empty_list(key, item)
+    }
     return shown, other
 
 

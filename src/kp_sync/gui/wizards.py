@@ -3245,10 +3245,15 @@ class Wizards:
 
         config = self.current_config()
         written = dict(row["written"]) if row else {}
+        shown_db_path = config.access.get("db_path") or ""
 
         def save(name, texts, db_path):
             options = setup.form_options(texts)
             current = self.current_config()
+            if db_path == shown_db_path:
+                # Unchanged here: never write back what this window
+                # showed over a change made elsewhere meanwhile.
+                db_path = None
             if row is None:
                 setup.add_relay(current, name, options, db_path)
                 return

@@ -197,13 +197,16 @@ def retire_copy_preview(config, identity: str, *, runner=None) -> dict:
 def retire_copy(config, identity: str, *, runner=None) -> Outcome:
     """``retire-copy --confirm=IDENTITY IDENTITY``: the identity the
     preview showed, so another copy is never retired. Exit status 3:
-    retired here, not yet published everywhere."""
+    retired here, not yet published everywhere. No kill timeout:
+    killed between the runtime commit and publication, the window
+    would report a failure for a retirement that took effect."""
     return run(
         config,
         "retire-copy",
         f"--confirm={identity}",
         "--",
         identity,
+        timeout=None,
         **_runner(runner),
     )
 

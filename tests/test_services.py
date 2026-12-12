@@ -16,6 +16,7 @@ from kp_sync.services import (
     ServiceError,
     manage_daemon_service,
     manage_service,
+    own_units,
     run_service,
     service_unit,
 )
@@ -51,6 +52,22 @@ class ServicesTest(unittest.TestCase):
             self.config,
             source=Path.home() / ".config" / "kp-sync" / "config.toml",
         )
+
+    def test_own_units_leave_out_a_profile_whose_name_extends_this_one(self):
+        from types import SimpleNamespace
+
+        work = SimpleNamespace(profile="work", source=None)
+        units = [
+            "kp-sync-access-owner-profile-work-office.service",
+            "kp-sync-access-owner-profile-work-old-office.service",
+        ]
+        with tempfile.TemporaryDirectory() as profiles:
+            for name in ("work", "work-old"):
+                (Path(profiles) / f"{name}.toml").write_text("")
+            self.assertEqual(
+                own_units(work, "access-owner", units, profiles_dir=profiles),
+                units[:1],
+            )
 
     def test_service_unit_is_unique_to_custom_config(self):
         unit = service_unit(self.config, "ssh-session", "remote")

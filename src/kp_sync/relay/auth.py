@@ -104,11 +104,26 @@ class Limits:
                 )
             return math.ceil(wait) if wait > 0 else 0
 
+    def _forget_stale(self, now):
+        # Peers are whatever the intermediary reports, so entries that
+        # no longer count are dropped, never kept for ever.
+        self.backoff = {
+            peer: entry
+            for peer, entry in self.backoff.items()
+            if now - entry[2] < BACKOFF_RESET
+        }
+        self.denied = {
+            peer: when
+            for peer, when in self.denied.items()
+            if now - when < DENIED_PEER
+        }
+
     def failure(self, peer):
         """Record a failed credential check by ``peer``."""
         with self.lock:
             now = self.clock()
             self._refill(now)
+            self._forget_stale(now)
             self.tokens = max(self.tokens - 1, 0.0)
             failures, _, last = self.backoff.get(peer, (0, 0.0, now))
             if now - last >= BACKOFF_RESET:
@@ -171,6 +186,7 @@ class Limits:
         """Record a dialog's outcome (True, False or None for none)."""
         with self.lock:
             now = self.clock()
+            self._forget_stale(now)
             if approved:
                 self.approved[peer] = now
             else:

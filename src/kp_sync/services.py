@@ -78,6 +78,36 @@ def unit_glob(config, resource: str) -> str:
     return f"kp-sync-{resource}-{_profile_part(config)}-*.service"
 
 
+def own_units(config, resource: str, units, *, profiles_dir=None):
+    """Those of ``units`` (matched by :func:`unit_glob`) that are this
+    profile's: the glob of profile ``work`` also matches the units of
+    profile ``work-old``, whose names extend it."""
+    from types import SimpleNamespace
+
+    mine = f"kp-sync-{resource}-{_profile_part(config)}-"
+    directory = (
+        Path(profiles_dir)
+        if profiles_dir is not None
+        else Path.home() / ".config" / "kp-sync"
+    )
+    others = tuple(
+        prefix
+        for prefix in (
+            f"kp-sync-{resource}-"
+            + _profile_part(SimpleNamespace(profile=path.stem, source=None))
+            + "-"
+            for path in directory.glob("*.toml")
+            if path.stem not in (config.profile, "config")
+        )
+        if prefix != mine and prefix.startswith(mine)
+    )
+    return [
+        unit
+        for unit in units
+        if unit.startswith(mine) and not unit.startswith(others or ("\0",))
+    ]
+
+
 def _profile_part(config) -> str:
     profile = f"profile-{config.profile}" if config.profile else "default"
     if config.profile is None and config.source is not None:

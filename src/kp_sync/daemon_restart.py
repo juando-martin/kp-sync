@@ -40,7 +40,11 @@ def restart_refusals(
         return None
     try:
         status = read_status(config, directory)
-        reasons = use_refusals(config, status, runner=runner)
+        # Only what uses this profile's daemon: another profile's
+        # relay keeps working while this one restarts.
+        reasons = use_refusals(
+            config, status, runner=runner, every_profile=False
+        )
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         return [f"cannot read the daemon's status: {exc}"]
     decisions = status.get("decisions", {})

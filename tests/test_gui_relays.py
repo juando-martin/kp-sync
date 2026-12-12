@@ -458,6 +458,22 @@ class RelayProviderTest(QtCase):
         self.assertIn("kept", self.wizards.remove_relay(self.row("work")))
         self.assertNotIn("[relays.work]", self.path.read_text())
 
+    def test_an_unchanged_database_path_is_not_written_back(self):
+        # Two relay windows show the shared db_path; one changes it,
+        # the other's save must not put the old one back.
+        first = self.wizards.relay_dialog(self.row())
+        self.addCleanup(first.deleteLater)
+        second = self.wizards.relay_dialog(self.row())
+        self.addCleanup(second.deleteLater)
+        texts = {"host": "intermediary", "allowed_hosts": "*"}
+        first._save("office", texts, "/vault/new.kdbx")
+        second._save(
+            "office", dict(texts, https_port="9443"), "/vault/pass.kdbx"
+        )
+        text = self.path.read_text()
+        self.assertIn('db_path = "/vault/new.kdbx"', text)
+        self.assertIn("https_port = 9443", text)
+
     def test_certificate_dialog_runs_the_command(self):
         run = Mock(return_value=Outcome(0, ""))
         with patch.object(commands, "run", run):

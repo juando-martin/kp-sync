@@ -478,6 +478,9 @@ class CopiesPage(Page):
         return self.rows[row] if 0 <= row < len(self.rows) else None
 
     def _reselect(self, selected: dict | None) -> None:
+        # By identity: a selection left on a row whose record went
+        # would name another copy.
+        self.table.clearSelection()
         for index, row in enumerate(self.rows):
             if (
                 selected is not None
@@ -564,6 +567,9 @@ class MachinesPage(Page):
         return self.rows[row] if 0 <= row < len(self.rows) else None
 
     def _reselect(self, selected: dict | None) -> None:
+        # By identity: a selection left on a row whose record went
+        # would name another copy.
+        self.table.clearSelection()
         for index, row in enumerate(self.rows):
             if (
                 selected is not None
@@ -1202,6 +1208,7 @@ class RelaysPage(Page):
         chosen = self.selected()
         self.rows = list(data or ())
         self.table.fill([self.cells(row) for row in self.rows])
+        self.table.clearSelection()
         for index, row in enumerate(self.rows):
             if chosen is not None and row["name"] == chosen["name"]:
                 self.table.selectRow(index)

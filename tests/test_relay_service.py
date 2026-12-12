@@ -412,6 +412,37 @@ class ServicesTest(Base):
         self.assertTrue(any("a relay is running" in r for r in used))
         self.assertTrue(any("a relay is running" in r for r in reasons))
 
+    def test_another_profiles_relay_does_not_hold_this_daemon(self):
+        # A settings change restarts only this profile's daemon: the
+        # relay of another profile keeps working through its own.
+        import fcntl
+
+        from kp_sync import upgrade
+
+        config = self.load()
+        other = ensure_run_dir("other", xdg_runtime_dir=self.runtime)
+        with mock.patch.dict(
+            os.environ, {"XDG_RUNTIME_DIR": str(self.runtime)}
+        ):
+            fd = os.open(other / "relay.lock", os.O_RDWR | os.O_CREAT)
+            self.addCleanup(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with (
+                mock.patch.object(upgrade, "running_apps", return_value=[]),
+                mock.patch.object(
+                    upgrade, "keepassxc_on_dbus", return_value=False
+                ),
+                mock.patch.object(upgrade, "SystemdUser") as systemd,
+            ):
+                systemd.return_value.active_units.return_value = [
+                    "kp-sync-access-owner-profile-other-office.service"
+                ]
+                own = upgrade.use_refusals(config, {}, every_profile=False)
+                every = upgrade.use_refusals(config, {})
+        self.assertEqual(own, [])
+        self.assertTrue(any("a relay is running" in r for r in every))
+        self.assertTrue(any("kp-access owner" in r for r in every))
+
 
 class ServeBase(Base):
     """``run_relay`` with the fake ssh and a fake daemon."""
@@ -653,7 +684,8 @@ class ServeTest(ServeBase):
             "office",
             client=self.client,
             install_signals=False,
-            units=lambda pattern: ["kp-sync-access-owner-default-x.service"],
+            # A unit of this profile, as the glob asked for.
+            units=lambda pattern: [pattern.replace("*", "x")],
         )
         self.assertEqual(status, 1)
         self.assertTrue(self.log.seen("kp-access owner of this profile"))

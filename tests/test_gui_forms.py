@@ -26,6 +26,18 @@ class FormsTest(unittest.TestCase):
         self.assertEqual(shown["enabled"], "false")
         self.assertEqual(forms.record(shown, other, forms.ENDPOINT), value)
 
+    def test_an_empty_list_in_the_file_is_not_the_default(self):
+        # process = [] turns off a predefined application's process
+        # names; an edit of another field must not bring them back.
+        value = {"command": ["keepassxc", "{file}"], "process": []}
+        shown, other = forms.texts(value, forms.APP)
+        self.assertNotIn("process", shown)
+        self.assertEqual(forms.record(shown, other, forms.APP), value)
+        shown["process"] = "keepassxc"
+        self.assertEqual(
+            forms.record(shown, other, forms.APP)["process"], ["keepassxc"]
+        )
+
     def test_empty_texts_keep_the_default_and_type_drops_keys(self):
         shown = {
             "name": "stick",

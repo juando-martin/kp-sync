@@ -63,6 +63,7 @@ from kp_sync.services import (
     _daemon_systemctl,
     _daemon_unit,
     manage_daemon_service,
+    own_units,
 )
 from kp_sync.sessions.records import SessionStore
 from kp_sync.ui.none import NoneUI
@@ -395,12 +396,16 @@ def use_refusals(
     *,
     ignored=frozenset(),
     runner=subprocess.run,
+    every_profile=True,
 ) -> list[str]:
     """Reasons the leases, live sessions and applications give.
 
     A pending decision's own lease is not one, nor are the ``ignored``
     ones: ``post-install`` must work while a release that fixes a stuck
-    decision or unfinished session is being installed.
+    decision or unfinished session is being installed. Running relays
+    and kp-access owners count for every profile (an upgrade restarts
+    every daemon), or with ``every_profile`` false only for
+    ``config``'s (restarting only its daemon).
     """
     kinds = {
         name: lease.get("kind")
@@ -438,28 +443,40 @@ def use_refusals(
         f"a kp-access owner is running ({unit}): stop it with "
         f"'systemctl --user stop {unit}' and migrate to the relay "
         "(see 'Migration from kp-access')"
-        for unit in sorted(
-            SystemdUser(runner=runner).active_units(ACCESS_OWNER_UNITS)
-        )
+        for unit in sorted(_access_owner_units(config, runner, every_profile))
     ]
-    return reasons + relay_refusals()
+    return reasons + (
+        relay_refusals() if every_profile else relay_refusals(config.profile)
+    )
 
 
-def relay_refusals() -> list[str]:
-    """A running relay of any profile: restarting its daemon would fail
-    its requests (a relay's access lease can expire while it still
-    serves, so its lock, held for its whole run, is what shows it;
-    relay chapter)."""
-    runtime = ensure_run_dir()
+def _access_owner_units(config, runner, every_profile) -> list[str]:
+    units = SystemdUser(runner=runner).active_units(ACCESS_OWNER_UNITS)
+    if every_profile:
+        return list(units)
+    return own_units(config, "access-owner", units)
+
+
+_EVERY_PROFILE = object()
+
+
+def relay_refusals(profile=_EVERY_PROFILE) -> list[str]:
+    """A running relay of any profile, or only of ``profile`` (``None``
+    for the default one): restarting its daemon would fail its requests
+    (a relay's access lease can expire while it still serves, so its
+    lock, held for its whole run, is what shows it; relay chapter)."""
+    if profile is not _EVERY_PROFILE:
+        locks = {ensure_run_dir(profile) / "relay.lock"}
+    else:
+        runtime = ensure_run_dir()
+        locks = {
+            runtime / "relay.lock",
+            *runtime.parent.glob("kp-sync-*/relay.lock"),
+        }
     return [
         f"a relay is running ({lock.parent.name}): stop it with "
         "kp-sync service stop relay NAME"
-        for lock in sorted(
-            {
-                runtime / "relay.lock",
-                *runtime.parent.glob("kp-sync-*/relay.lock"),
-            }
-        )
+        for lock in sorted(locks)
         if lock_held(lock)
     ]
 
