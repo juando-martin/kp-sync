@@ -59,6 +59,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Changed
 
+- Run from a source checkout, kp-sync starts its own daemon and
+  refuses, with the command that stops it, while the installed
+  release's daemon unit serves that profile.
 - When the intermediary's Python is missing or older than 3.7, the
   relay and `relay check` say to set `remote_python` in
   `[relays.NAME]` (for example `python3.12`).

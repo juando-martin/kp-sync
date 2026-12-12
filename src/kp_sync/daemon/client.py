@@ -37,6 +37,11 @@ class DaemonUnavailable(ClientError):
     pass
 
 
+class ReleaseDaemon(ClientError):
+    """A source checkout found the installed release's daemon serving
+    its profile; it refuses rather than use or stop it."""
+
+
 class DaemonRefused(ClientError):
     """The daemon answered the request with an error reply.
 
@@ -151,6 +156,7 @@ class Client:
         self.sleep = sleep
         self.daemon_gone = daemon_gone or self._daemon_gone
         self.watch_interval = watch_interval
+        self._release_checked = False
 
     def _service(self):
         return (
@@ -189,6 +195,44 @@ class Client:
                 except OSError:
                     pass
                 return
+
+    def _units(self) -> list[str]:
+        """The installed release's systemd units for this profile."""
+        name = (
+            f"kp-sync@{self.config.profile}"
+            if self.config.profile
+            else "kp-sync"
+        )
+        return [f"{name}.socket", f"{name}.service"]
+
+    def _refuse_release_daemon(self):
+        """From a checkout, refuse when the installed release's units
+        serve this profile: their daemon may not read what the
+        checkout writes (a live check: a newer history schema), and
+        stopping them could stop a production daemon."""
+        from kp_sync.checkout import checkout_root
+
+        if self._release_checked or checkout_root() is None:
+            return
+        units = self._units()
+        try:
+            result = logged(subprocess.run)(
+                ["systemctl", "--user", "is-active", *units],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            self._release_checked = True  # no systemd: nothing to find
+            return
+        states = result.stdout.split()
+        if any(state in {"active", "activating"} for state in states):
+            raise ReleaseDaemon(
+                "the installed release's daemon is serving this profile, "
+                "and a source checkout does not use it; stop it with "
+                f"'systemctl --user stop {' '.join(units)}' and try again"
+            )
+        self._release_checked = True
 
     def _start(self):
         from kp_sync.checkout import checkout_root
@@ -272,6 +316,7 @@ class Client:
             ClientError: If socket or peer identity is invalid.
             DaemonUnavailable: If activation is disabled or times out.
         """
+        self._refuse_release_daemon()
         deadline = self.clock() + 10
         started = False
         while True:

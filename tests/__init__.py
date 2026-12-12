@@ -65,3 +65,7 @@ _reach.PROBES = _reach.Probes(
 from kp_sync.daemon import client as _client  # noqa: E402
 
 _client.Client._daemon_gone = lambda self: False
+# Nor whether the installed release's units serve a profile (tests run
+# from a checkout): tests/test_client_start.py tests the real check.
+_client.REAL_REFUSE_RELEASE_DAEMON = _client.Client._refuse_release_daemon
+_client.Client._refuse_release_daemon = lambda self: None

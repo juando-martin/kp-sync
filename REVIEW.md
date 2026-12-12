@@ -159,12 +159,9 @@ Back and setup`; the next review starts after that commit.
 
 ### 2026-12-12 review of `c720dd5..4bf4d48` (`/code-review high`)
 
-The relay, PLAN 29–36, PLAN 32 and the small items: eight findings.
-Seven are fixed in `Review fixes: other profiles' relays, stale form
-and relay values, retire timeout`. Open:
-
-- **Confirmed.** A checkout client still reaches the installed
-  release's daemon when `kp-sync@PROFILE.socket` is already listening
-  (`daemon/client.py`, `_start` runs only when connecting fails), so
-  a release that cannot read schema 4 can still serve a checkout
-  window. Needs a decision: refuse, warn or stop that unit.
+The relay, PLAN 29–36, PLAN 32 and the small items: eight findings,
+seven fixed in `Review fixes: other profiles' relays, stale form and
+relay values, retire timeout`, the eighth (a checkout client reaching
+the release's already-listening daemon) in `Client: a checkout refuses
+the release's running daemon`; the next review starts after that
+commit.

@@ -442,7 +442,13 @@ another installed release. Run from a source checkout (`src/` layout
 with `.git`), it comes from its `pyproject.toml` instead, and the window
 title and About name the checkout's `git describe --tags --always
 --dirty`, so a checkout is not taken for the installed release of the
-same version. Nothing is contacted to show them.
+same version. Nothing is contacted to show them. A checkout's clients
+(the window's included) never use the installed release's daemon, which
+may not read what the checkout writes: they start their own private
+daemon instead of the systemd unit, and refuse, naming the `systemctl
+--user stop` command, while that profile's release socket or service
+unit is active (checked once per client). They never stop it
+themselves: with a production profile it is a production daemon.
 
 Every page with two or more areas (tables, lists, text) puts them in a
 vertical splitter (`Page.pane()`, PLAN 33; on the Settings page, its

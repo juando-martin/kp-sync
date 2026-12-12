@@ -50,6 +50,58 @@ class ClientStartTest(Base):
         self.assertEqual(argv[:3], [sys.executable, "-m", "kp_sync"])
         self.assertEqual(argv[-2:], ["daemon", "--foreground"])
 
+    def refuse(self, root, stdout, *, raises=None):
+        from kp_sync.daemon import client
+
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            if raises:
+                raise raises
+            return subprocess.CompletedProcess(argv, 3, stdout, "")
+
+        target = Client(self.config, directory=self.run)
+        with (
+            patch("kp_sync.checkout.checkout_root", return_value=root),
+            patch("kp_sync.daemon.client.subprocess.run", run),
+        ):
+            client.REAL_REFUSE_RELEASE_DAEMON(target)
+            client.REAL_REFUSE_RELEASE_DAEMON(target)
+        return calls
+
+    def test_a_checkout_refuses_the_releases_listening_daemon(self):
+        # Review 2026-12-12: once the release's socket unit listens, a
+        # checkout client connects to it and never starts its own.
+        from kp_sync.daemon.client import ReleaseDaemon
+
+        for states in ("active\ninactive\n", "inactive\nactive\n"):
+            with self.assertRaises(ReleaseDaemon) as caught:
+                self.refuse(Path("/checkout"), states)
+            self.assertIn("systemctl --user stop", str(caught.exception))
+        calls = self.refuse(Path("/checkout"), "inactive\ninactive\n")
+        self.assertEqual(len(calls), 1, "checked once per client")
+        self.assertEqual(calls[0][:3], ["systemctl", "--user", "is-active"])
+        self.assertTrue(calls[0][3].endswith(".socket"))
+        self.assertEqual(self.refuse(None, "active\n"), [], "a release")
+        self.assertEqual(
+            len(self.refuse(Path("/c"), "", raises=FileNotFoundError())), 1
+        )
+
+    def test_connecting_checks_before_starting_anything(self):
+        from kp_sync.daemon.client import ReleaseDaemon
+
+        started = []
+        target = Client(
+            self.config, directory=self.run, starter=lambda: started.append(1)
+        )
+        with patch.object(
+            target, "_refuse_release_daemon", side_effect=ReleaseDaemon("x")
+        ):
+            with self.assertRaises(ReleaseDaemon):
+                target.connect()
+        self.assertEqual(started, [])
+
     def test_checkout_detection(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
