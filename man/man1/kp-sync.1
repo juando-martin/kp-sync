@@ -842,6 +842,13 @@ forwarding, Python version,
 .BR shred ,
 the key directory and whether the ports are free.
 .TP
+\fBrelay autostart\fR
+Start each relay with
+.B autostart = true
+that is not running. The profile's entry in
+.B ~/.config/autostart
+runs it when the desktop session starts.
+.TP
 \fBrelay\-serve\fR \fINAME\fR
 The relay itself, in the foreground; what the relay service runs.
 Internal; not for direct use.
@@ -925,6 +932,16 @@ Also write this profile's application menu and autostart entries, which
 launch through
 .BR "kp-sync run" .
 .RE
+.TP
+\fBservice\fR \fBinstall\fR|\fBuninstall\fR \fBrelays\fR
+Write this profile's login entry
+.B ~/.config/autostart/kp\-sync\-relays\-PROFILE.desktop
+when a relay has
+.BR "autostart = true" ,
+or remove it
+.RB ( uninstall ,
+or no such relay). The Relays page does the same when it saves; use
+this after editing the file by hand.
 .TP
 \fBservice\fR \fBuninstall\fR \fBdaemon\fR [\fB\-\-desktop\fR]
 Disable and stop as

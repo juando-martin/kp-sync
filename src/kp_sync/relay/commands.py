@@ -450,3 +450,24 @@ def check_command(
     for label, ok, detail in rows:
         print(f"{label}: {'OK' if ok else 'ERROR'}: {detail}", file=out)
     return 0 if all(ok for _, ok, _ in rows) else 1
+
+
+def autostart_command(config, *, runner=subprocess.run) -> int:
+    """Start each relay with ``autostart = true`` not yet running
+    (PLAN 39; run by the profile's autostart entry at login).
+
+    Returns:
+        0, or 1 when a start failed (each failure is logged).
+    """
+    from kp_sync.desktop_entries import autostart_relays
+    from kp_sync.services import ServiceError, manage_service
+
+    status = 0
+    for name in autostart_relays(config):
+        try:
+            if manage_service(config, "start", "relay", name, runner=runner):
+                status = 1
+        except (ServiceError, OSError) as exc:
+            log.error(f"relay {name}: cannot start it at login: {exc}")
+            status = 1
+    return status

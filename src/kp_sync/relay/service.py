@@ -352,6 +352,7 @@ def _run_locked(
             key=key,
             on_ports=state.set_ports,
             on_refused=lambda peer: refusals.record(run_dir, name, peer),
+            on_unreachable=notice,
             **channel_options,
         )
         if key is not None:

@@ -32,6 +32,7 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,47}\Z")
 #: ``anonymous``.
 FIELDS = (
     ("host", "Intermediary (ssh destination)", "text"),
+    ("autostart", "Start when the desktop session starts", "bool"),
     ("allowed_hosts", "Allowed clients (comma-separated)", "list"),
     ("key_dir", "Key file folder on the intermediary", "text"),
     ("key_name", "Key file name", "text"),

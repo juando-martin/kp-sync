@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 from kp_sync.gui import commands
 from kp_sync.gui.commands import Outcome
+from kp_sync.integration import InstallPaths
 from tests.test_gui import HAVE_QT, QtCase
 
 ROWS = [
@@ -508,6 +509,53 @@ class RelayProviderTest(QtCase):
             self.wizards.allow_relay_host(row, "192.0.2.8"),
         )
         self.assertIn("192.0.2.8", self.row()["written"]["allowed_hosts"])
+
+    def test_the_login_entry_follows_saves_and_removal(self):
+        # PLAN 39, under the tests' private HOME.
+        from kp_sync.desktop_entries import relay_entry_path
+
+        home = Path(tempfile.mkdtemp(dir=self.path.parent))
+        home.chmod(0o755)
+        self.path.parent.chmod(0o755)
+        paths = InstallPaths(
+            home / "units", home / "applications", home / "autostart"
+        )
+        executable = str(home / "kp-sync")
+        with (
+            patch(
+                "kp_sync.desktop_entries.default_install_paths",
+                return_value=paths,
+            ),
+            patch(
+                "kp_sync.sessions.session.kp_sync_executable",
+                return_value=executable,
+            ),
+        ):
+            row = self.row()
+            message = self.save(
+                row,
+                "office",
+                {
+                    "host": "intermediary",
+                    "allowed_hosts": "*",
+                    "autostart": "true",
+                },
+            )
+            entry = relay_entry_path(self.wizards.current_config(), paths)
+            self.assertIn("start with the desktop session", message)
+            self.assertIn("relay autostart", entry.read_text())
+            message = self.wizards.remove_relay(self.row())
+            self.assertIn("No relay starts at login", message)
+            self.assertFalse(entry.exists())
+            # A foreign file there: saved anyway, and said.
+            entry.write_text("[Desktop Entry]\n")
+            message = self.save(
+                None,
+                "home",
+                {"host": "nas", "allowed_hosts": "*", "autostart": "true"},
+            )
+            self.assertIn("service install relays", message)
+            self.assertTrue(self.row("home")["written"]["autostart"])
 
     def test_an_unchanged_database_path_is_not_written_back(self):
         # Two relay windows show the shared db_path; one changes it,

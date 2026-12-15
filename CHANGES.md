@@ -14,6 +14,12 @@ hold the details; design decisions live in the `design/` chapters.
 - A history written by a newer kp-sync is reported as such, with
   "upgrade kp-sync on this machine", instead of an unsupported schema;
   the rescue notification it causes says so first.
+- A relay can start when the desktop session starts: tick **Start when
+  the desktop session starts** in its settings (`autostart = true`).
+  kp-sync keeps a login entry in `~/.config/autostart` in step
+  (`kp-sync service install relays` after a hand edit; `doctor`
+  checks it). A relay that cannot reach its intermediary for five
+  minutes now shows one notification and keeps trying.
 - The Relays page lists the addresses a relay recently refused (not in
   its allowed clients) and can add one to them after asking.
 - `status` and the window say why they show nothing: the history and

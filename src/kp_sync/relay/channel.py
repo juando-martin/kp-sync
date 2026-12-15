@@ -30,6 +30,9 @@ BYE_TIMEOUT = 10
 BACKOFF = (5, 10, 20, 40, 60)
 BACKOFF_RESET = 300
 BIND_ERROR_AFTER = 120
+#: Seconds without a listening relay program before one notification
+#: (PLAN 39: at login the network or the ssh agent may not be ready).
+UNREACHABLE_NOTICE = 300
 #: Relay program errors that stop the service; others are retried.
 FATAL_CODES = {"config", "key"}
 
@@ -87,6 +90,7 @@ class Channel:
         key=None,
         on_ports=None,
         on_refused=None,
+        on_unreachable=None,
         ssh_prefix=("ssh",),
         remote_dir="/tmp",
         popen=subprocess.Popen,
@@ -103,6 +107,9 @@ class Channel:
             on_ports: Called with the ports each relay program reports.
             on_refused: Called with each address the relay program
                 refused (not in ``allowed_hosts``).
+            on_unreachable: Called with a sentence once the relay has
+                not listened for ``UNREACHABLE_NOTICE`` seconds, again
+                only after it has listened once more.
             ssh_prefix: The ssh program and options before the rest.
             remote_dir: Directory of the remote forward socket.
             popen: ``subprocess.Popen`` (tests inject another).
@@ -115,6 +122,8 @@ class Channel:
         self.key = key
         self.on_ports = on_ports
         self.on_refused = on_refused
+        self.on_unreachable = on_unreachable
+        self.listened = False  # this attempt reached "listening"
         self.ssh_prefix = list(ssh_prefix)
         self.remote_dir = remote_dir.rstrip("/") or "/"
         self.popen = popen
@@ -321,6 +330,7 @@ class Channel:
             f"port(s) {', '.join(map(str, ports))}"
         )
         self.running = True
+        self.listened = True
         started = self.clock()
         heartbeat = threading.Thread(
             target=self._heartbeat, args=(proc,), daemon=True
@@ -420,7 +430,9 @@ class Channel:
         failures = 0
         bind_since = None
         bind_reported = False
+        down_since, unreachable_told = self.clock(), False
         while not self.stop.is_set():
+            self.listened = False
             try:
                 ran, code = self.attempt()
             except Fatal as exc:
@@ -428,6 +440,14 @@ class Channel:
                 return 1
             if self.stop.is_set():
                 break
+            if self.listened:
+                down_since, unreachable_told = self.clock(), False
+            elif (
+                not unreachable_told
+                and self.clock() - down_since >= UNREACHABLE_NOTICE
+            ):
+                self._tell_unreachable()
+                unreachable_told = True
             if ran >= BACKOFF_RESET:
                 failures = 0
             if code in {"bind", "key-busy"}:
@@ -450,6 +470,24 @@ class Channel:
             log.info(f"relay {self.name}: reconnecting in {delay} s")
             self.stop.wait(delay)
         return 0
+
+    def _tell_unreachable(self):
+        last = next(
+            (line for line in reversed(self.stderr_lines) if line.strip()),
+            "",
+        )
+        text = (
+            f"relay {self.name} has not reached {self.settings['host']} "
+            f"for {UNREACHABLE_NOTICE // 60} minutes"
+            + (f" ({last})" if last else "")
+            + "; it keeps trying"
+        )
+        log.error(text)
+        if self.on_unreachable is not None:
+            try:
+                self.on_unreachable(text[:1].upper() + text[1:] + ".")
+            except Exception as exc:  # a notice never stops the relay
+                log.error(f"relay {self.name}: cannot notify: {exc}")
 
     def stop_reconnecting(self):
         """Keep the current connection but do not reconnect after it."""

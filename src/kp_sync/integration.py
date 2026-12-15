@@ -1330,6 +1330,24 @@ def doctor(
         from kp_sync.relay.doctor import relay_checks
 
         checks.extend(Check(*item) for item in relay_checks(config))
+    from kp_sync.desktop_entries import relay_entry_path, relay_entry_problem
+
+    if config.relays or os.path.lexists(
+        relay_entry_path(config, install_paths)
+    ):
+        # PLAN 39: the login entry follows autostart = true.
+        problem = relay_entry_problem(config, install_paths)
+        checks.append(
+            Check(
+                "relay:autostart",
+                problem is None,
+                (
+                    "the relays' login entry matches the profile"
+                    if problem is None
+                    else f"{problem}; run kp-sync service install relays"
+                ),
+            )
+        )
     if history:
         # Opt-in: it reads every history store ("Database identity").
         from kp_sync.history_command import history_store_checks

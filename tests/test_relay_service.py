@@ -549,8 +549,20 @@ class ServeTest(ServeBase):
         )
 
     def test_start_serve_and_stop_in_order(self):
+        channels = []
+
+        class Recorded(service.Channel):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                channels.append(self)
+
+        patcher = mock.patch.object(service, "Channel", Recorded)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.start_relay()
         self.listening()
+        # PLAN 39: a listening relay program counts as reached.
+        self.assertTrue(channels[0].listened)
         argv = eval(self.ssh_log.read_text().splitlines()[0])
         for option in (
             "ControlPath=none",

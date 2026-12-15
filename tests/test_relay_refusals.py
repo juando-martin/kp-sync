@@ -75,6 +75,61 @@ class RefusalsTest(unittest.TestCase):
         Channel("win", {}, "/sock")._handle({"ev": "rejected", "peer": "x"})
 
 
+class UnreachableTest(unittest.TestCase):
+    """PLAN 39: one notice after five minutes without listening."""
+
+    def test_told_once_then_again_only_after_listening(self):
+        from kp_sync.relay import channel as module
+
+        now = [0.0]
+        told = []
+        channel = Channel(
+            "win",
+            {"host": "intermediary"},
+            "/sock",
+            on_unreachable=lambda text: told.append((now[0], text)),
+            clock=lambda: now[0],
+            backoff=(0,),
+        )
+        # (seconds each attempt takes, whether it reached listening)
+        script = [(100, False)] * 3 + [(100, False)] * 2
+        script += [(10, True), (100, False), (100, False), (100, False)]
+        script += [(100, False)] * 3
+
+        def attempt():
+            seconds, listened = script.pop(0)
+            now[0] += seconds
+            channel.stderr_lines = ["", "ssh: connect: Network is unreachable"]
+            channel.listened = listened
+            if not script:
+                channel.stop.set()
+            return seconds, None
+
+        channel.attempt = attempt
+        with (
+            patch.object(module.log, "error") as error,
+            patch.object(module.log, "info"),
+        ):
+            self.assertEqual(channel.run(), 0)
+        # At 300 s down, then 300 s after the listening attempt ended.
+        self.assertEqual([when for when, _ in told], [300, 810])
+        self.assertEqual(
+            told[0][1],
+            "Relay win has not reached intermediary for 5 minutes (ssh: "
+            "connect: Network is unreachable); it keeps trying.",
+        )
+        self.assertIn("has not reached", error.call_args_list[0][0][0])
+
+    def test_a_failing_notice_never_stops_the_relay(self):
+        def broken(text):
+            raise RuntimeError("no D-Bus")
+
+        channel = Channel("win", {"host": "h"}, "/sock", on_unreachable=broken)
+        with patch("kp_sync.relay.channel.log.error") as error:
+            channel._tell_unreachable()
+        self.assertIn("cannot notify", error.call_args[0][0])
+
+
 class CoversTest(unittest.TestCase):
     def test_entries_without_lookups(self):
         cases = [

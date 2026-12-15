@@ -4,6 +4,7 @@
 
 import argparse
 import contextlib
+import dataclasses
 import io
 import json
 import sys
@@ -17,7 +18,7 @@ from kp_sync.config import ConfigError, load_config
 from kp_sync.credentials import CredentialProvider
 from kp_sync.engine import SyncEngine, SyncError, endpoints_from_config
 from kp_sync.host_identity import copy_label
-from kp_sync.log import error
+from kp_sync.log import error, info
 from kp_sync.paths import ensure_run_dir
 from kp_sync.pending import PendingError
 from kp_sync.state import HistoryState, StateError
@@ -558,7 +559,11 @@ def _build_parser() -> argparse.ArgumentParser:
                 action_parser = service_actions.add_parser(action)
                 action_parser.add_argument(
                     "resource",
-                    choices=("ssh-session", "relay", "daemon"),
+                    choices=(
+                        ("ssh-session", "relay", "daemon", "relays")
+                        if action in {"install", "uninstall"}
+                        else ("ssh-session", "relay", "daemon")
+                    ),
                 )
                 name_argument = action_parser.add_argument(
                     "name", metavar="NAME", nargs="?"
@@ -589,6 +594,26 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("name")
     return parser
+
+
+def _relay_entry_command(config, action: str) -> int:
+    """``service install|uninstall relays``: the autostart entry."""
+    from kp_sync.desktop_entries import relay_entry_path, sync_relay_entry
+    from kp_sync.sessions.session import kp_sync_executable
+
+    if action == "uninstall":
+        # Removing it is what the profile says with no autostart relay.
+        config = dataclasses.replace(config, relays={})
+    outcome = sync_relay_entry(config, executable=kp_sync_executable())
+    path = relay_entry_path(config)
+    info(
+        {
+            "written": f"wrote {path}",
+            "removed": f"removed {path}",
+            "absent": "no relay has autostart = true; no entry is needed",
+        }[outcome]
+    )
+    return 0
 
 
 def _add_relay_arguments(command_parser) -> None:
@@ -622,6 +647,10 @@ def _add_relay_arguments(command_parser) -> None:
         "check", help="probe a relay's host over ssh (contacts it)"
     )
     check.add_argument("name", metavar="NAME")
+    actions.add_parser(
+        "autostart",
+        help="start the relays marked autostart (run at login)",
+    )
 
 
 def _service_name_completer(prefix, parsed_args, **_):
@@ -1043,6 +1072,12 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             return 1
     if args.command == "service":
         try:
+            if args.resource == "relays":
+                # PLAN 39: the relays' autostart entry.
+                if args.name is not None or getattr(args, "desktop", False):
+                    raise ValueError("relays takes no NAME or --desktop")
+                config = load_config(args.config, profile=args.profile)
+                return _relay_entry_command(config, args.service_action)
             if (args.resource == "daemon") != (args.name is None):
                 raise ValueError(
                     "daemon takes no NAME; named services require NAME"
@@ -1404,6 +1439,8 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                     days=args.days,
                     force=args.force,
                 )
+            if args.relay_action == "autostart":
+                return commands.autostart_command(config)
             return commands.check_command(config, args.name)
         except (ConfigError, OSError, RuntimeError, ValueError) as exc:
             error(str(exc))

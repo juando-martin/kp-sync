@@ -2386,7 +2386,8 @@ class RelayDialog(QDialog):
         name: The relay's name, or ``""`` for a new one.
         texts: The form's texts for the keys the file sets.
         db_path: ``[access] db_path`` (shared by every relay).
-        save: ``(name, texts, db_path)`` -> None (``RelaySetupError``).
+        save: ``(name, texts, db_path)`` -> None or a sentence to add
+            to "Saved." (``RelaySetupError``).
     """
 
     def __init__(self, name, texts, db_path, save, parent=None):
@@ -2506,12 +2507,13 @@ class RelayDialog(QDialog):
             self.message.setText(tr("Not saved:") + " " + error)
         else:
             self.saved = True
-            self.message.setText(
-                tr(
-                    "Saved. A running relay uses the change after Stop and "
-                    "Start."
-                )
+            text = tr(
+                "Saved. A running relay uses the change after Stop and "
+                "Start."
             )
+            if isinstance(_result, str) and _result:
+                text += " " + _result
+            self.message.setText(text)
         self.update_buttons()
 
     def reject(self):
@@ -3256,7 +3258,7 @@ class Wizards:
                 db_path = None
             if row is None:
                 setup.add_relay(current, name, options, db_path)
-                return
+                return self._relay_entry()
             if name != row["name"]:
                 self._relay_stopped(current, row["name"])
             setup.edit_relay(
@@ -3267,6 +3269,7 @@ class Wizards:
                 new_name=name,
                 db_path=db_path,
             )
+            return self._relay_entry()
 
         return RelayDialog(
             row["name"] if row else "",
@@ -3276,16 +3279,40 @@ class Wizards:
             parent,
         )
 
+    def _relay_entry(self) -> str | None:
+        """Keep the relays' login entry in step with the profile just
+        saved (PLAN 39); a sentence when it changed or failed."""
+        from kp_sync.desktop_entries import sync_relay_entry
+        from kp_sync.integration import InstallError
+        from kp_sync.sessions.session import SessionError, kp_sync_executable
+
+        try:
+            outcome = sync_relay_entry(
+                self.current_config(), executable=kp_sync_executable()
+            )
+        except (InstallError, SessionError, OSError) as exc:
+            return (
+                f"The login entry was not updated ({exc}); run kp-sync "
+                "service install relays."
+            )
+        return {
+            "written": "Relays marked to start at login start with the "
+            "desktop session.",
+            "removed": "No relay starts at login any more.",
+        }.get(outcome)
+
     def remove_relay(self, row) -> str:
         from kp_sync.gui import relay_setup as setup
 
         config = self.current_config()
         self._relay_stopped(config, row["name"])
         setup.remove_relay(config, row["name"], dict(row["written"]))
-        return (
+        text = (
             f"Removed {row['name']}. Its certificate, key and users file "
             "are kept."
         )
+        entry = self._relay_entry()
+        return f"{text} {entry}" if entry else text
 
     def allow_relay_host(self, row, peer: str) -> str:
         """Add ``peer`` to the relay's ``allowed_hosts`` (PLAN 40)."""

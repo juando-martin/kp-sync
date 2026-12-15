@@ -593,7 +593,10 @@ join this list as one line and wait their turn. Added 2026-12-15
     entries, `gui --tray`, `service install gui [--autostart]`, Profile
     menu checkboxes, one tray per ticked profile). Owner approved the design
     2026-12-15.
-39. **Start a relay at login when its profile says so.** Approved
+39. **Start a relay at login when its profile says so.** Done
+    2026-12-15 (`kp_sync.desktop_entries`, `relay autostart`,
+    `service install|uninstall relays`, `doctor`'s `relay:autostart`, the
+    form's checkbox, `channel.UNREACHABLE_NOTICE`). Approved
     2026-12-15 (owner): an option, off by default. Design written
     2026-12-15 (relay chapter, "Starting at login"): an XDG autostart
     entry per profile running `relay autostart`, kept in step with the

@@ -178,13 +178,13 @@ by this.
   that kept it, starts nothing twice), logs each start or refusal
   (`INFO:`/`ERROR:` to the journal through the session's stderr), and
   exits 0 unless a start failed. Without such relays it does nothing.
-- **The entry follows the profile**: written (atomically, 0644, the
-  executable resolved as for units) while at least one relay has
+- **The entry follows the profile**: written (atomically, private to
+  the user, the executable resolved as for session commands) while at least one relay has
   `autostart = true`, removed when none has. The Relays page does both
   when it saves or removes a relay; `kp-sync service install relays`
   does the same for a hand-edited profile; `doctor` reports
   `relay:autostart` when the entry and the profile disagree, with that
-  command as the fix. `service uninstall` of the profile removes it;
+  command as the fix. `service uninstall relays` removes it;
   `--desktop`'s KeePassXC entries are never touched.
 - **When ssh cannot connect at that moment** (no network yet, an agent
   whose key is still locked: ssh runs with `BatchMode=yes`, so it fails

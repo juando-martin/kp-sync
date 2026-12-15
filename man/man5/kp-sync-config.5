@@ -951,6 +951,17 @@ first attempt and reaches the dialog when it retries within the window.
 .BR max_put_bytes " (integer, default 67108864)"
 Largest upload.
 .TP
+.BR autostart " (boolean, default false)"
+Start the relay when the desktop session starts, from the profile's
+entry
+.B ~/.config/autostart/kp\-sync\-relays\-PROFILE.desktop
+(running
+.BR "kp\-sync relay autostart" ).
+The Relays page writes and removes that entry;
+.B kp\-sync service install relays
+does so after a hand edit. A relay that cannot connect for five minutes
+shows one notification and keeps trying.
+.TP
 .BR tls_cert ", " tls_key ", " users_file " (paths)"
 Defaults
 .BR ~/.config/kp-sync/relay/NAME.crt ,

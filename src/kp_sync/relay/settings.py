@@ -26,6 +26,7 @@ DEFAULTS = {
     "reapprove_window": 0,
     "anonymous_get": "ask",
     "challenge_basic_auth": True,
+    "autostart": False,
     "challenge_window": 10,
     "max_put_bytes": 64 * 1024 * 1024,
 }
@@ -135,8 +136,9 @@ def parse_relay(name, options, *, home, has_key_file):
         ("max_put_bytes", 1),
     ):
         _integer(values, key, minimum)
-    if not isinstance(values["challenge_basic_auth"], bool):
-        raise ValueError("challenge_basic_auth must be true or false")
+    for key in ("challenge_basic_auth", "autostart"):
+        if not isinstance(values[key], bool):
+            raise ValueError(f"{key} must be true or false")
     if has_key_file:
         key_dir, key_name = values.get("key_dir"), values.get("key_name")
         if (
