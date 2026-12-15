@@ -48,7 +48,7 @@ Order of work (owner, 2026-12-01): one implementation item at a time.
 21, then 22, released together; then the module reviews (REVIEW.md);
 then 18; later 2, 4, 12 and the lineage marker (end of 17). New ideas
 join this list as one line and wait their turn. Added 2026-12-15
-(owner): 37 and 38; 39-43 are proposals awaiting the owner.
+(owner): 37-43.
 
 1. **Cloud staleness warnings.** Released in 0.4.0 (`cloud_contact.py`,
    the launch dialog, `cloud_warning_hours`; Lifecycle).
@@ -581,33 +581,45 @@ join this list as one line and wait their turn. Added 2026-12-15
       one entry that opens it, its Profile menu switching to others;
     - optionally an autostart entry so the tray starts with the desktop
       session (G6.1's other half), and removal of all of it.
+    Proposed for the startup profile (not decided): no global default.
+    Each profile's window has **Start with the desktop session**; ticking
+    it writes that profile's entry in the user's own
+    `~/.config/autostart/`, so the choice is per user and per profile
+    (none ticked: nothing starts; several: one tray each, or one tray
+    with a profile switcher, to decide).
     Never `--desktop`'s KeePassXC entries; the shared templates stay as
     they are. Medium.
-39. **Start a relay with the desktop session (proposal).** A relay is a
-    transient unit: after a logout or reboot Windows cannot open the
+39. **Start a relay at login when its profile says so.** Approved
+    2026-12-15 (owner): an option, off by default. A relay is a
+    transient unit, so after a logout or reboot Windows cannot open the
     database until someone runs `service start relay NAME` (alpha,
-    2026-12-14). An opt-in way to start it at login (`service enable
-    relay NAME`, or `autostart = true` in `[relays.NAME]`), stopped at
-    logout as today. Not approved. Small.
-40. **Show who the relay refused (proposal).** alpha's first Windows open
-    failed with "the underlying connection was closed"; only the journal
+    2026-12-14). New `autostart = false` in `[relays.NAME]` (a checkbox
+    in the Relays page's form): only a relay with `autostart = true` is
+    started when the user's desktop session starts, and stopped at
+    logout as today; the others are never started by it. Design first:
+    the login hook (a systemd user unit tied to the graphical session,
+    or an autostart entry, shared with PLAN 38's), and what happens when
+    ssh cannot reach the intermediary or needs an unlocked key at that
+    moment (retry, then a notification as in PLAN 37). Small.
+40. **Show who the relay refused.** Approved 2026-12-15 (owner).
+    alpha's first Windows open failed with "the underlying connection was closed"; only the journal
     said `refused ADDRESS (not in allowed_hosts)`. The Relays page could
     list recent refusals with an **Allow this address...** action
-    (editing `allowed_hosts` after confirmation). Not approved. Small.
-41. **Say when history is from a newer kp-sync (proposal).** A release
+    (editing `allowed_hosts` after confirmation). Small.
+41. **Say when history is from a newer kp-sync.** Approved 2026-12-15 (owner). A release
     meeting a state schema it cannot read (0.13.0 and schema 4, the
     kp-test incident of 2026-12-12) showed empty lists and asked for a
     rescue drive. It should say "the history was written by a newer
     kp-sync: upgrade this machine" in `status`, the window and the
     journal, and not offer a rescue for that reason. Only future
-    releases can say it, so the sooner the better. Not approved. Small.
-42. **Say why the cloud is missing (proposal).** On a machine whose
+    releases can say it, so the sooner the better. Small.
+42. **Say why the cloud is missing.** Approved 2026-12-15 (owner). On a machine whose
     rclone configuration comes from the key drive, `status` with the
     drive unplugged shows no copies and "no known version" (alpha,
     2026-12-14), which looks like lost history. It should say the cloud
     credentials are unavailable until the drive is plugged in. Not
     approved. Small.
-43. **Test that every command is in `kp-sync(1)` (proposal).** The
+43. **Test that every command is in `kp-sync(1)`.** Approved 2026-12-15 (owner). The
     0.14.0 documentation pass found `retire-copy` missing from the man
     page; a test comparing the CLI's commands (and relay settings, as
     in the configuration page) with the man pages would catch it. Not
