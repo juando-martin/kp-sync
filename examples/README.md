@@ -97,7 +97,9 @@ and the `alias` line stay yours to install.
    `kp-sync --profile HOST service install daemon --desktop` and
    `service enable daemon --now`. Install refuses group-writable
    directories and an executable systemd cannot start, listing every
-   problem first.
+   problem first. For the window (the `gui` extra), `kp-sync --profile
+   HOST service install gui` adds it to the applications menu, and
+   `--autostart` also starts it in the tray at login.
 5. `kp-sync --profile HOST sync --dry-run --no-daemon --ui none`, then a
    real sync; an older hub is merged or, when dominated, backed up and
    replaced, never silently overwritten.

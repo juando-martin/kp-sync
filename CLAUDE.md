@@ -173,9 +173,12 @@ architecture chapter).
   and `baseline.py` reconciliation/publication across stores.
   `daemon/server.py` owns scheduling and lifecycle, with application,
   systemd, D-Bus, inhibitor and rescue adapters behind injectable
-  interfaces. `integration.py` renders/installs units and desktop entries
-  and implements `doctor`; `examples/` contains external integration
-  templates, not automatically applied configuration.
+  interfaces. `integration.py` renders/installs units and the KeePassXC
+  desktop entries and implements `doctor`; `desktop_entries.py` owns
+  kp-sync's own entries (the window's menu/login entries, the relays'
+  login entry, marked `X-kp-sync-Profile`) and its icon; `examples/`
+  contains external integration templates, not automatically applied
+  configuration.
 - **Access and restore boundary**: `access_ops.py` owns staging
   validation and upload operations, `endpoints/access.py` exposes the
   staged copy, and the daemon owns BEGIN/END leases and sync scheduling

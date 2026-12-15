@@ -271,6 +271,13 @@ refused with `anonymous_get = "deny"`); saving needs a user from the
 users file (`~/.config/kp-sync/relay/users`). Plain HTTP is off unless
 `http_port` is set, and never accepts credentials.
 
+With `autostart = true` in `[relays.office]` (or **Start when the
+desktop session starts** on the window's Relays page) the relay starts
+at login, through a login entry kp-sync keeps in `~/.config/autostart`
+(`kp-sync service install relays` after editing the file by hand). A
+relay that cannot reach its intermediary for five minutes shows one
+notification and keeps trying.
+
 In KeePass for Windows type the relay user and password in the Open URL
 dialog's fields, never in the URL (.NET ignores them there), and choose
 to remember them so saves can send them. KeePass also remembers

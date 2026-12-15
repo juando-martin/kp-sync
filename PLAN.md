@@ -7,19 +7,18 @@ Keep only current status, unfinished work and lessons with continuing value.
 
 ## Current status
 
-Release `v0.12.0` (2026-12-03) is current, on PyPI; both laptops
-(`alpha`, the main one, and `beta`) run `v0.10.0`, from which machines
-update with `kp-sync upgrade`. 0.11.0 brought the Qt dialogs (PLAN 23,
-G0, G1, G1b and G1d: default with PySide6), readable conflict-review
-labels and the release tool's idle-exit fix (PLAN 24). Phases 0-6, 8 and 9 of
-"Implementation phases" in `design/development.md` are implemented,
-with the later post-release work: maintenance commands (`cleanup`,
-`repair-history`, `service`), cold offline pendrive startup, session
-record retirement, readable status and drive aliases, rclone
-credentials separated from drive attachment (`drive-sync`, the
-provider's private copy), the optional `rclone rcd` transport, and the
-proposals released below. Phase 7 (old-script retirement on `alpha`)
-needs the owner's approval.
+Release `v0.14.0` (2026-12-12) is current, on PyPI, and both laptops
+(`alpha`, the main one, and `beta`) run it; machines update with
+`kp-sync upgrade`. 0.13.0 completed the Qt window (PLAN 23); 0.14.0
+replaced kp-access with the relay (PLAN 25). Items 37-43 are done on
+`main`, unreleased. Phases 0-6, 8 and 9 of "Implementation phases" in
+`design/development.md` are implemented, with the later post-release
+work: maintenance commands (`cleanup`, `repair-history`, `service`),
+cold offline pendrive startup, session record retirement, readable
+status and drive aliases, rclone credentials separated from drive
+attachment (`drive-sync`, the provider's private copy), the optional
+`rclone rcd` transport, and the proposals released below. Phase 7
+(old-script retirement on `alpha`) needs the owner's approval.
 
 | Area | Acceptance |
 |---|---|
@@ -28,13 +27,14 @@ needs the owner's approval.
 | Second laptop (`beta`, the owner's first) | Deployed (profile `beta`, persistent ZFS-encrypted hub); menu/login launch, edit propagation and the key drives accepted |
 | Key drives: setup, fill, decommissioning | Live `kp-test` cycles, also through udevmon with `udisksctl` plug/unplug; with udevmon 0.9 (PLAN 13) and a stick without a serial (PLAN 14) through a private udevmon |
 | SSH sessions | Read-only refusal, read-write propagation/deletion, cleanup and confined self-test passed with test data |
-| kp-access and restore | Test-profile Windows save/END, SSH cleanup and restore preservation passed |
-| Production kp-access | BEGIN/open and save propagation accepted; final owner END cleanup and production restore not observed |
-| Named SSH/owner services | Implementation and fake-backed tests complete; no live named-service acceptance claimed |
+| Restore | Test-profile restore preservation passed (then through the kp-access bridge) |
+| Relay (replaced kp-access) | Test-profile acceptance and Windows KeePass open/save/reopen on `alpha` from a development build (PLAN 25 P5); in production on `alpha` since 0.14.0. Production restore and the old kp-access owner's final END cleanup were never observed |
+| Named SSH and relay services | Fake-backed tests; a relay runs as a `service start relay` unit in production on `alpha`; no live named SSH service acceptance claimed |
 | Optional KeePassXC provider | Deployed; owner approved live pairing/lookup without remembering access; full provider-driven merge acceptance not verified. Own client (0.10.0, PLAN 22) tested against a fake KeePassXC only; no real pairing with it yet |
 | Engine desktop notices (0.5.1) | Unit-tested; not yet seen live |
-| Upgrades (`upgrade`, `post-install`, 0.10.0) | Synthetic tests and live checks with transient units; not yet run on a production laptop |
+| Upgrades (`upgrade`, `post-install`, 0.10.0) | Synthetic tests and live checks with transient units; production laptops updated with it, to 0.14.0 |
 | Qt dialogs (PLAN 23 G1-G1d, 0.11.0) | Offscreen tests with mutation checks; G1's owner gate passed on a real display with test data; the Qt waiting window not yet seen on a real display |
+| Login entries, icon, relay autostart (PLAN 38, 39; unreleased) | Live `kp-test` trial on `beta` (2026-12-15): entries validated, tray start, relay started at login and its five-minute notice, removal; seen on the session bus, the tray icon not yet seen by eye |
 | Documentation/API | Strict HTML, offline safety, loopback preview, responsive navigation and source packaging validated |
 
 ## Proposed improvements
