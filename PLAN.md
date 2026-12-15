@@ -47,7 +47,8 @@ since design chapters refer to them; released items keep one line.
 Order of work (owner, 2026-12-01): one implementation item at a time.
 21, then 22, released together; then the module reviews (REVIEW.md);
 then 18; later 2, 4, 12 and the lineage marker (end of 17). New ideas
-join this list as one line and wait their turn.
+join this list as one line and wait their turn. Added 2026-12-15
+(owner): 37 and 38; 39-43 are proposals awaiting the owner.
 
 1. **Cloud staleness warnings.** Released in 0.4.0 (`cloud_contact.py`,
    the launch dialog, `cloud_warning_hours`; Lifecycle).
@@ -552,6 +553,65 @@ join this list as one line and wait their turn.
     About kp-sync, About Qt). Proposed 2026-12-11 (owner): the window gets a
     Help menu with at least an About entry; owner asked for 33-36
     together. Small.
+37. **Say when a sync waits for the owner.** Proposed 2026-12-15
+    (owner), from alpha's first relay save: the database was saved from
+    Windows, then the laptop's sync waited minutes on a password dialog
+    nobody saw (no password cached on that machine). When a sync started
+    without anyone at the laptop (a relay upload, a session's save, a
+    poll) needs an answer, also send a desktop notification ("a save
+    from Windows waits for the database password") and show the tray's
+    decision-waiting state; the window's activity page lists it. To
+    decide: an urgent notification or a normal one, whether to repeat
+    it, and whether the relay's journal and `relay status` say so too.
+    Small.
+38. **A desktop entry for the window, with kp-sync's own icon.**
+    Proposed 2026-12-15 (owner), reopening G6.1's "stays manual"
+    (2026-12-07). Today `examples/kp-sync-gui.desktop` is copied by hand,
+    uses KeePassXC's icon and needs a profile edited into `Exec`. Wanted:
+    a proper entry and icon (an SVG shipped in the package, installed to
+    `~/.local/share/icons/hicolor/`; the tray's badge may reuse it)
+    installed by a command and from the window. Needs design first,
+    mainly which profile it opens:
+    - one entry per profile (`kp-sync-gui-PROFILE.desktop`, named
+      "KeePass sync (PROFILE)"), written by e.g. `kp-sync --profile P
+      service install gui` and a window menu item; with one profile, as
+      on each laptop today, that is the obvious default;
+    - or a default-profile setting (e.g. `~/.config/kp-sync/
+      default-profile`, also used by commands without `--profile`), and
+      one entry that opens it, its Profile menu switching to others;
+    - optionally an autostart entry so the tray starts with the desktop
+      session (G6.1's other half), and removal of all of it.
+    Never `--desktop`'s KeePassXC entries; the shared templates stay as
+    they are. Medium.
+39. **Start a relay with the desktop session (proposal).** A relay is a
+    transient unit: after a logout or reboot Windows cannot open the
+    database until someone runs `service start relay NAME` (alpha,
+    2026-12-14). An opt-in way to start it at login (`service enable
+    relay NAME`, or `autostart = true` in `[relays.NAME]`), stopped at
+    logout as today. Not approved. Small.
+40. **Show who the relay refused (proposal).** alpha's first Windows open
+    failed with "the underlying connection was closed"; only the journal
+    said `refused ADDRESS (not in allowed_hosts)`. The Relays page could
+    list recent refusals with an **Allow this address...** action
+    (editing `allowed_hosts` after confirmation). Not approved. Small.
+41. **Say when history is from a newer kp-sync (proposal).** A release
+    meeting a state schema it cannot read (0.13.0 and schema 4, the
+    kp-test incident of 2026-12-12) showed empty lists and asked for a
+    rescue drive. It should say "the history was written by a newer
+    kp-sync: upgrade this machine" in `status`, the window and the
+    journal, and not offer a rescue for that reason. Only future
+    releases can say it, so the sooner the better. Not approved. Small.
+42. **Say why the cloud is missing (proposal).** On a machine whose
+    rclone configuration comes from the key drive, `status` with the
+    drive unplugged shows no copies and "no known version" (alpha,
+    2026-12-14), which looks like lost history. It should say the cloud
+    credentials are unavailable until the drive is plugged in. Not
+    approved. Small.
+43. **Test that every command is in `kp-sync(1)` (proposal).** The
+    0.14.0 documentation pass found `retire-copy` missing from the man
+    page; a test comparing the CLI's commands (and relay settings, as
+    in the configuration page) with the man pages would catch it. Not
+    approved. Small.
 
 ## Deferred and supervised work
 
