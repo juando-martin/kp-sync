@@ -350,6 +350,15 @@ Rules:
     every client that shares the history is upgraded before the first
     retirement (CHANGES says so; nothing can check other machines'
     releases).
+  - A state whose `schema_version` is a number above the newest this
+    release knows raises `NewerHistoryError` (a `StateError`, handled
+    everywhere as before) whose text says the history was written by a
+    newer kp-sync and to upgrade this machine, so `status`, the window
+    and the journal name the fix instead of an unsupported schema
+    (PLAN 41; 0.13.0 meeting schema 4 showed empty lists). The runtime
+    hub's rescue offer stays, since such a release cannot tell whether
+    the hub is synced, but its notification gives that reason and the
+    upgrade first. Only releases after 0.14.0 say this.
   - Eligibility, checked by the preview and again when applying:
     the identity is a `hub:` or `cloud:` record in the merged history;
     it is not this machine's current hub identity (its earlier

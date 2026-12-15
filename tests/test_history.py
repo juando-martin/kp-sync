@@ -178,15 +178,32 @@ class HistoryTest(unittest.TestCase):
             merge_states((a, HistoryState(2, {left.sha: different}, {})))
 
     def test_unknown_schema_is_refused(self) -> None:
-        with self.assertRaisesRegex(StateError, "unsupported state schema"):
-            HistoryState.from_dict(
+        from kp_sync.state import NewerHistoryError
+
+        def load(version):
+            return HistoryState.from_dict(
                 {
-                    "schema_version": 9,
+                    "schema_version": version,
                     "generation": 0,
                     "versions": {},
                     "copies": {},
                 }
             )
+
+        # PLAN 41: a newer one names the fix, not a damaged history.
+        with self.assertRaisesRegex(
+            NewerHistoryError,
+            r"written by a newer kp-sync \(state schema 9; this release "
+            r"reads up to 4\): upgrade kp-sync on this machine",
+        ):
+            load(9)
+        for version in (0, -1, True, "5", None):
+            with self.subTest(version=version):
+                with self.assertRaisesRegex(
+                    StateError, "unsupported state schema"
+                ) as caught:
+                    load(version)
+                self.assertNotIsInstance(caught.exception, NewerHistoryError)
 
 
 if __name__ == "__main__":

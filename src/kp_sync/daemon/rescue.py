@@ -20,7 +20,7 @@ from typing import Callable, Any, Mapping
 from kp_sync.drives import Drive, DriveEndpoint
 from kp_sync.host_identity import hub_identity
 from kp_sync.kdbx import KdbxError, inspect_kdbx
-from kp_sync.state import HistoryState, StateError
+from kp_sync.state import HistoryState, NewerHistoryError, StateError
 from kp_sync.pending import PendingError, PendingStore
 from kp_sync.drives import _validate_identity
 from kp_sync.log import logged
@@ -260,10 +260,20 @@ class RescueCoordinator:
             return False
         if digest not in self._notified_digests:
             self._notified_digests.add(digest)
-            message = (
-                f"{hub.name} is not synced to another copy. Insert a writable "
-                "removable drive to save a rescue copy."
-            )
+            if history_is_newer(self.runtime):
+                # This release cannot tell whether the hub is synced;
+                # the rescue stays, but the fix is an upgrade (PLAN 41).
+                message = (
+                    f"The history was written by a newer kp-sync, so this "
+                    f"one cannot check whether {hub.name} is synced: upgrade "
+                    "kp-sync on this machine. Until then, insert a writable "
+                    "removable drive to save a rescue copy."
+                )
+            else:
+                message = (
+                    f"{hub.name} is not synced to another copy. Insert a "
+                    "writable removable drive to save a rescue copy."
+                )
             self.notifier(message, self.save_to_pendrives)
         self._save_to_available_drives(digest)
         return True
@@ -722,6 +732,17 @@ def hub_is_safe_to_remove(config: Any, runtime: Any) -> bool:
         return False
     except (OSError, PendingError, StateError, TypeError, ValueError):
         return False
+
+
+def history_is_newer(runtime: Any) -> bool:
+    """Whether the runtime history was written by a newer kp-sync."""
+    try:
+        HistoryState.load(_runtime_directory(runtime) / "state.json")
+    except NewerHistoryError:
+        return True
+    except (OSError, StateError, TypeError, ValueError):
+        return False
+    return False
 
 
 def _runtime_directory(runtime: Any) -> Path:

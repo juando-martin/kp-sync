@@ -11,6 +11,9 @@ hold the details; design decisions live in the `design/` chapters.
   minute (the database password after a save from Windows, say) sends
   a desktop notification, and the tray shows a decision waiting until
   it is answered.
+- A history written by a newer kp-sync is reported as such, with
+  "upgrade kp-sync on this machine", instead of an unsupported schema;
+  the rescue notification it causes says so first.
 
 ## 0.14.0 (2026-12-12)
 

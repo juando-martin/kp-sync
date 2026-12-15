@@ -39,6 +39,20 @@ class StateError(ValueError):
     pass
 
 
+class NewerHistoryError(StateError):
+    """The history was written by a newer kp-sync (a state schema this
+    release does not know): upgrading this machine is the fix, not a
+    repair (PLAN 41)."""
+
+    def __init__(self, schema_version: int):
+        self.schema_version = schema_version
+        super().__init__(
+            "the history was written by a newer kp-sync (state schema "
+            f"{schema_version}; this release reads up to "
+            f"{COPY_MARKER_SCHEMA_VERSION}): upgrade kp-sync on this machine"
+        )
+
+
 @dataclass(frozen=True)
 class RetirementRecord:
     """Terminal retirement metadata for a disposable session."""
@@ -341,6 +355,12 @@ class HistoryState:
                 COPY_MARKER_SCHEMA_VERSION,
             }
         ):
+            # (bool is an int, but True is never above it.)
+            if (
+                isinstance(schema_version, int)
+                and schema_version > COPY_MARKER_SCHEMA_VERSION
+            ):
+                raise NewerHistoryError(schema_version)
             raise StateError(
                 f"unsupported state schema version: {schema_version!r}"
             )

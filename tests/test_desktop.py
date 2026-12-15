@@ -3,6 +3,7 @@
 import errno
 import hashlib
 import io
+import json
 import os
 import subprocess
 import tempfile
@@ -680,6 +681,47 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(len(manager.calls), 2)
         self.assertEqual(len(notifications), 1)
         self.assertNotIn("key", repr(manager.calls).lower())
+
+    def test_a_newer_history_rescue_says_to_upgrade(self):
+        # PLAN 41: 0.13.0 met 0.14.0's schema 4 on kp-test and only
+        # asked for a rescue drive. The rescue stays (this release
+        # cannot tell whether the hub is synced), with the real reason
+        # first.
+        hub = self.root / "pass.kdbx"
+        write_kdbx4(hub, b"newer history")
+        hub.chmod(0o600)
+        config = replace(self.config, hub=hub)
+        runtime = Path(self.runtime)
+        notifications = []
+
+        def coordinator():
+            return RescueCoordinator(
+                config,
+                self.runtime,
+                mounts_provider=lambda: [],
+                notifier=lambda message, action: notifications.append(message),
+                environ={},
+            )
+
+        (runtime / "state.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 99,
+                    "generation": 1,
+                    "versions": {},
+                    "copies": {},
+                }
+            )
+        )
+        (runtime / "state.json").chmod(0o600)
+        self.assertTrue(coordinator().update())
+        self.assertIn("written by a newer kp-sync", notifications[-1])
+        self.assertIn("upgrade kp-sync on this machine", notifications[-1])
+        self.assertIn("rescue copy", notifications[-1])
+        (runtime / "state.json").write_text("{damaged")
+        self.assertTrue(coordinator().update())
+        self.assertIn("is not synced to another copy", notifications[-1])
+        self.assertNotIn("newer", notifications[-1])
 
     def test_rescue_desktop_action_saves_to_newly_inserted_pendrive(self):
         hub = self.root / "pass.kdbx"
