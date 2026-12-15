@@ -641,16 +641,15 @@ join this list as one line and wait their turn. Added 2026-12-15
     rclone configuration comes from the key drive, `status` with the
     drive unplugged shows no copies and "no known version" (alpha,
     2026-12-14), which looks like lost history. It should say the cloud
-    credentials are unavailable until the drive is plugged in. Not
-    approved. Small.
+    credentials are unavailable until the drive is plugged in. Small.
 43. **Test that every command is in `kp-sync(1)`.** Done 2026-12-15
     (`tests/test_man_pages.py`: commands in kp-sync(1); every
     `[table]`, endpoint and relay setting defined in bold in
     kp-sync-config(5)). Approved 2026-12-15 (owner). The
     0.14.0 documentation pass found `retire-copy` missing from the man
     page; a test comparing the CLI's commands (and relay settings, as
-    in the configuration page) with the man pages would catch it. Not
-    approved. Small.
+    in the configuration page) with the man pages would catch it.
+    Small.
 
 ## Deferred and supervised work
 
