@@ -420,7 +420,12 @@ used KeePassXC's icon and needed the profile edited into `Exec`).
   sync" for the default profile), `Icon=kp-sync`, `Exec` the resolved
   executable with `--profile P` (or `--config PATH`) `gui`; and,
   optionally, an autostart entry `~/.config/autostart/
-  kp-sync-gui-PROFILE.desktop` whose `Exec` adds `--tray`. Several
+  kp-sync-gui-PROFILE.desktop` whose `Exec` adds `--tray`. With
+  `--config PATH` the entries carry the file's absolute path and are
+  named with the tag of that configuration's units (its name and a
+  hash of its resolved path) instead of `PROFILE`, so a profile or another file of that name never
+  shares them; an entry marked for another configuration is left
+  alone and reported as such. Several
   profiles ticked start one tray each, as each profile already has its
   own window instance; no shared switcher.
 - **`kp-sync gui --tray`** starts in the tray without showing the window

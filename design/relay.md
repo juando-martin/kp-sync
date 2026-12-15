@@ -170,7 +170,8 @@ by this.
   `kp-sync-relays-PROFILE.desktop` (`kp-sync-relays.desktop` for the
   default profile; `Hidden`/`NoDisplay` kept off so desktop settings
   can switch it off), and runs `kp-sync [--profile P | --config PATH]
-  relay autostart`. It is separate from PLAN 38's window entry, so
+  relay autostart`. Naming and marking follow the window's entries
+  ("Desktop entries and icon" in the GUI chapter). It is separate from PLAN 38's window entry, so
   either can exist alone.
 - **`kp-sync relay autostart`** starts, through the same path as
   `service start relay NAME`, each relay with `autostart = true` whose

@@ -15,6 +15,7 @@ from kp_sync import desktop_entries as entries
 from kp_sync.config import ConfigError, load_config
 from kp_sync.integration import InstallError, InstallPaths
 from kp_sync.relay import commands
+from kp_sync.services import service_unit
 
 PROFILE = """\
 key_file = false
@@ -136,12 +137,18 @@ class EntryTest(Base):
             "did not write",
             entries.relay_entry_problem(self.config(), self.paths),
         )
-        # Another profile's entry is not this one's either.
+        # Another profile's entry is not this one's either, and is
+        # named as such.
         path.write_text("[Desktop Entry]\nX-kp-sync-Profile=other\n")
-        with self.assertRaises(InstallError):
+        with self.assertRaisesRegex(
+            InstallError, r"another kp-sync configuration \(other\)"
+        ):
             entries.sync_relay_entry(
                 self.config(), executable=self.executable, paths=self.paths
             )
+        self.assertEqual(
+            path.read_text(), "[Desktop Entry]\nX-kp-sync-Profile=other\n"
+        )
 
     def test_default_and_config_file_selection(self):
         default = self.home / ".config" / "kp-sync" / "config.toml"
@@ -161,10 +168,50 @@ class EntryTest(Base):
                 entries.selector(config), ["--config", str(other)]
             )
             self.assertEqual(entries.profile_key(config), str(other))
-            self.assertEqual(
-                entries.relay_entry_path(config, self.paths).name,
-                "kp-sync-relays-other.desktop",
+            name = entries.relay_entry_path(config, self.paths).name
+            self.assertRegex(
+                name, r"\Akp-sync-relays-other-[0-9a-f]{8}\.desktop\Z"
             )
+            # Tagged like the configuration's units.
+            self.assertEqual(
+                service_unit(config, "relay", "office"),
+                "kp-sync-relay-"
+                + name[len("kp-sync-relays-") : -len(".desktop")]
+                + "-office.service",
+            )
+            # Neither the profile "other" nor another other.toml shares
+            # the entry.
+            self.assertNotEqual(name, "kp-sync-relays-other.desktop")
+            (self.root / "elsewhere").mkdir()
+            twin = self.root / "elsewhere" / "other.toml"
+            twin.write_text(PROFILE)
+            self.assertNotEqual(
+                name,
+                entries.relay_entry_path(
+                    load_config(twin, home=self.home), self.paths
+                ).name,
+            )
+            # A relative path is written as an absolute one: the entry
+            # runs from the home directory.
+            cwd = os.getcwd()
+            os.chdir(self.root)
+            try:
+                relative = load_config(Path("other.toml"), home=self.home)
+                self.assertEqual(
+                    entries.selector(relative), ["--config", str(other)]
+                )
+                self.assertEqual(entries.profile_key(relative), str(other))
+                self.assertEqual(
+                    entries.relay_entry_path(relative, self.paths).name, name
+                )
+                os.chdir(self.home)
+                config = load_config(
+                    Path(".config/kp-sync/config.toml"), home=self.home
+                )
+                self.assertEqual(entries.selector(config), [])
+                self.assertEqual(entries.profile_key(config), "default")
+            finally:
+                os.chdir(cwd)
         with self.assertRaisesRegex(InstallError, "Exec"):
             entries.render_relay_entry(
                 self.config(), "/path with space/kp-sync"

@@ -25,6 +25,7 @@ from kp_sync.integration import (
     _safe_write,
     default_install_paths,
 )
+from kp_sync.services import _profile_part
 
 #: The key marking an entry as kp-sync's, valued with its profile.
 MARK = "X-kp-sync-Profile"
@@ -36,13 +37,19 @@ def profile_key(config) -> str:
     if config.profile:
         return config.profile
     if config.source is not None and not _is_default_source(config):
-        return str(config.source)
+        return _source(config)
     return "default"
+
+
+def _source(config) -> str:
+    """The configuration file as an absolute path: an entry runs from
+    the home directory, not from where it was installed."""
+    return str(Path(config.source).absolute())
 
 
 def _is_default_source(config) -> bool:
     default = Path.home() / ".config" / "kp-sync" / "config.toml"
-    return Path(config.source) == default
+    return Path(_source(config)) == default
 
 
 def selector(config) -> list[str]:
@@ -50,7 +57,7 @@ def selector(config) -> list[str]:
     if config.profile:
         return ["--profile", config.profile]
     if config.source is not None and not _is_default_source(config):
-        return ["--config", str(config.source)]
+        return ["--config", _source(config)]
     return []
 
 
@@ -58,8 +65,10 @@ def _suffix(config) -> str:
     if config.profile:
         return f"-{config.profile}"
     if config.source is not None and not _is_default_source(config):
-        # One entry per configuration file, named by its stem.
-        return f"-{Path(config.source).stem}"
+        # One entry per configuration file, tagged like its units (its
+        # stem and a hash of its path), so that neither a profile of
+        # that name nor another file with that stem shares the entry.
+        return f"-{_profile_part(config)}"
     return ""
 
 
@@ -140,11 +149,17 @@ def _ours(path: Path, config) -> bool | None:
     if not os.path.lexists(path):
         return None
     contents = _read_regular_file(path)
-    if f"\n{MARK}={profile_key(config)}\n" not in f"\n{contents}":
-        raise InstallError(
-            f"refusing a desktop entry kp-sync did not write: {path}"
-        )
-    return True
+    if f"\n{MARK}={profile_key(config)}\n" in f"\n{contents}":
+        return True
+    for line in contents.splitlines():
+        if line.startswith(f"{MARK}="):
+            raise InstallError(
+                f"{path} belongs to another kp-sync configuration "
+                f"({line[len(MARK) + 1:]}); leaving it alone"
+            )
+    raise InstallError(
+        f"refusing a desktop entry kp-sync did not write: {path}"
+    )
 
 
 def sync_relay_entry(
