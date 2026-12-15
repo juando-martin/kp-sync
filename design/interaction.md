@@ -212,6 +212,14 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
   (since 0.5.1; before, they were only logged). A waiting terminal
   client prints them instead; a notice repeated by a question that
   follows (browser lookup messages) is only logged.
+  A daemon sync's question window still unanswered after a minute
+  (`Controller.WAIT_NOTICE`) is notified once ("a synchronization waits
+  for the database password in a window on this desktop"), and `status`
+  and the `sync` events report `waiting` until it is answered, which
+  the tray shows as a decision waiting (PLAN 37). A sync nobody started
+  at the laptop (a relay upload, a session's save) would otherwise wait
+  unseen; one answered within the minute notifies nothing. It follows
+  `[ui] notify` like the other notices.
   With `[ui] progress = true`, desktop (`auto`/`gui`) user-requested and
   event-triggered syncs show a
   non-cancelling pulsating waiting dialog after two seconds; fast syncs

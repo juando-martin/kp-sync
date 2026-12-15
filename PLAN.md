@@ -553,17 +553,16 @@ join this list as one line and wait their turn. Added 2026-12-15
     About kp-sync, About Qt). Proposed 2026-12-11 (owner): the window gets a
     Help menu with at least an About entry; owner asked for 33-36
     together. Small.
-37. **Say when a sync waits for the owner.** Proposed 2026-12-15
-    (owner), from alpha's first relay save: the database was saved from
-    Windows, then the laptop's sync waited minutes on a password dialog
-    nobody saw (no password cached on that machine). When a sync started
-    without anyone at the laptop (a relay upload, a session's save, a
-    poll) needs an answer, also send a desktop notification ("a save
-    from Windows waits for the database password") and show the tray's
-    decision-waiting state; the window's activity page lists it. To
-    decide: an urgent notification or a normal one, whether to repeat
-    it, and whether the relay's journal and `relay status` say so too.
-    Small.
+37. **Say when a sync waits for the owner.** Done 2026-12-15
+    (`Controller._answer_wait`; interaction chapter, "Notifications and
+    progress"). From alpha's first relay save (owner, 2026-12-15): the
+    laptop's sync waited minutes on a password window nobody saw. A
+    daemon sync's question still open after a minute is notified once
+    (a normal notification, logged INFO in the daemon's journal), and
+    `status` and the `sync` events report `waiting`, shown by the tray as
+    a decision waiting and listed by the activity page. It applies to
+    every daemon question, not only relay syncs: a question answered
+    within the minute notifies nothing. Small.
 38. **A desktop entry for the window, with kp-sync's own icon.**
     Proposed 2026-12-15 (owner), reopening G6.1's "stays manual"
     (2026-12-07). Today `examples/kp-sync-gui.desktop` is copied by hand,

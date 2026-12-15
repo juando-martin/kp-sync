@@ -68,10 +68,11 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
 - A thread follows the daemon's events (`Client.subscribe`, only while
   the lock shows a daemon, for the same reason; tried again every five seconds while none runs, and
   after a stream ends or breaks). The Activity page lists their changes
-  (sync started and finished or failed, leases started and ended,
-  decision count), kept in memory only and bounded. The tray icon shows
-  `gui/model.py`'s `tray_state`: syncing, failed (or an unreadable
-  status), decision waiting, unsynchronized hub, cloud unreachable at
+  (sync started, waiting for an answer, finished or failed, leases
+  started and ended, decision count), kept in memory only and bounded. The tray icon shows
+  `gui/model.py`'s `tray_state`: a question waiting (a sync's window
+  unanswered for a minute, PLAN 37, shown as decision waiting), syncing,
+  failed (or an unreadable status), decision waiting, unsynchronized hub, cloud unreachable at
   the last run, synchronized, in that order. The icon (tray and
   window) is KeePassXC's installed one, Qt's drive icon without it,
   with a round badge in its lower right holding two arrows that point

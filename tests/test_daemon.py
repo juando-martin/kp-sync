@@ -84,6 +84,84 @@ class DaemonTest(unittest.TestCase):
         self.addCleanup(lambda: controller.requests.shutdown(wait=True))
         return controller
 
+    def test_an_unanswered_question_is_notified_once_and_shown(self):
+        # PLAN 37 (alpha, 2026-12-14): a relay save's sync waited
+        # minutes behind a password window nobody saw.
+        from kp_sync.daemon.server import UnlockedUI
+
+        controller = self.controller()
+        timers = []
+
+        class Timer:
+            def __init__(self, delay, function):
+                self.delay, self.function = delay, function
+                self.cancelled = False
+                timers.append(self)
+
+            def start(self):
+                pass
+
+            def cancel(self):
+                self.cancelled = True
+
+        controller.timer = Timer
+        seen = []
+
+        class Backend:
+            def password(self, prompt, slot=None):
+                # A minute passes with the window open.
+                timers[-1].function()
+                seen.append(
+                    (
+                        controller.status()["waiting"],
+                        controller.event_state()["sync"]["waiting"],
+                    )
+                )
+                return "answer"
+
+            def confirm(self, prompt, *, default=False):
+                return True
+
+            def notify(self, message):
+                seen.append(("notice", message))
+
+        gate = threading.Lock()
+        gate.acquire()  # held by the sync, released while asking
+        ui = UnlockedUI(
+            Backend(),
+            gate,
+            notifier=lambda message: None,
+            waiting=controller._answer_wait,
+        )
+        with patch("kp_sync.daemon.apps.notify_user") as notify:
+            self.assertEqual(ui.password("Password"), "answer")
+            self.assertEqual(seen, [(True, True)])
+            self.assertEqual(timers[0].delay, controller.WAIT_NOTICE)
+            self.assertTrue(timers[0].cancelled)
+            self.assertFalse(controller.status()["waiting"])
+            notify.assert_called_once()
+            self.assertIn("the database password", notify.call_args[0][0])
+            # Answered within the minute: no notice at all.
+            self.assertTrue(ui.confirm("Continue?"))
+            notify.assert_called_once()
+            self.assertTrue(timers[1].cancelled)
+            # A timer firing after the answer changes nothing.
+            timers[1].function()
+            notify.assert_called_once()
+            self.assertFalse(controller.event_state()["sync"]["waiting"])
+            ui.notify("a notice")  # through the notifier: no timer
+            self.assertEqual(len(timers), 2)
+            # Without a notifier the backend shows it: still no timer.
+            UnlockedUI(
+                Backend(), gate, waiting=controller._answer_wait
+            ).notify("plain")
+            self.assertEqual(seen[-1], ("notice", "plain"))
+            self.assertEqual(len(timers), 2)
+        # Every daemon sync's desktop UI is tracked.
+        with patch("kp_sync.daemon.server.create_ui", return_value=Backend()):
+            built = controller._ui({"ui": "gui"}, None)
+        self.assertEqual(built.waiting, controller._answer_wait)
+
     def server(self, controller):
         server = Server(self.config, controller=controller)
         ready = threading.Event()

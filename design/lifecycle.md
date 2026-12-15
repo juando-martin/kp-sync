@@ -34,7 +34,8 @@ command is a short client that sends it a request over a Unix socket.
   `{"type": "event", "event": KIND, ...}` lines on the same connection:
   first the current state, then each change, checked every half second.
   Kinds: `sync` (`syncing`, while a sync is queued, holds or waits for
-  the sync slot; `runs` started; `last`: `run`, `action` or `failed`,
+  the sync slot; `waiting`, while one of its questions has been open
+  longer than a minute; `runs` started; `last`: `run`, `action` or `failed`,
   `dry_run`), `leases` (`leases`: `name` and `kind` of each) and
   `decisions` (`count` of pending decisions, `null` while the file is
   invalid). Events carry no database content, paths, decision details
@@ -46,7 +47,7 @@ command is a short client that sends it a request over a Unix socket.
   daemon that predates it answers "unknown daemon request".
   `daemon.client.Client.subscribe` returns the client side, an iterable
   `Subscription` whose `close` (from any thread) ends it. `status`
-  also carries `syncing`, and accepts `"refresh": true` (the daemon
+  also carries `syncing` and `waiting`, and accepts `"refresh": true` (the daemon
   looks for applications before answering, for `upgrade`; an older
   daemon answers "unknown request field"). A failed discovery is logged
   and the leases of the last poll are reported; a stopping daemon does

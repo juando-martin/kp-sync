@@ -210,6 +210,10 @@ def tray_state(snapshot: Snapshot, sync: dict[str, Any] | None = None) -> str:
         ``OFFLINE`` or ``SYNCED``.
     """
     status = snapshot.status
+    # A sync whose question nobody answered is a decision waiting, not
+    # a sync still running (PLAN 37).
+    if (sync or {}).get("waiting") or status.get("waiting"):
+        return DECISION
     if (sync or {}).get("syncing") or status.get("syncing"):
         return SYNCING
     last = (sync or {}).get("last") or {}
@@ -337,6 +341,11 @@ def describe_event(
     if kind == "sync":
         if event.get("syncing") and not previous.get("syncing"):
             lines.append("Synchronization started")
+        if event.get("waiting") and not previous.get("waiting"):
+            lines.append(
+                "Synchronization waits for an answer in a window on this "
+                "desktop"
+            )
         last = event.get("last") or {}
         if last and last != previous.get("last"):
             note = " (dry run)" if last.get("dry_run") else ""

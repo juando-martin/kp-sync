@@ -325,7 +325,15 @@ class _TakingTurns(UI):
 class UnlockedUI(UI):
     """Call a local UI backend without holding the sync gate."""
 
-    def __init__(self, backend, gate, progress=None, notifier=None, turn=None):
+    def __init__(
+        self,
+        backend,
+        gate,
+        progress=None,
+        notifier=None,
+        turn=None,
+        waiting=None,
+    ):
         """Wrap a backend and pause progress while asking.
 
         ``notifier`` (the daemon's log-and-desktop notification) takes
@@ -333,13 +341,16 @@ class UnlockedUI(UI):
         and nobody watches the daemon's log. ``turn`` (the daemon's
         ``QuestionTurn``) keeps its runs to one window at a time; only
         the "review now?" opener and the password are answered once
-        for runs waiting at the same question.
+        for runs waiting at the same question. ``waiting`` (the
+        daemon's ``_answer_wait``) wraps each question, so one left
+        unanswered is notified and shown (PLAN 37).
         """
         self.backend = backend
         self.gate = gate
         self.progress = progress
         self.notifier = notifier
         self.turn = turn
+        self.waiting = waiting
 
     def _call(self, method, *args, **kwargs):
         if self.progress is not None:
@@ -348,6 +359,12 @@ class UnlockedUI(UI):
         return self._unlocked_call(method, *args, **kwargs)
 
     def _unlocked_call(self, method, *args, **kwargs):
+        if self.waiting is not None and method != "notify":
+            with self.waiting(method):
+                return self._unlocked_question(method, *args, **kwargs)
+        return self._unlocked_question(method, *args, **kwargs)
+
+    def _unlocked_question(self, method, *args, **kwargs):
         self.gate.release()
         try:
 
@@ -453,6 +470,10 @@ class Controller:
         self.guard = threading.RLock()
         self.sync_gate = threading.Lock()
         self.question_turn = QuestionTurn()
+        # Questions open longer than WAIT_NOTICE (PLAN 37); the timer
+        # is replaced in tests.
+        self.unanswered = 0
+        self.timer = threading.Timer
         self.lifecycle_gate = threading.RLock()
         self.app_gate = threading.RLock()
         # Discoveries are numbered: an older one never replaces the
@@ -665,6 +686,7 @@ class Controller:
             progress,
             notifier=self._notify,
             turn=self.question_turn,
+            waiting=self._answer_wait,
         )
 
     def sync(self, request=None, connection=None, *, queued=None):
@@ -920,6 +942,7 @@ class Controller:
         result["rescue_needed"] = self.rescue_needed
         with self.guard:
             result["syncing"] = self._syncing()
+            result["waiting"] = self.unanswered > 0
         return result
 
     def _syncing(self):
@@ -944,6 +967,7 @@ class Controller:
         with self.guard:
             sync = {
                 "syncing": self._syncing(),
+                "waiting": self.unanswered > 0,
                 "runs": self.sync_runs,
                 "last": dict(self.last_sync) if self.last_sync else None,
             }
@@ -1084,6 +1108,55 @@ class Controller:
             "copy."
         )
         cloud_contact.record_warning(self.directory)
+
+    #: Seconds a sync's question may stay open before it is notified:
+    #: long enough not to notify someone answering at the laptop.
+    WAIT_NOTICE = 60
+
+    @contextlib.contextmanager
+    def _answer_wait(self, method):
+        """Around one sync question: if it is still open after
+        ``WAIT_NOTICE`` seconds, notify once and report ``waiting``
+        (status, events, the tray) until it is answered. A run nobody
+        started at the laptop (a relay upload, a session's save) would
+        otherwise wait unseen behind its window."""
+        fired = threading.Event()
+        lock = threading.Lock()
+        done = [False]
+
+        def still_open():
+            with lock:
+                if done[0]:
+                    return
+                fired.set()
+                with self.guard:
+                    self.unanswered += 1
+            what = (
+                "the database password"
+                if method == "password"
+                else "your answer"
+            )
+            profile = (
+                f" ({self.config.profile})" if self.config.profile else ""
+            )
+            self._notify(
+                f"KeePass sync{profile}: a synchronization waits for {what} "
+                "in a window on this desktop; changes, such as a save from "
+                "another machine, stay unsynchronized until it is answered"
+            )
+
+        timer = self.timer(self.WAIT_NOTICE, still_open)
+        timer.daemon = True
+        timer.start()
+        try:
+            yield
+        finally:
+            timer.cancel()
+            with lock:
+                done[0] = True
+                if fired.is_set():
+                    with self.guard:
+                        self.unanswered -= 1
 
     def _notify(self, message):
         info(message)

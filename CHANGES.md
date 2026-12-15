@@ -3,6 +3,15 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Added
+
+- A synchronization whose question window stays unanswered for a
+  minute (the database password after a save from Windows, say) sends
+  a desktop notification, and the tray shows a decision waiting until
+  it is answered.
+
 ## 0.14.0 (2026-12-12)
 
 ### Added

@@ -105,6 +105,9 @@ class ModelTest(unittest.TestCase):
             "decisions": {"x": {"reason": "review"}},
         }
         cases = [
+            # An unanswered question outranks the sync it holds up.
+            ({"syncing": True, "waiting": True}, None, None, model.DECISION),
+            ({"syncing": True}, {"waiting": True}, None, model.DECISION),
             ({"syncing": True, **decision}, None, None, model.SYNCING),
             ({}, {"syncing": True}, None, model.SYNCING),
             (decision, {"last": {"failed": True}}, None, model.ERROR),
@@ -193,6 +196,15 @@ class EventTextTest(unittest.TestCase):
             self.lines(done, failed), ["Synchronization failed (dry run)"]
         )
         self.assertEqual(self.lines(done, done), [])
+        waiting = {**running, "waiting": True}
+        self.assertEqual(
+            self.lines(running, waiting),
+            [
+                "Synchronization waits for an answer in a window on this "
+                "desktop"
+            ],
+        )
+        self.assertEqual(self.lines(waiting, waiting), [])
 
     def test_lease_lines_name_kind_and_name(self):
         before = {
