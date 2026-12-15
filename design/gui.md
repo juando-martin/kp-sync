@@ -52,9 +52,7 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
   the dividers between a page's panes, whether to keep running in the
   tray; per profile) go to
   `$XDG_CONFIG_HOME/kp-sync/gui.ini`, never anything secret. Its menu
-  entry is a template, `examples/kp-sync-gui.desktop`, that the user
-  copies with the profile filled in; kp-sync installs no entry for it
-  (and tests never install one).
+  and autostart entries are below ("Desktop entries and icon").
 - Pages read `gui/model.py`'s snapshot, in a thread, one reading at a
   time: the running daemon's `status` answer, or the cached status
   `kp-sync status` reads without a daemon. A daemon runs when it holds
@@ -401,6 +399,45 @@ rewritten here (the Relays page edits `[relays]` and `[access] db_path`;
 the SSH sessions page, `[ssh_sessions]`). Writes contact no endpoint. Each completed change uses the
 same idle-daemon rule: Restart now is offered with Later as the default,
 and a busy or stopped daemon reads it at its next start.
+
+## Desktop entries and icon (PLAN 38)
+
+Replaces G6.1's manual copy of `examples/kp-sync-gui.desktop` (which
+used KeePassXC's icon and needed the profile edited into `Exec`).
+
+- **Icon**: kp-sync's own SVG, shipped in the package
+  (`kp_sync/gui/icons/kp-sync.svg`: a vault/padlock with two circling
+  arrows, original artwork, GPL like the rest) and installed as
+  `~/.local/share/icons/hicolor/scalable/apps/kp-sync.svg` with the
+  first entry (removed with the last). The window and the tray paint
+  their state badge on it instead of on KeePassXC's icon, so they no
+  longer depend on KeePassXC's icon files.
+- **Entries are per user and per profile**, never global: there is no
+  default-profile setting. A menu entry
+  `~/.local/share/applications/kp-sync-gui-PROFILE.desktop` (default
+  profile: `kp-sync-gui.desktop`) named "KeePass sync (PROFILE)" ("KeePass
+  sync" for the default profile), `Icon=kp-sync`, `Exec` the resolved
+  executable with `--profile P` (or `--config PATH`) `gui`; and,
+  optionally, an autostart entry `~/.config/autostart/
+  kp-sync-gui-PROFILE.desktop` whose `Exec` adds `--tray`. Several
+  profiles ticked start one tray each, as each profile already has its
+  own window instance; no shared switcher.
+- **`kp-sync gui --tray`** starts in the tray without showing the window
+  (a second start still shows the running one). Without a system tray
+  it shows the window, as a hidden window could not be reached.
+- **Written by** `kp-sync service install gui [--autostart]` and removed
+  by `service uninstall gui [--autostart-only]`, and from the window:
+  the Profile menu's checkable **Show in the applications menu** and
+  **Start with the desktop session** (the latter implies the former's
+  icon, not its entry). Files are written atomically (0644), only
+  kp-sync's own names, never over a file that is not one of them (a
+  `X-kp-sync-Profile` key marks ours). `post-install` refreshes the
+  `Exec` of entries that exist, as it does the units; `doctor` reports
+  `gui:entry` when an entry's executable is missing. `--desktop`'s
+  KeePassXC entries and the shared unit templates are untouched; tests
+  write only under a temporary `HOME`.
+- PLAN 39's relay autostart entry (relay chapter, "Starting at login")
+  is a separate file, so the tray and the relays are chosen apart.
 
 ## Profiles
 

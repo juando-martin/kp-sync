@@ -76,6 +76,8 @@ mistake. Keys:
   "Migration from kp-access").
 - `[relays.NAME]`: a relay to a Windows KeePass through an intermediary
   ([relay chapter](relay.md)). `host` (ssh destination, required),
+  `autostart` (default false: start it when the desktop session starts,
+  relay chapter "Starting at login"),
   `remote_python` (default `python3`), `listen_address` (default
   `0.0.0.0`), `https_port` (default 8443), `http_port` (default 0 = off;
   no credentials over it), `allowed_hosts` (required: `*`, addresses,

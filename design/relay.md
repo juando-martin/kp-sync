@@ -154,6 +154,48 @@ infinite, which would let a hung END block logout) and `After=` the
 profile's daemon unit, so systemd stops the relay first and END can still
 reach the daemon.
 
+### Starting at login (PLAN 39)
+
+A relay is a transient unit, so it is gone after a logout or reboot
+(without lingering, the user manager stops it with the session, as
+before). `autostart = true` in `[relays.NAME]` (default false; a
+checkbox in the Relays page's form) asks for it to be started again
+when the user's desktop session starts; other relays are never started
+by this.
+
+- **Hook: an XDG autostart entry**, not a unit `WantedBy=
+  graphical-session.target`: several desktops (Cinnamon among them)
+  never activate that target, while every XDG desktop runs
+  `~/.config/autostart`. The entry is per user and per profile,
+  `kp-sync-relays-PROFILE.desktop` (`kp-sync-relays.desktop` for the
+  default profile; `Hidden`/`NoDisplay` kept off so desktop settings
+  can switch it off), and runs `kp-sync [--profile P | --config PATH]
+  relay autostart`. It is separate from PLAN 38's window entry, so
+  either can exist alone.
+- **`kp-sync relay autostart`** starts, through the same path as
+  `service start relay NAME`, each relay with `autostart = true` whose
+  unit is not active (a second login session, or a lingering manager
+  that kept it, starts nothing twice), logs each start or refusal
+  (`INFO:`/`ERROR:` to the journal through the session's stderr), and
+  exits 0 unless a start failed. Without such relays it does nothing.
+- **The entry follows the profile**: written (atomically, 0644, the
+  executable resolved as for units) while at least one relay has
+  `autostart = true`, removed when none has. The Relays page does both
+  when it saves or removes a relay; `kp-sync service install relays`
+  does the same for a hand-edited profile; `doctor` reports
+  `relay:autostart` when the entry and the profile disagree, with that
+  command as the fix. `service uninstall` of the profile removes it;
+  `--desktop`'s KeePassXC entries are never touched.
+- **When ssh cannot connect at that moment** (no network yet, an agent
+  whose key is still locked: ssh runs with `BatchMode=yes`, so it fails
+  rather than asks), the channel retries as it always does (5 s to
+  60 s backoff). If a relay has not connected within 5 minutes of
+  starting, or of losing its connection, it shows one desktop
+  notification (the relay's notice, as for an interrupted save: never a
+  dialog) with the host and ssh's last error line, and logs it; it
+  goes on retrying, and notifies again only after it has connected
+  once more. This applies to every relay, not only autostarted ones.
+
 Two behaviours of the access core, kept from kp-access's owner:
 - The access lease lasts `access_lease_ttl` from the last operation. An
   idle relay outlives it; the next GET takes a new lease and pre-syncs
