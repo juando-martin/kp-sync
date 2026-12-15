@@ -33,6 +33,13 @@ hold the details; design decisions live in the `design/` chapters.
   cloud's rclone configuration is missing because the key drive that
   provides it is unplugged.
 
+### Fixed
+
+- A relay whose intermediary cannot be reached logs ssh's reason
+  ("Connection timed out", say) within about 20 seconds; before, its
+  start-up wait ended ssh first and the log only guessed at the cause.
+
+
 ## 0.14.0 (2026-12-12)
 
 ### Added

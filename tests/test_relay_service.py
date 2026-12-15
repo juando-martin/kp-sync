@@ -572,6 +572,11 @@ class ServeTest(ServeBase):
             "ExitOnForwardFailure=yes",
         ):
             self.assertIn(option, argv)
+        # ssh gives up (and says why) before the bootstrap kills it.
+        timeout = next(o for o in argv if o.startswith("ConnectTimeout="))
+        self.assertLess(
+            int(timeout.split("=")[1]), relay_channel.BOOTSTRAP_TIMEOUT
+        )
         self.assertEqual(argv[argv.index("--") + 1], "intermediary")
         self.assertEqual(self.client.operations(), ["BEGIN"])
         status, data = self.https("GET")

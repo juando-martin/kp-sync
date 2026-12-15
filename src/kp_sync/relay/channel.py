@@ -25,6 +25,10 @@ HEARTBEAT_TIMEOUT = 35
 MAX_CONNECTIONS = 16
 LISTEN_TIMEOUT = 15
 BOOTSTRAP_TIMEOUT = 30
+#: ssh's own connection timeout, below ``BOOTSTRAP_TIMEOUT``: an
+#: unreachable host then gets ssh's reason on stderr (for the log and
+#: the unreachable notice) instead of a silent kill.
+CONNECT_TIMEOUT = 20
 KEY_TIMEOUT = 10
 BYE_TIMEOUT = 10
 BACKOFF = (5, 10, 20, 40, 60)
@@ -58,6 +62,8 @@ def ssh_argv(prefix, host, remote_socket, local_socket, python):
         "-T",
         "-o",
         "BatchMode=yes",
+        "-o",
+        f"ConnectTimeout={CONNECT_TIMEOUT}",
         "-o",
         "ExitOnForwardFailure=yes",
         "-o",
