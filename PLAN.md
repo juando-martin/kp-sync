@@ -591,15 +591,15 @@ join this list as one line and wait their turn. Added 2026-12-15
     they are. Medium. Design written 2026-12-15 (GUI chapter, "Desktop
     entries and icon": own SVG icon, per-profile menu and autostart
     entries, `gui --tray`, `service install gui [--autostart]`, Profile
-    menu checkboxes, one tray per ticked profile). Awaiting the owner's
-    review before implementation.
+    menu checkboxes, one tray per ticked profile). Owner approved the design
+    2026-12-15.
 39. **Start a relay at login when its profile says so.** Approved
     2026-12-15 (owner): an option, off by default. Design written
     2026-12-15 (relay chapter, "Starting at login"): an XDG autostart
     entry per profile running `relay autostart`, kept in step with the
     profile by the Relays page, `service install relays` and `doctor`;
     a one-time notification when a relay cannot connect for 5 minutes.
-    Awaiting the owner's review before implementation. A relay is a
+    Owner approved the design 2026-12-15. A relay is a
     transient unit, so after a logout or reboot Windows cannot open the
     database until someone runs `service start relay NAME` (alpha,
     2026-12-14). New `autostart = false` in `[relays.NAME]` (a checkbox
