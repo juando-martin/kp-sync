@@ -490,6 +490,19 @@ class WindowTest(QtCase):
         self.assertEqual(status_page.fields["version"].text(), "a" * 12)
         self.assertEqual(status_page.fields["daemon"].text(), "running")
         self.assertFalse(status_page.fields["error"].isVisible())
+        self.assertTrue(status_page.fields["notes"].isHidden())
+        # PLAN 42: why a status shows less than expected.
+        status_page.show_snapshot(
+            model.Snapshot(
+                status(notes=["nothing is cached", "endpoint cloud: no"]),
+                True,
+            )
+        )
+        self.assertFalse(status_page.fields["notes"].isHidden())
+        self.assertEqual(
+            status_page.fields["notes"].text(),
+            "Nothing is cached.\nEndpoint cloud: no.",
+        )
         self.assertEqual(copies.table.rowCount(), 4)
         self.assertEqual(
             [row[:2] for row in self.texts(machines.table)],

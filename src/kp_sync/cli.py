@@ -1510,6 +1510,8 @@ def _print_status(result, *, long=False, versions=()):
         f"{display(result.get('current')) or 'no known version'}"
     )
     print("Cached history only; endpoints were not probed.")
+    for note in result.get("notes") or ():
+        print(f"Note: {note}.")
     newer = result.get("newer_history")
     if isinstance(newer, dict) and newer.get("message"):
         print(

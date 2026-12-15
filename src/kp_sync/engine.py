@@ -174,6 +174,9 @@ class SyncResult:
     # The last run met a history from a newer kp-sync (status only;
     # PLAN 41): its schema_version, at and message.
     newer_history: dict[str, object] | None = None
+    # Why the cached status shows less than expected (status only;
+    # PLAN 42): an empty cache, a cloud without its credentials.
+    notes: tuple[str, ...] = ()
 
     @property
     def consistent(self) -> bool:
@@ -551,6 +554,34 @@ class SyncEngine:
             restore=RestoreSelection(source_kind, source_value, mode),
         )
 
+    def _status_notes(self, state: HistoryState) -> tuple[str, ...]:
+        """Why ``status`` shows less than expected, without contacting
+        anything (PLAN 42): a machine whose history was cleared looks
+        as if it had lost it."""
+        from kp_sync.rclone_credentials import credentials_for
+
+        notes = []
+        if (
+            not state.versions
+            and not self.config.hub_persistent
+            and not os.path.lexists(self.config.hub)
+        ):
+            notes.append(
+                "nothing is cached on this machine: its history and "
+                "database copy are kept only while in use and were "
+                "cleared (as when the key drive is removed); the shared "
+                "history is read again at the next synchronization"
+            )
+        for handle in credentials_for(self.config, self.run_directory):
+            if not handle.copy_exists() and not handle.external_present():
+                notes.append(
+                    f"endpoint {handle.name}: its rclone configuration "
+                    f"({handle.external}) is not available, normally "
+                    "because the key drive that provides it is unplugged; "
+                    "that cloud cannot be reached until it is back"
+                )
+        return tuple(notes)
+
     def status(self) -> SyncResult:
         """Read cached last-run status without contacting endpoints."""
         state = HistoryState.load(self.run_directory / "state.json")
@@ -622,6 +653,7 @@ class SyncEngine:
         from kp_sync.state import read_newer_history
 
         return SyncResult(
+            notes=self._status_notes(state),
             newer_history=read_newer_history(self.run_directory),
             current=current,
             action=action,

@@ -347,6 +347,7 @@ class StatusPage(Page):
             ("summary", tr("Summary")),
             ("database", tr("Database")),
             ("cloud", tr("Cloud")),
+            ("notes", tr("Note")),
             ("error", tr("Problem")),
         ):
             value = _plain("")
@@ -397,13 +398,18 @@ class StatusPage(Page):
                 if isinstance(contact, dict)
             )
             or tr("none configured"),
+            "notes": "\n".join(
+                f"{str(note)[:1].upper()}{str(note)[1:]}."
+                for note in status.get("notes") or ()
+            ),
             "error": snapshot.error or model.newer_history_text(status),
         }
         for key, text in values.items():
             self.fields[key].setText(text)
-        problem = self.form.labelForField(self.fields["error"])
-        for widget in (problem, self.fields["error"]):
-            widget.setVisible(bool(values["error"]))
+        for key in ("notes", "error"):
+            label = self.form.labelForField(self.fields[key])
+            for widget in (label, self.fields[key]):
+                widget.setVisible(bool(values[key]))
 
 
 class CopiesPage(Page):

@@ -619,7 +619,9 @@ join this list as one line and wait their turn. Added 2026-12-15
     kp-sync: upgrade this machine" in `status`, the window and the
     journal, and not offer a rescue for that reason. Only future
     releases can say it, so the sooner the better. Small.
-42. **Say why the cloud is missing.** Approved 2026-12-15 (owner). On a machine whose
+42. **Say why the cloud is missing.** Done 2026-12-15 (`status`'s
+    `notes`, the CLI's Note lines and the window's Note field).
+    Approved 2026-12-15 (owner). On a machine whose
     rclone configuration comes from the key drive, `status` with the
     drive unplugged shows no copies and "no known version" (alpha,
     2026-12-14), which looks like lost history. It should say the cloud

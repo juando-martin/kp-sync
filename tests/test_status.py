@@ -90,6 +90,57 @@ class StatusTest(unittest.TestCase):
             _print_status({})
         self.assertNotIn("Problem:", output.getvalue())
 
+    def test_status_says_why_it_shows_nothing(self):
+        # PLAN 42 (alpha, 2026-12-14): with the key drive unplugged the
+        # cache was cleared and the cloud's rclone configuration gone,
+        # and status looked like lost history.
+        from kp_sync.cli import _print_status
+
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            provided = root / "provider" / "rclone.conf"
+            config_path = root / "config.toml"
+            config_path.write_text(
+                f"hub = {json.dumps(str(root / 'hub' / 'pass.kdbx'))}\n"
+                "[[endpoints]]\nname = 'cloud'\ntype = 'rclone'\n"
+                "remote = 'remote:'\n"
+                f"rclone_config = {json.dumps(str(provided))}\n"
+            )
+            config = load_config(
+                config_path,
+                environ={"HOME": name, "XDG_RUNTIME_DIR": name},
+            )
+            run = root / "run"
+            run.mkdir(mode=0o700)
+
+            def notes():
+                return (
+                    SyncEngine(config, (), run_directory=run, ui=NoneUI())
+                    .status()
+                    .notes
+                )
+
+            found = notes()
+            self.assertEqual(len(found), 2)
+            self.assertIn("nothing is cached on this machine", found[0])
+            self.assertIn("endpoint cloud", found[1])
+            self.assertIn("key drive", found[1])
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                _print_status({"notes": list(found)})
+            self.assertIn("Note: nothing is cached", output.getvalue())
+            provided.parent.mkdir()
+            provided.write_text("[remote]\ntype = local\n")
+            # A cached history without the hub: nothing was cleared.
+            state = HistoryState()
+            state.commit("a" * 64, (), "test", ("hub:test",), size=1)
+            state.save(run / "state.json")
+            self.assertEqual(notes(), ())
+            (run / "state.json").unlink()
+            config.hub.parent.mkdir()
+            config.hub.write_bytes(b"hub")
+            self.assertEqual(notes(), ())
+
     def test_status_uses_display_aliases_and_separates_unknown_sessions(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
