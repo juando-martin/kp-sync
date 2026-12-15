@@ -6,4 +6,5 @@ prune docs/_build
 recursive-include examples *
 recursive-include man *
 recursive-include tests *.py *.xml
+recursive-include src/kp_sync/gui/icons *.svg
 global-exclude __pycache__ *.py[cod]

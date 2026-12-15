@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
-"""Login entries for relays (PLAN 39): entry, command and doctor."""
+"""Desktop entries: relays (PLAN 39) and the window (PLAN 38)."""
 
 import contextlib
 import io
@@ -283,7 +283,11 @@ class DoctorTest(Base):
                 keyring_probe=lambda: (True, "test key"),
                 swap_probe=lambda: (True, "no swap"),
             )
-        return [check for check in found if check.name == "relay:autostart"]
+        return [
+            check
+            for check in found
+            if check.name in {"relay:autostart", "gui:entry"}
+        ]
 
     def test_doctor_follows_the_entry(self):
         (check,) = self.checks()
@@ -298,6 +302,255 @@ class DoctorTest(Base):
         self.write("key_file = false\n")
         entries.relay_entry_path(self.config(), self.paths).unlink()
         self.assertEqual(self.checks(), [])
+
+
+class GuiEntryTest(Base):
+    def test_menu_and_login_entries_with_the_icon(self):
+        menu = self.paths.applications_dir / "kp-sync-gui-test.desktop"
+        login = self.paths.autostart_dir / "kp-sync-gui-test.desktop"
+        icon = entries.icon_path(self.paths)
+        self.assertEqual(
+            icon,
+            self.home / ".local/share/icons/hicolor/scalable/apps/kp-sync.svg",
+        )
+        self.assertEqual(
+            entries.gui_entries(self.config(), self.paths),
+            {"menu": False, "autostart": False},
+        )
+        entries.install_gui(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        self.assertIn(
+            f"Exec={self.executable} --profile test gui\n", menu.read_text()
+        )
+        self.assertIn("Name=KeePass sync (test)\n", menu.read_text())
+        self.assertIn("Icon=kp-sync\n", menu.read_text())
+        self.assertFalse(login.exists())
+        self.assertEqual(
+            icon.read_text(), entries.ICON_SOURCE.read_text(encoding="utf-8")
+        )
+        entries.install_gui(
+            self.config(),
+            executable=self.executable,
+            kinds=("autostart",),
+            paths=self.paths,
+        )
+        self.assertIn(" gui --tray\n", login.read_text())
+        self.assertIn("X-GNOME-Autostart-enabled=true", login.read_text())
+        self.assertEqual(
+            entries.gui_entries(self.config(), self.paths),
+            {"menu": True, "autostart": True},
+        )
+        self.assertIsNone(entries.gui_entry_problem(self.config(), self.paths))
+        # The icon stays while any entry of kp-sync's remains.
+        entries.uninstall_gui(self.config(), kinds=("menu",), paths=self.paths)
+        self.assertFalse(menu.exists())
+        self.assertTrue(icon.exists())
+        self.assertEqual(
+            entries.uninstall_gui(self.config(), paths=self.paths), [login]
+        )
+        self.assertFalse(icon.exists())
+        self.assertEqual(
+            entries.uninstall_gui(self.config(), paths=self.paths), []
+        )
+
+    def test_the_relay_entry_keeps_the_icon(self):
+        icon = entries.icon_path(self.paths)
+        entries.sync_relay_entry(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        self.assertTrue(icon.exists())
+        entries.install_gui(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        entries.uninstall_gui(self.config(), paths=self.paths)
+        self.assertTrue(icon.exists())
+        self.write(PROFILE.replace("autostart = true\n", ""))
+        entries.sync_relay_entry(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        self.assertFalse(icon.exists())
+
+    def test_foreign_files_are_left_alone(self):
+        menu = self.paths.applications_dir / "kp-sync-gui-test.desktop"
+        for directory in (
+            self.home / ".local",
+            menu.parent.parent,
+            menu.parent,
+        ):
+            directory.mkdir(mode=0o755)
+            directory.chmod(0o755)
+        menu.write_text("[Desktop Entry]\nName=mine\n")
+        menu.chmod(0o644)
+        with self.assertRaisesRegex(InstallError, "did not write"):
+            entries.install_gui(
+                self.config(), executable=self.executable, paths=self.paths
+            )
+        with self.assertRaisesRegex(InstallError, "did not write"):
+            entries.uninstall_gui(self.config(), paths=self.paths)
+        self.assertIn(
+            "did not write",
+            entries.gui_entry_problem(self.config(), self.paths),
+        )
+        self.assertEqual(menu.read_text(), "[Desktop Entry]\nName=mine\n")
+        menu.unlink()
+        # Someone else's kp-sync.svg is neither replaced nor removed.
+        icon = entries.icon_path(self.paths)
+        icon.parent.mkdir(parents=True)
+        for directory in icon.parents:
+            if directory == self.home:
+                break
+            directory.chmod(0o755)
+        icon.write_text("<svg/>")
+        icon.chmod(0o644)
+        entries.install_gui(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        entries.uninstall_gui(self.config(), paths=self.paths)
+        self.assertEqual(icon.read_text(), "<svg/>")
+
+    def test_refresh_rewrites_only_existing_entries(self):
+        entries.install_gui(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        entries.sync_relay_entry(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        other = str(self.root / "bin" / "kp-sync-new")
+        entries.icon_path(self.paths).unlink()  # restored with them
+        refreshed = entries.refresh_executable(
+            self.config(), other, self.paths
+        )
+        self.assertEqual(
+            sorted(path.name for path in refreshed),
+            ["kp-sync-gui-test.desktop", "kp-sync-relays-test.desktop"],
+        )
+        for path in refreshed:
+            self.assertIn(f"Exec={other} ", path.read_text())
+        self.assertFalse(
+            (self.paths.autostart_dir / "kp-sync-gui-test.desktop").exists()
+        )
+        self.assertTrue(entries.icon_path(self.paths).exists())
+        self.assertIn(
+            "missing program",
+            entries.gui_entry_problem(self.config(), self.paths),
+        )
+
+    def test_refresh_restores_the_icon_of_the_windows_entry(self):
+        entries.install_gui(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        entries.icon_path(self.paths).unlink()
+        entries.refresh_executable(self.config(), self.executable, self.paths)
+        self.assertTrue(entries.icon_path(self.paths).exists())
+        # Nothing installed: nothing added.
+        entries.uninstall_gui(self.config(), paths=self.paths)
+        self.assertEqual(
+            entries.refresh_executable(
+                self.config(), self.executable, self.paths
+            ),
+            [],
+        )
+        self.assertFalse(entries.icon_path(self.paths).exists())
+
+    def test_service_install_and_uninstall_gui(self):
+        menu = self.paths.applications_dir / "kp-sync-gui-test.desktop"
+        login = self.paths.autostart_dir / "kp-sync-gui-test.desktop"
+        cli = CommandLineTest.main
+        with patch(
+            "kp_sync.desktop_entries.default_install_paths",
+            return_value=self.paths,
+        ):
+            status, output = cli(
+                self, "service", "install", "gui", "--autostart"
+            )
+            self.assertEqual(status, 0, output)
+            self.assertTrue(menu.exists() and login.exists())
+            status, _ = cli(
+                self, "service", "uninstall", "gui", "--autostart-only"
+            )
+            self.assertTrue(menu.exists())
+            self.assertFalse(login.exists())
+            status, output = cli(self, "service", "uninstall", "gui")
+            self.assertIn("removed", output)
+            self.assertFalse(menu.exists())
+            status, output = cli(self, "service", "uninstall", "gui")
+            self.assertIn("no entry", output)
+            status, output = cli(
+                self, "service", "install", "relays", "--autostart"
+            )
+            self.assertEqual(status, 1)
+            self.assertIn("only to gui", output)
+
+
+class GuiDoctorAndRefreshTest(DoctorTest):
+    def test_doctor_checks_the_windows_entries(self):
+        self.write("key_file = false\n")
+        self.assertEqual(self.checks(), [])
+        entries.install_gui(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        (check,) = self.checks()
+        self.assertEqual(check.name, "gui:entry")
+        self.assertTrue(check.ok, check.message)
+        os.unlink(self.executable)
+        (check,) = self.checks()
+        self.assertFalse(check.ok)
+        self.assertIn("service install gui", check.message)
+
+    def test_post_install_refreshes_them(self):
+        from kp_sync import upgrade
+
+        entries.install_gui(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            upgrade._refresh_desktop(self.config(), self.paths, "/new/kp-sync")
+        self.assertIn("refreshed", output.getvalue())
+        menu = self.paths.applications_dir / "kp-sync-gui-test.desktop"
+        self.assertIn(
+            "Exec=/new/kp-sync --profile test gui\n", menu.read_text()
+        )
+        # A foreign file is reported, never fatal to post-install.
+        menu.write_text("[Desktop Entry]\n")
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            upgrade._refresh_desktop(self.config(), self.paths, "/new/kp-sync")
+        self.assertIn("not refreshed", errors.getvalue())
+
+
+class WizardsProviderTest(Base):
+    def test_set_gui_entry_writes_only_its_kind(self):
+        from kp_sync.gui.wizards import Wizards
+
+        try:
+            wizards = Wizards(self.config())
+        except ImportError:
+            self.skipTest("PySide6 is not installed")
+        with (
+            patch(
+                "kp_sync.desktop_entries.default_install_paths",
+                return_value=self.paths,
+            ),
+            patch(
+                "kp_sync.sessions.session.kp_sync_executable",
+                return_value=self.executable,
+            ),
+        ):
+            self.assertIn(
+                "starts in the tray",
+                wizards.set_gui_entry("autostart", True),
+            )
+            self.assertEqual(
+                wizards.gui_entries(), {"menu": False, "autostart": True}
+            )
+            self.assertIn(
+                "no longer", wizards.set_gui_entry("autostart", False)
+            )
+            self.assertEqual(
+                wizards.gui_entries(), {"menu": False, "autostart": False}
+            )
 
 
 if __name__ == "__main__":

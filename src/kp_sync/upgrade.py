@@ -41,6 +41,7 @@ from kp_sync.daemon.client import Client, ClientError
 from kp_sync.daemon.dbus import KEEPASSXC_NAME, DBusError, DBusMonitor
 from kp_sync.daemon.rescue import hub_is_safe_to_remove
 from kp_sync.daemon.systemd import SystemdUser, app_unit_name
+from kp_sync.desktop_entries import refresh_executable
 from kp_sync.engine import SyncEngine
 from kp_sync.integration import (
     InstallError,
@@ -1291,6 +1292,12 @@ def _refresh_desktop(config: Config, paths, command: str) -> None:
         except InstallError as exc:
             # Only a launcher: the units and the daemon matter more.
             error(f"not refreshed: {exc}")
+    try:
+        # The window's and the relays' entries (PLAN 38, 39).
+        for path in refresh_executable(config, command, paths):
+            print(f"refreshed {path}")
+    except InstallError as exc:
+        error(f"not refreshed: {exc}")
 
 
 def _other_profiles(config: Config, unit_dir: Path) -> list[str | None]:

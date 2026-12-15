@@ -3279,6 +3279,35 @@ class Wizards:
             parent,
         )
 
+    def gui_entries(self) -> dict:
+        """Which of this profile's window entries exist (PLAN 38)."""
+        from kp_sync.desktop_entries import gui_entries
+
+        return gui_entries(self.config)
+
+    def set_gui_entry(self, kind: str, on: bool) -> str:
+        """Write or remove the window's ``menu`` or ``autostart`` entry
+        for this user and profile."""
+        from kp_sync import desktop_entries
+        from kp_sync.sessions.session import kp_sync_executable
+
+        if on:
+            desktop_entries.install_gui(
+                self.config, executable=kp_sync_executable(), kinds=(kind,)
+            )
+        else:
+            desktop_entries.uninstall_gui(self.config, kinds=(kind,))
+        return {
+            ("menu", True): "The applications menu shows this profile's "
+            "window.",
+            ("menu", False): "The applications menu no longer shows this "
+            "profile's window.",
+            ("autostart", True): "This profile's window starts in the tray "
+            "with the desktop session.",
+            ("autostart", False): "This profile's window no longer starts "
+            "with the desktop session.",
+        }[(kind, bool(on))]
+
     def _relay_entry(self) -> str | None:
         """Keep the relays' login entry in step with the profile just
         saved (PLAN 39); a sentence when it changed or failed."""

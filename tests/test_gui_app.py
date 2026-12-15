@@ -13,6 +13,7 @@ import os
 import threading
 import time
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -742,7 +743,7 @@ def badge(icon):
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
 class SyncIconTest(QtCase):
-    def test_every_state_has_its_colour_over_keepassxc_icon(self):
+    def test_every_state_has_its_colour_over_the_own_icon(self):
         from PySide6.QtGui import QColor
 
         from kp_sync.gui import style
@@ -756,7 +757,8 @@ class SyncIconTest(QtCase):
             model.ERROR,
         }
         self.assertEqual(set(style.STATE_COLOURS), states)
-        plain = style.keepassxc_icon("keepassxc")
+        plain = style.own_icon()
+        self.assertIsNotNone(plain)  # shipped in the package (PLAN 38)
         for state in states:
             with self.subTest(state=state):
                 icon = style.sync_icon(state)
@@ -765,10 +767,17 @@ class SyncIconTest(QtCase):
                 )
                 # Small sizes too, as a tray asks for.
                 self.assertFalse(icon.pixmap(16, 16).isNull())
-                if plain is not None:
-                    self.assertNotEqual(badge(plain), badge(icon))
-        # Without KeePassXC installed, Qt's drive icon carries the mark.
-        with patch.object(style, "keepassxc_icon", return_value=None):
+                self.assertNotEqual(badge(plain), badge(icon))
+                # Outside the badge it is kp-sync's own icon.
+                self.assertEqual(
+                    icon.pixmap(64, 64).toImage().pixelColor(8, 32),
+                    plain.pixmap(64, 64).toImage().pixelColor(8, 32),
+                )
+        # Without its file or KeePassXC's, Qt's drive icon carries it.
+        with (
+            patch.object(style, "own_icon", return_value=None),
+            patch.object(style, "keepassxc_icon", return_value=None),
+        ):
             self.assertEqual(
                 badge(style.sync_icon("error")),
                 QColor(style.STATE_COLOURS["error"]),
@@ -1387,6 +1396,83 @@ class DaemonEventsTest(Base):
                 controller.leases.take("drive:S:0000-0001", "drive")
             wait_for(lambda: "drive S:0000-0001 started" in lines())
         wait_for(lambda: "The daemon stopped" in lines())
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class TrayStartTest(QtCase):
+    """``gui --tray`` (PLAN 38): only the tray, unless there is none."""
+
+    def start(self, *, tray, available):
+        from unittest.mock import MagicMock
+
+        from kp_sync.config import load_config
+        from kp_sync.gui import app
+
+        window = MagicMock()
+        qapp = MagicMock()
+        qapp.exec.return_value = 0
+        waits = []
+
+        def tray_available(wait=0):
+            waits.append(wait)
+            return available
+
+        with tempfile.TemporaryDirectory() as name:
+            config = load_config(
+                environ={"HOME": name, "XDG_RUNTIME_DIR": name}
+            )
+            with (
+                patch.object(app, "application", return_value=qapp),
+                patch.object(app, "Instance") as instance,
+                patch.object(app, "MainWindow", return_value=window),
+                patch.object(
+                    app, "tray_available", side_effect=tray_available
+                ),
+            ):
+                instance.return_value.acquire.return_value = True
+                self.assertEqual(app.run(config, Path(name), tray=tray), 0)
+        return window, qapp, waits
+
+    def test_only_the_tray_shows_and_it_waits_for_it(self):
+        window, qapp, waits = self.start(tray=True, available=True)
+        window.tray.show.assert_called_once()
+        window.show.assert_not_called()
+        qapp.setQuitOnLastWindowClosed.assert_called_once_with(False)
+        self.assertEqual(waits, [15])
+
+    def test_without_a_tray_the_window_shows(self):
+        window, _, _ = self.start(tray=True, available=False)
+        window.show.assert_called_once()
+        window.tray.show.assert_not_called()
+
+    def test_waiting_for_the_tray(self):
+        from kp_sync.gui import app
+
+        answers = iter([False, False, True])
+        with (
+            patch.object(
+                app.QSystemTrayIcon,
+                "isSystemTrayAvailable",
+                side_effect=lambda: next(answers),
+            ),
+            patch("time.sleep"),
+        ):
+            self.assertTrue(app.tray_available(15))
+        with (
+            patch.object(
+                app.QSystemTrayIcon,
+                "isSystemTrayAvailable",
+                return_value=False,
+            ),
+            patch("time.sleep"),
+        ):
+            self.assertFalse(app.tray_available(0))
+
+    def test_a_plain_start_shows_both_without_waiting(self):
+        window, _, waits = self.start(tray=False, available=True)
+        window.show.assert_called_once()
+        window.tray.show.assert_called_once()
+        self.assertEqual(waits, [0])
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

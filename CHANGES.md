@@ -14,6 +14,12 @@ hold the details; design decisions live in the `design/` chapters.
 - A history written by a newer kp-sync is reported as such, with
   "upgrade kp-sync on this machine", instead of an unsupported schema;
   the rescue notification it causes says so first.
+- The window has its own icon (a padlock inside two circling arrows)
+  and can be added to the applications menu and started in the tray at
+  login, per profile: the Profile menu's **Show in the applications
+  menu** and **Start with the desktop session**, or `kp-sync service
+  install gui [--autostart]`. New `gui --tray`. The hand-copied
+  `examples/kp-sync-gui.desktop` is gone.
 - A relay can start when the desktop session starts: tick **Start when
   the desktop session starts** in its settings (`autostart = true`).
   kp-sync keeps a login entry in `~/.config/autostart` in step

@@ -110,6 +110,18 @@ def apply_style(app: QApplication, theme: str | None = None) -> None:
     app.setWindowIcon(sync_icon())
 
 
+#: kp-sync's own icon (PLAN 38), shipped in the package.
+ICON_FILE = Path(__file__).resolve().parent / "icons" / "kp-sync.svg"
+
+
+def own_icon() -> QIcon | None:
+    """kp-sync's icon, or None if the file is missing or unreadable."""
+    if not ICON_FILE.is_file():
+        return None
+    icon = QIcon(str(ICON_FILE))
+    return None if icon.isNull() else icon
+
+
 def keepassxc_icon(name: str) -> QIcon | None:
     """An icon file of the installed KeePassXC, if it has one on disk.
 
@@ -145,15 +157,19 @@ _SIZES = (16, 22, 24, 32, 48, 64, 128)
 
 
 def sync_icon(state: str = "synced") -> QIcon:
-    """kp-sync's icon: KeePassXC's, marked as synchronization.
+    """kp-sync's icon marked with the synchronization state.
 
-    The installed KeePassXC icon (Qt's drive icon without one) with a
-    round badge in its lower right holding two arrows that point
-    inwards, coloured by ``state`` (``STATE_COLOURS``). Painted at run
-    time: no icon file is bundled.
+    kp-sync's own icon (:data:`ICON_FILE`; KeePassXC's, then Qt's drive
+    icon, if it cannot be read) with a round badge in its lower right
+    holding two arrows that point inwards, coloured by ``state``
+    (``STATE_COLOURS``).
     """
-    base = keepassxc_icon("keepassxc") or QApplication.style().standardIcon(
-        QStyle.StandardPixmap.SP_DriveHDIcon
+    base = (
+        own_icon()
+        or keepassxc_icon("keepassxc")
+        or QApplication.style().standardIcon(
+            QStyle.StandardPixmap.SP_DriveHDIcon
+        )
     )
     colour = QColor(STATE_COLOURS.get(state, STATE_COLOURS["error"]))
     result = QIcon()

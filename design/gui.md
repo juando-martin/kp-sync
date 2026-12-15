@@ -406,12 +406,13 @@ Replaces G6.1's manual copy of `examples/kp-sync-gui.desktop` (which
 used KeePassXC's icon and needed the profile edited into `Exec`).
 
 - **Icon**: kp-sync's own SVG, shipped in the package
-  (`kp_sync/gui/icons/kp-sync.svg`: a vault/padlock with two circling
+  (`kp_sync/gui/icons/kp-sync.svg`: a padlock inside two circling
   arrows, original artwork, GPL like the rest) and installed as
   `~/.local/share/icons/hicolor/scalable/apps/kp-sync.svg` with the
-  first entry (removed with the last). The window and the tray paint
-  their state badge on it instead of on KeePassXC's icon, so they no
-  longer depend on KeePassXC's icon files.
+  first entry (removed with the last; a `kp-sync.svg` there that is not
+  ours is left alone). The window and the tray paint their state badge
+  on it; KeePassXC's icon, then Qt's drive icon, only if it cannot be
+  read.
 - **Entries are per user and per profile**, never global: there is no
   default-profile setting. A menu entry
   `~/.local/share/applications/kp-sync-gui-PROFILE.desktop` (default
@@ -423,13 +424,15 @@ used KeePassXC's icon and needed the profile edited into `Exec`).
   profiles ticked start one tray each, as each profile already has its
   own window instance; no shared switcher.
 - **`kp-sync gui --tray`** starts in the tray without showing the window
-  (a second start still shows the running one). Without a system tray
-  it shows the window, as a hidden window could not be reached.
+  (a second start still shows the running one). It waits up to 15 s
+  for the desktop's tray, which may start after the autostart entries;
+  without one it shows the window, as a hidden window could not be
+  reached.
 - **Written by** `kp-sync service install gui [--autostart]` and removed
   by `service uninstall gui [--autostart-only]`, and from the window:
   the Profile menu's checkable **Show in the applications menu** and
-  **Start with the desktop session** (the latter implies the former's
-  icon, not its entry). Files are written atomically (0644), only
+  **Start with the desktop session** (each writes or removes only its
+  own entry). Files are written atomically (private to the user), only
   kp-sync's own names, never over a file that is not one of them (a
   `X-kp-sync-Profile` key marks ours). `post-install` refreshes the
   `Exec` of entries that exist, as it does the units; `doctor` reports

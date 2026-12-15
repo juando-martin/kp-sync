@@ -418,7 +418,7 @@ without contacting KeePassXC. Also revoke the connection in KeePassXC to
 remove the authorization there. A later interactive credential request may
 ask to pair again.
 .TP
-.B gui
+\fBgui\fR [\fB\-\-tray\fR]
 Open the profile's main window (needs the
 .B gui
 extra, PySide6). Its pages are status, copies, machines, drives, SSH
@@ -434,8 +434,20 @@ and when the running daemon reports a change (a sync, a lease, a
 pending decision), which the activity page lists while the window is
 open. A tray icon shows the state (synchronized, synchronizing,
 unsynchronized changes, decision waiting, cloud unreachable, failed):
-the installed KeePassXC icon with a round badge of two arrows pointing
-inwards, coloured by that state, so it is not taken for KeePassXC.
+kp-sync's icon (a padlock inside two circling arrows) with a round
+badge of two arrows pointing inwards, coloured by that state.
+.B \-\-tray
+starts with only the tray icon (waiting up to 15 seconds for the
+desktop's tray; without one the window shows); the login entry uses it.
+The
+.B Profile
+menu's
+.B Show in the applications menu
+and
+.B Start with the desktop session
+write or remove this user's entries for this profile, as
+.B service install gui
+does.
 Closing the window ends the GUI, unless
 .B Keep running in the tray when the window is closed
 is on (status page or tray menu): then the icon stays and
@@ -933,6 +945,26 @@ launch through
 .BR "kp-sync run" .
 .RE
 .TP
+\fBservice\fR \fBinstall\fR \fBgui\fR [\fB\-\-autostart\fR]
+Write this profile's applications menu entry for its window,
+.BR ~/.local/share/applications/kp\-sync\-gui\-PROFILE.desktop ,
+and kp-sync's icon. With
+.BR \-\-autostart ,
+also the login entry
+.B ~/.config/autostart/kp\-sync\-gui\-PROFILE.desktop
+(running
+.BR "gui \-\-tray" ).
+The default profile's files drop
+.BR \-PROFILE .
+Only files kp-sync wrote are replaced;
+.B post\-install
+refreshes their program path.
+.TP
+\fBservice\fR \fBuninstall\fR \fBgui\fR [\fB\-\-autostart\-only\fR]
+Remove those entries (only the login entry with
+.BR \-\-autostart\-only );
+the icon goes with kp-sync's last entry.
+.TP
 \fBservice\fR \fBinstall\fR|\fBuninstall\fR \fBrelays\fR
 Write this profile's login entry
 .B ~/.config/autostart/kp\-sync\-relays\-PROFILE.desktop
@@ -1420,6 +1452,17 @@ no other line is changed.
 .TP
 .I $XDG_STATE_HOME/kp-sync/
 KeePassXC pairing metadata; never passwords or database contents.
+.TP
+.I ~/.local/share/applications/kp\-sync\-gui\-PROFILE.desktop
+.TQ
+.I ~/.config/autostart/kp\-sync\-gui\-PROFILE.desktop
+.TQ
+.I ~/.config/autostart/kp\-sync\-relays\-PROFILE.desktop
+This user's menu and login entries for a profile's window and relays,
+marked
+.BR X\-kp\-sync\-Profile ;
+the icon is
+.IR ~/.local/share/icons/hicolor/scalable/apps/kp\-sync.svg .
 .SH HTML DOCUMENTATION
 From a source checkout, install the optional docs extra in a separate Python
 environment and run

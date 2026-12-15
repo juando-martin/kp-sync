@@ -73,9 +73,9 @@ command line, which stays equivalent; destructive steps ask first, with
 No as the default. Only its New database wizard goes further: it can
 create the database itself, with the password typed twice. Install the optional dependencies
 with `pip install 'kp-sync[gui]'` (or the equivalent pipx command), then
-copy [`examples/kp-sync-gui.desktop`](examples/kp-sync-gui.desktop) into
-`~/.local/share/applications/` and fill in the profile; see `man
-kp-sync` (`gui`) for each page.
+add it to your applications menu with `kp-sync --profile P service
+install gui` (`--autostart` also starts it in the tray at login), or
+from its Profile menu; see `man kp-sync` (`gui`) for each page.
 
 ## Status and session history
 

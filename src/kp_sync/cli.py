@@ -163,6 +163,12 @@ def _build_parser() -> argparse.ArgumentParser:
                 "clearly unreachable, and unreachable copies are not an "
                 "error",
             )
+        elif name == "gui":
+            command_parser.add_argument(
+                "--tray",
+                action="store_true",
+                help="start in the tray without showing the window",
+            )
         elif name == "status":
             command_parser.add_argument(
                 "--long", action="store_true", help="show full version hashes"
@@ -560,7 +566,7 @@ def _build_parser() -> argparse.ArgumentParser:
                 action_parser.add_argument(
                     "resource",
                     choices=(
-                        ("ssh-session", "relay", "daemon", "relays")
+                        ("ssh-session", "relay", "daemon", "relays", "gui")
                         if action in {"install", "uninstall"}
                         else ("ssh-session", "relay", "daemon")
                     ),
@@ -581,6 +587,18 @@ def _build_parser() -> argparse.ArgumentParser:
                         action="store_true",
                         help="also manage this profile's desktop entries",
                     )
+                if action == "install":
+                    action_parser.add_argument(
+                        "--autostart",
+                        action="store_true",
+                        help="gui: also start it in the tray at login",
+                    )
+                if action == "uninstall":
+                    action_parser.add_argument(
+                        "--autostart-only",
+                        action="store_true",
+                        help="gui: remove only the login entry",
+                    )
 
     internal_help = "Run a configured service owner (internal use only)"
     internal = subparsers.add_parser(
@@ -594,6 +612,33 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("name")
     return parser
+
+
+def _gui_entry_command(config, args) -> int:
+    """``service install|uninstall gui``: the window's entries."""
+    from kp_sync import desktop_entries
+    from kp_sync.sessions.session import kp_sync_executable
+
+    if args.service_action == "install":
+        written = desktop_entries.install_gui(
+            config,
+            executable=kp_sync_executable(),
+            kinds=("menu", "autostart") if args.autostart else ("menu",),
+        )
+        for path in written:
+            info(f"wrote {path}")
+        return 0
+    removed = desktop_entries.uninstall_gui(
+        config,
+        kinds=(
+            ("autostart",) if args.autostart_only else ("menu", "autostart")
+        ),
+    )
+    for path in removed:
+        info(f"removed {path}")
+    if not removed:
+        info("no entry of this profile's window was installed")
+    return 0
 
 
 def _relay_entry_command(config, action: str) -> int:
@@ -1072,6 +1117,17 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             return 1
     if args.command == "service":
         try:
+            if getattr(args, "autostart", False) or getattr(
+                args, "autostart_only", False
+            ):
+                if args.resource != "gui":
+                    raise ValueError("--autostart applies only to gui")
+            if args.resource == "gui":
+                # PLAN 38: the window's menu and login entries.
+                if args.name is not None or getattr(args, "desktop", False):
+                    raise ValueError("gui takes no NAME or --desktop")
+                config = load_config(args.config, profile=args.profile)
+                return _gui_entry_command(config, args)
             if args.resource == "relays":
                 # PLAN 39: the relays' autostart entry.
                 if args.name is not None or getattr(args, "desktop", False):
@@ -1462,7 +1518,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             return 1
         from kp_sync.gui.app import run as run_gui
 
-        return run_gui(config, run_directory)
+        return run_gui(config, run_directory, tray=args.tray)
     if args.command == "forget":
         try:
             config = load_config(args.config, profile=args.profile)

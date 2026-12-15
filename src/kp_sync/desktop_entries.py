@@ -3,7 +3,9 @@
 """Per-user, per-profile desktop entries (PLAN 38, 39).
 
 The relays' login entry (relay chapter, "Starting at login") lives in
-``~/.config/autostart``. Files are kp-sync's own names, marked with
+``~/.config/autostart``; the window's menu and login entries and
+kp-sync's icon (GUI chapter, "Desktop entries and icon") beside the
+user's other applications. Files are kp-sync's own names, marked with
 ``X-kp-sync-Profile``; a file there without our mark is never
 overwritten or removed. ``--desktop``'s KeePassXC entries are
 ``integration.py``'s and are not touched here.
@@ -59,6 +61,32 @@ def _suffix(config) -> str:
         # One entry per configuration file, named by its stem.
         return f"-{Path(config.source).stem}"
     return ""
+
+
+def _make_directories(directory: Path) -> None:
+    """Create ``directory`` and its missing parents at 0755 (a umask
+    only removes bits), after the installer's checks of what already
+    exists; ``mkdir(parents=True)`` would give the parents the umask's
+    mode, which a 002 umask makes group-writable and then refused."""
+    _ensure_safe_directory(directory, create=False)
+    missing = []
+    for component in [directory, *directory.parents]:
+        if os.path.lexists(component):
+            break
+        missing.append(component)
+    for component in reversed(missing):
+        try:
+            component.mkdir(mode=0o755)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise InstallError(f"cannot create {component}: {exc}") from exc
+    _ensure_safe_directory(directory, create=False)
+
+
+def _write(path: Path, contents: str) -> Path:
+    _make_directories(path.parent)
+    return _safe_write(path, contents)
 
 
 def _exec(executable: str, words: list[str]) -> str:
@@ -139,10 +167,12 @@ def sync_relay_entry(
     _ensure_safe_directory(path.parent, create=False)
     present = _ours(path, config)
     if autostart_relays(config):
-        _safe_write(path, render_relay_entry(config, executable))
+        _write(path, render_relay_entry(config, executable))
+        _install_icon(paths)
         return "written"
     if present:
         path.unlink()
+        _remove_icon_if_unused(paths)
         return "removed"
     return "absent"
 
@@ -176,4 +206,181 @@ def _exec_program(contents: str) -> str | None:
         if line.startswith("Exec="):
             words = line[len("Exec=") :].split()
             return words[0] if words else None
+    return None
+
+
+# The window's entries and kp-sync's icon (PLAN 38).
+
+#: The icon in the package, and the line that marks a copy as ours.
+ICON_SOURCE = Path(__file__).resolve().parent / "gui" / "icons" / "kp-sync.svg"
+_ICON_MARK = "<!-- kp-sync's icon:"
+
+
+def icon_path(paths: InstallPaths | None = None) -> Path:
+    """Where the icon is installed (the user's hicolor theme)."""
+    paths = paths or default_install_paths()
+    return (
+        paths.applications_dir.parent
+        / "icons"
+        / "hicolor"
+        / "scalable"
+        / "apps"
+        / "kp-sync.svg"
+    )
+
+
+def gui_entry_paths(config, paths: InstallPaths | None = None) -> dict:
+    """``menu`` and ``autostart``: where the window's entries live."""
+    paths = paths or default_install_paths()
+    name = f"kp-sync-gui{_suffix(config)}.desktop"
+    return {
+        "menu": paths.applications_dir / name,
+        "autostart": paths.autostart_dir / name,
+    }
+
+
+def render_gui_entry(config, executable: str, *, autostart: bool) -> str:
+    """The window's menu entry, or with ``autostart`` its login entry
+    (which starts in the tray)."""
+    label = f" ({config.profile})" if config.profile else ""
+    words = [*selector(config), "gui"] + (["--tray"] if autostart else [])
+    lines = [
+        "[Desktop Entry]",
+        "Type=Application",
+        f"Name=KeePass sync{label}",
+        "Comment=Synchronization status, drives and pending decisions",
+        "Icon=kp-sync",
+        "Terminal=false",
+        "Categories=Utility;Security;",
+        "StartupWMClass=kp-sync",
+        f"Exec={_exec(executable, words)}",
+    ]
+    if autostart:
+        lines.append("X-GNOME-Autostart-enabled=true")
+    lines.append(f"{MARK}={profile_key(config)}")
+    return "\n".join(lines) + "\n"
+
+
+def gui_entries(config, paths: InstallPaths | None = None) -> dict:
+    """Which of the window's entries exist (ours): ``menu``,
+    ``autostart`` (booleans).
+
+    Raises:
+        InstallError: A file kp-sync did not write is in the way.
+    """
+    return {
+        kind: bool(_ours(path, config))
+        for kind, path in gui_entry_paths(config, paths).items()
+    }
+
+
+def _install_icon(paths: InstallPaths | None) -> None:
+    target = icon_path(paths)
+    if os.path.lexists(target):
+        if _ICON_MARK not in _read_regular_file(target):
+            return  # someone else's kp-sync.svg: keep it
+    _write(target, ICON_SOURCE.read_text(encoding="utf-8"))
+
+
+def _remove_icon_if_unused(paths: InstallPaths | None) -> None:
+    paths = paths or default_install_paths()
+    for directory in (paths.applications_dir, paths.autostart_dir):
+        for entry in directory.glob("kp-sync-*.desktop"):
+            try:
+                if f"\n{MARK}=" in f"\n{_read_regular_file(entry)}":
+                    return
+            except InstallError:
+                continue
+    target = icon_path(paths)
+    if os.path.lexists(target) and _ICON_MARK in _read_regular_file(target):
+        target.unlink()
+
+
+def install_gui(
+    config,
+    *,
+    executable: str,
+    kinds=("menu",),
+    paths: InstallPaths | None = None,
+) -> list[Path]:
+    """Write the window's entries named in ``kinds`` (``menu``,
+    ``autostart``) and the icon.
+
+    Raises:
+        InstallError: An unsafe directory or a foreign file in the way.
+    """
+    targets = gui_entry_paths(config, paths)
+    for kind in kinds:
+        _ensure_safe_directory(targets[kind].parent, create=False)
+        _ours(targets[kind], config)
+    written = []
+    for kind in kinds:
+        written.append(
+            _write(
+                targets[kind],
+                render_gui_entry(
+                    config, executable, autostart=kind == "autostart"
+                ),
+            )
+        )
+    _install_icon(paths)
+    return written
+
+
+def uninstall_gui(
+    config,
+    *,
+    kinds=("menu", "autostart"),
+    paths: InstallPaths | None = None,
+) -> list[Path]:
+    """Remove the window's entries named in ``kinds``; the icon goes
+    with kp-sync's last entry."""
+    targets = gui_entry_paths(config, paths)
+    removed = []
+    for kind in kinds:
+        if _ours(targets[kind], config):
+            targets[kind].unlink()
+            removed.append(targets[kind])
+    _remove_icon_if_unused(paths)
+    return removed
+
+
+def refresh_executable(
+    config, executable: str, paths: InstallPaths | None = None
+) -> list[Path]:
+    """Rewrite the ``Exec`` of this profile's existing entries for
+    ``executable`` (``post-install``); nothing is added or removed."""
+    refreshed = []
+    existing = gui_entries(config, paths)
+    for kind, present in existing.items():
+        if present:
+            refreshed.append(
+                _write(
+                    gui_entry_paths(config, paths)[kind],
+                    render_gui_entry(
+                        config, executable, autostart=kind == "autostart"
+                    ),
+                )
+            )
+    if _ours(relay_entry_path(config, paths), config):
+        sync_relay_entry(config, executable=executable, paths=paths)
+        refreshed.append(relay_entry_path(config, paths))
+    if refreshed:
+        _install_icon(paths)
+    return refreshed
+
+
+def gui_entry_problem(config, paths: InstallPaths | None = None) -> str | None:
+    """Why the window's entries would not start it, or None."""
+    try:
+        existing = gui_entries(config, paths)
+    except InstallError as exc:
+        return str(exc)
+    for kind, present in existing.items():
+        if not present:
+            continue
+        path = gui_entry_paths(config, paths)[kind]
+        executable = _exec_program(_read_regular_file(path))
+        if executable is None or not os.access(executable, os.X_OK):
+            return f"{path} runs a missing program: {executable}"
     return None

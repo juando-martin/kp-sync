@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Juan Domingo Martín -->
+<!-- kp-sync's icon: a padlock inside two circling arrows. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="#1f4e79"/>
+  <g fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round">
+    <path d="M25.9 46.3 A42 42 0 0 1 97.1 38.1"/>
+    <path d="M102.1 81.7 A42 42 0 0 1 30.9 89.9"/>
+  </g>
+  <g fill="#ffffff">
+    <path d="M103.9 46.8 L103.0 31.0 L88.8 42.1 Z"/>
+    <path d="M24.1 81.2 L25.0 97.0 L39.2 85.9 Z"/>
+  </g>
+  <path d="M54 61 V53 A10 10 0 0 1 74 53 V61" fill="none" stroke="#ffffff" stroke-width="6"/>
+  <rect x="46" y="60" width="36" height="28" rx="4" fill="#ffffff"/>
+  <circle cx="64" cy="71" r="4" fill="#1f4e79"/>
+  <rect x="62" y="72" width="4" height="9" rx="1.5" fill="#1f4e79"/>
+</svg>

@@ -563,7 +563,10 @@ join this list as one line and wait their turn. Added 2026-12-15
     a decision waiting and listed by the activity page. It applies to
     every daemon question, not only relay syncs: a question answered
     within the minute notifies nothing. Small.
-38. **A desktop entry for the window, with kp-sync's own icon.**
+38. **A desktop entry for the window, with kp-sync's own icon.** Done
+    2026-12-15 (`kp_sync.desktop_entries`, `gui/icons/kp-sync.svg`,
+    `gui --tray`, `service install|uninstall gui`, the Profile menu's
+    tick boxes, `doctor`'s `gui:entry`, `post-install` refresh).
     Proposed 2026-12-15 (owner), reopening G6.1's "stays manual"
     (2026-12-07). Today `examples/kp-sync-gui.desktop` is copied by hand,
     uses KeePassXC's icon and needs a profile edited into `Exec`. Wanted:

@@ -3879,6 +3879,42 @@ class MainWindow(QMainWindow):
             tr("New profile for an existing database...")
         )
         self.join_profile_action.triggered.connect(self.open_join_database)
+        self.fill_entries()
+
+    def fill_entries(self) -> None:
+        """This profile's desktop entries (PLAN 38), per user."""
+        if not hasattr(self.wizards, "gui_entries"):
+            return
+        try:
+            present = self.wizards.gui_entries()
+        except Exception as exc:  # a foreign file: say so, keep the menu
+            self.activity.add(
+                tr("Cannot read the desktop entries: {error}").format(
+                    error=exc
+                )
+            )
+            return
+        self.profile_menu.addSeparator()
+        self.entry_actions = {}
+        for kind, text in (
+            ("menu", tr("Show in the applications menu")),
+            ("autostart", tr("Start with the desktop session")),
+        ):
+            action = self.profile_menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(bool(present.get(kind)))
+            action.toggled.connect(
+                lambda on, kind=kind: self.set_entry(kind, on)
+            )
+            self.entry_actions[kind] = action
+
+    def set_entry(self, kind: str, on: bool) -> None:
+        try:
+            text = self.wizards.set_gui_entry(kind, on)
+        except Exception as exc:
+            text = tr("Desktop entry not changed: {error}").format(error=exc)
+        self.activity.add(text)
+        self.statusBar().showMessage(text)
 
     def open_profile(self, profile: str | None) -> None:
         try:
@@ -4197,8 +4233,30 @@ def application() -> QApplication:
     return app
 
 
-def run(config, run_directory) -> int:
+#: Seconds ``--tray`` waits for the desktop's tray at login.
+TRAY_WAIT = 15
+
+
+def tray_available(wait: float = 0) -> bool:
+    """Whether a system tray exists, waiting up to ``wait`` seconds (at
+    login the panel may start after the autostart entries)."""
+    import time
+
+    deadline = time.monotonic() + wait
+    while not QSystemTrayIcon.isSystemTrayAvailable():
+        if time.monotonic() >= deadline:
+            return False
+        QApplication.processEvents()
+        time.sleep(0.25)
+    return True
+
+
+def run(config, run_directory, *, tray: bool = False) -> int:
     """Show the profile's window until it is closed.
+
+    With ``tray`` (``gui --tray``, PLAN 38) only the tray icon shows;
+    without a tray the window shows, as a hidden one could not be
+    reached.
 
     Returns:
         0, or 1 when another instance holds the lock and cannot be
@@ -4242,10 +4300,14 @@ def run(config, run_directory) -> int:
             wizards=Wizards(config, run_directory),
         )
         instance.listen(window.raise_window)
-        if window.tray is not None and QSystemTrayIcon.isSystemTrayAvailable():
+        in_tray = window.tray is not None and tray_available(
+            TRAY_WAIT if tray else 0
+        )
+        if in_tray:
             window.tray.show()
             app.setQuitOnLastWindowClosed(False)
-        window.show()
+        if not (tray and in_tray):
+            window.show()
         return app.exec()
     finally:
         instance.release()

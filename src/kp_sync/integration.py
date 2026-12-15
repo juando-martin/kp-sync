@@ -1330,7 +1330,30 @@ def doctor(
         from kp_sync.relay.doctor import relay_checks
 
         checks.extend(Check(*item) for item in relay_checks(config))
-    from kp_sync.desktop_entries import relay_entry_path, relay_entry_problem
+    from kp_sync.desktop_entries import (
+        gui_entry_paths,
+        gui_entry_problem,
+        relay_entry_path,
+        relay_entry_problem,
+    )
+
+    if any(
+        os.path.lexists(path)
+        for path in gui_entry_paths(config, install_paths).values()
+    ):
+        # PLAN 38: the window's menu and login entries.
+        problem = gui_entry_problem(config, install_paths)
+        checks.append(
+            Check(
+                "gui:entry",
+                problem is None,
+                (
+                    "the window's desktop entries start this kp-sync"
+                    if problem is None
+                    else f"{problem}; run kp-sync service install gui"
+                ),
+            )
+        )
 
     if config.relays or os.path.lexists(
         relay_entry_path(config, install_paths)

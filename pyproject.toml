@@ -56,6 +56,9 @@ kp-sync = "kp_sync.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"kp_sync.gui" = ["icons/*.svg"]
+
 [tool.setuptools.data-files]
 "share/man/man1" = ["man/man1/kp-sync.1"]
 "share/man/man5" = ["man/man5/kp-sync-config.5"]

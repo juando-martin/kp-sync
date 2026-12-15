@@ -3180,7 +3180,20 @@ class ProfileWindowTest(QtCase):
             def join_database_dialog(self, parent=None):
                 return QDialog(parent)
 
+            def gui_entries(self):
+                if test.entries is None:
+                    raise RuntimeError("a foreign file")
+                return dict(test.entries)
+
+            def set_gui_entry(self, kind, on):
+                if test.refuse:
+                    raise RuntimeError("refused")
+                test.entries[kind] = on
+                return f"{kind} {on}"
+
         self.opened = None
+        self.entries = {"menu": True, "autostart": False}
+        self.refuse = False
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         window = MainWindow(
@@ -3226,6 +3239,9 @@ class ProfileWindowTest(QtCase):
                 "",
                 "New profile with a new database...",
                 "New profile for an existing database...",
+                "",
+                "Show in the applications menu",
+                "Start with the desktop session",
             ],
         )
         self.assertTrue(actions[2].isChecked())
@@ -3234,6 +3250,32 @@ class ProfileWindowTest(QtCase):
         self.assertEqual(self.opened, "lab")
         actions[0].trigger()
         self.assertIsNone(self.opened)
+
+    def test_profile_menu_writes_this_users_entries(self):
+        # PLAN 38.
+        window = self.window()
+        window.fill_profiles()
+        menu = window.entry_actions["menu"]
+        login = window.entry_actions["autostart"]
+        self.assertTrue(menu.isChecked())
+        self.assertFalse(login.isChecked())
+        login.trigger()
+        self.assertEqual(self.entries, {"menu": True, "autostart": True})
+        self.assertEqual(window.statusBar().currentMessage(), "autostart True")
+        menu.trigger()
+        self.assertFalse(self.entries["menu"])
+        self.refuse = True
+        menu.trigger()
+        self.assertIn(
+            "not changed: refused", window.statusBar().currentMessage()
+        )
+        # A foreign file: no tick boxes, the reason in the activity.
+        self.entries = None
+        window.fill_profiles()
+        self.assertNotIn(
+            "Start with the desktop session",
+            [action.text() for action in window.profile_menu.actions()],
+        )
 
     def test_only_the_default_profile_window_checks_default(self):
         default = self.window(profile=None)

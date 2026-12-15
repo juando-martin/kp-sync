@@ -251,7 +251,9 @@ the kp-access service and its owners, since replaced by the relay
    by hand. Owner decision: whether `setup` or `service install daemon
    --desktop` installs it (and an autostart for the tray). Decided
    (owner, 2026-12-07): it stays manual. Reopened 2026-12-15 (owner): a
-   proper entry and icon, PLAN 38, designed first.
+   proper entry and icon, PLAN 38: done 2026-12-15 (`service install
+   gui [--autostart]`, the Profile menu's tick boxes, kp-sync's own
+   icon, `gui --tray`).
 2. **Documentation.** Done 2026-12-08: the man page's GUI section
    covers every page; README (what the window does, `pip install
    'kp-sync[gui]'`); `examples/README.md` ("Setting up another machine"
@@ -278,5 +280,5 @@ the kp-access service and its owners, since replaced by the relay
 | Doctor fixes (G5.1) | Only local kp-sync commands, each confirmed with the command shown |
 | PLAN 2 before History (G5.2) | Owner to schedule; else the page ships without a diff |
 | KeePassXC test lookup entry point (G5.6) | Designed in the interaction chapter first |
-| Desktop entry and tray autostart (G6.1) | Manual copy for now; reopened as PLAN 38 (2026-12-15) |
+| Desktop entry and tray autostart (G6.1) | Done as PLAN 38 (2026-12-15) |
 | Large-deletion listing (G5.9) | Not started without a decision |
