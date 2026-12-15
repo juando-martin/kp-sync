@@ -581,12 +581,13 @@ join this list as one line and wait their turn. Added 2026-12-15
       one entry that opens it, its Profile menu switching to others;
     - optionally an autostart entry so the tray starts with the desktop
       session (G6.1's other half), and removal of all of it.
-    Proposed for the startup profile (not decided): no global default.
+    Startup profile (owner approved the proposal, 2026-12-15): no global
+    default.
     Each profile's window has **Start with the desktop session**; ticking
     it writes that profile's entry in the user's own
     `~/.config/autostart/`, so the choice is per user and per profile
     (none ticked: nothing starts; several: one tray each, or one tray
-    with a profile switcher, to decide).
+    with a profile switcher, decided in the design).
     Never `--desktop`'s KeePassXC entries; the shared templates stay as
     they are. Medium.
 39. **Start a relay at login when its profile says so.** Approved
