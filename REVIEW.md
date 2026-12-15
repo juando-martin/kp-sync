@@ -125,15 +125,6 @@ nothing further there. Not yet reviewed in detail: the rest of
 
 `merge.py` was reviewed on 2026-12-01 (at 0.8.1).
 
-- **Plausible** (found 2026-12-15 while writing PLAN 38): in
-  `integration._ensure_safe_directory`, `mkdir(mode=0o700,
-  parents=True)` gives missing parents the umask's mode. With a 002
-  umask, `service install daemon` creating `~/.config/systemd/user`
-  (or `--desktop` creating `~/.local/share/applications`) leaves a
-  group-writable parent, which every later check then refuses. The
-  new `desktop_entries._make_directories` creates each component at
-  0755; the installer could reuse it.
-
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 
 The 20 GUI findings (0.13.0 and 0.14.0) were fixed in `GUI: fix the

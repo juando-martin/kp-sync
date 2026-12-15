@@ -272,6 +272,30 @@ class IntegrationTest(unittest.TestCase):
         for path in installed:
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    def test_install_under_a_002_umask_creates_safe_parents(self):
+        # REVIEW (2026-12-15): mkdir(parents=True) gave missing parents
+        # the umask's mode, group-writable under 002, which the next
+        # install then refused.
+        os.umask(0o002)
+        paths = InstallPaths(
+            self.home / ".config/systemd/user",
+            self.home / ".local/share/applications",
+            self.home / ".config/autostart",
+        )
+        for _ in range(2):
+            install_units(
+                self.config, home=self.home, paths=paths, enable=False
+            )
+        for directory in (
+            self.home / ".config",
+            self.home / ".config/systemd",
+            self.home / ".local",
+            self.home / ".local/share",
+        ):
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o755)
+        for directory in (paths.unit_dir, paths.applications_dir):
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+
     def test_install_enables_only_socket_and_configured_triggers(self):
         paths = InstallPaths(
             self.home / ".config/systemd/user",

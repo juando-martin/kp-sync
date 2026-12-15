@@ -38,6 +38,9 @@ hold the details; design decisions live in the `design/` chapters.
 - A relay whose intermediary cannot be reached logs ssh's reason
   ("Connection timed out", say) within about 20 seconds; before, its
   start-up wait ended ssh first and the log only guessed at the cause.
+- `service install daemon` (and the new entries) create missing parent
+  folders such as `~/.config/systemd` at 0755: under a 002 umask they
+  were group-writable, and the next install refused them.
 
 
 ## 0.14.0 (2026-12-12)

@@ -20,6 +20,7 @@ from pathlib import Path
 from kp_sync.integration import (
     InstallError,
     InstallPaths,
+    _create_missing,
     _ensure_safe_directory,
     _read_regular_file,
     _safe_write,
@@ -77,23 +78,10 @@ def _suffix(config) -> str:
 
 
 def _make_directories(directory: Path) -> None:
-    """Create ``directory`` and its missing parents at 0755 (a umask
-    only removes bits), after the installer's checks of what already
-    exists; ``mkdir(parents=True)`` would give the parents the umask's
-    mode, which a 002 umask makes group-writable and then refused."""
+    """Create ``directory`` and its missing parents at 0755, after the
+    installer's checks of what already exists."""
     _ensure_safe_directory(directory, create=False)
-    missing = []
-    for component in [directory, *directory.parents]:
-        if os.path.lexists(component):
-            break
-        missing.append(component)
-    for component in reversed(missing):
-        try:
-            component.mkdir(mode=0o755)
-        except FileExistsError:
-            pass
-        except OSError as exc:
-            raise InstallError(f"cannot create {component}: {exc}") from exc
+    _create_missing(directory, mode=0o755)
     _ensure_safe_directory(directory, create=False)
 
 

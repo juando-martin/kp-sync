@@ -1489,6 +1489,29 @@ def _systemd_path(value: str) -> str:
     )
 
 
+def _create_missing(path: Path, *, mode: int) -> None:
+    """Create ``path`` (at ``mode``) and its missing parents (at 0755).
+
+    ``mkdir(parents=True)`` would give the parents the umask's mode,
+    which a 002 umask makes group-writable and every later check then
+    refuses; a mode given to ``mkdir`` loses only the umask's bits.
+    """
+    missing = []
+    for component in [path, *path.parents]:
+        if os.path.lexists(component):
+            break
+        missing.append(component)
+    for component in reversed(missing):
+        try:
+            component.mkdir(mode=mode if component == path else 0o755)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise InstallError(
+                f"cannot create installation directory {component}: {exc}"
+            ) from exc
+
+
 def _ensure_safe_directory(path: Path, *, create: bool = True) -> None:
     path = path.expanduser()
     if not path.is_absolute():
@@ -1523,8 +1546,8 @@ def _ensure_safe_directory(path: Path, *, create: bool = True) -> None:
             )
     if not create:
         return
+    _create_missing(path, mode=0o700)
     try:
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)
         metadata = path.lstat()
     except OSError as exc:
         raise InstallError(
