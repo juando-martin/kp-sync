@@ -397,13 +397,13 @@ class StatusPage(Page):
                 if isinstance(contact, dict)
             )
             or tr("none configured"),
-            "error": snapshot.error or "",
+            "error": snapshot.error or model.newer_history_text(status),
         }
         for key, text in values.items():
             self.fields[key].setText(text)
         problem = self.form.labelForField(self.fields["error"])
         for widget in (problem, self.fields["error"]):
-            widget.setVisible(bool(snapshot.error))
+            widget.setVisible(bool(values["error"]))
 
 
 class CopiesPage(Page):

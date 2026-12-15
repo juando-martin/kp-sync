@@ -158,7 +158,11 @@ class DaemonTest(unittest.TestCase):
             self.assertEqual(seen[-1], ("notice", "plain"))
             self.assertEqual(len(timers), 2)
         # Every daemon sync's desktop UI is tracked.
-        with patch("kp_sync.daemon.server.create_ui", return_value=Backend()):
+        with patch(
+            "kp_sync.daemon.server.create_ui",
+            autospec=True,
+            return_value=Backend(),
+        ):
             built = controller._ui({"ui": "gui"}, None)
         self.assertEqual(built.waiting, controller._answer_wait)
 

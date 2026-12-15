@@ -171,6 +171,9 @@ class SyncResult:
     database: dict[str, str] = field(default_factory=dict)
     # A restore's chosen version (its source's hash), as asked for.
     restored: str | None = None
+    # The last run met a history from a newer kp-sync (status only;
+    # PLAN 41): its schema_version, at and message.
+    newer_history: dict[str, object] | None = None
 
     @property
     def consistent(self) -> bool:
@@ -347,6 +350,45 @@ class SyncEngine:
             )
 
     def sync(
+        self,
+        *,
+        dry_run: bool = False,
+        restore: RestoreSelection | None = None,
+    ) -> SyncResult:
+        """Sync reachable copies, retrying concurrent changes.
+
+        This probes endpoints and may fetch copies. ``dry_run``
+        suppresses endpoint writes, not observations. ``restore``
+        selects recovery work. A run stopped by a history from a newer
+        kp-sync (any store) is remembered for ``status`` and the rescue
+        check; a completed run that is not a dry run forgets it
+        (PLAN 41).
+
+        Raises:
+            SyncError: If copies keep changing past the retry limit or a
+                safety check prevents completion.
+            kp_sync.state.NewerHistoryError: If a history was written by
+                a newer kp-sync.
+        """
+        from kp_sync.state import (
+            NewerHistoryError,
+            clear_newer_history,
+            record_newer_history,
+        )
+
+        try:
+            result = self._sync(dry_run=dry_run, restore=restore)
+        except NewerHistoryError as exc:
+            try:
+                record_newer_history(self.run_directory, exc)
+            except OSError as failure:
+                debug(f"cannot record the newer history: {failure}")
+            raise
+        if not dry_run:
+            clear_newer_history(self.run_directory)
+        return result
+
+    def _sync(
         self,
         *,
         dry_run: bool = False,
@@ -577,7 +619,10 @@ class SyncEngine:
         )
         for contact in cloud.values():
             contact["description"] = cloud_contact.describe(contact)
+        from kp_sync.state import read_newer_history
+
         return SyncResult(
+            newer_history=read_newer_history(self.run_directory),
             current=current,
             action=action,
             classifications=classifications,

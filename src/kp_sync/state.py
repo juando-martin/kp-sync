@@ -53,6 +53,63 @@ class NewerHistoryError(StateError):
         )
 
 
+#: Runtime marker of the last run stopped by a newer history (PLAN 41):
+#: the shared stores are read only by syncs, so ``status`` and the
+#: rescue check learn of a newer cloud or drive history from it.
+NEWER_HISTORY = "newer-history.json"
+
+
+def record_newer_history(run_directory, error: NewerHistoryError) -> None:
+    """Remember that a run met a history from a newer kp-sync."""
+    atomic_write(
+        Path(run_directory) / NEWER_HISTORY,
+        json.dumps(
+            {
+                "schema_version": error.schema_version,
+                "at": datetime.now(timezone.utc).isoformat(),
+                "message": str(error),
+            },
+            sort_keys=True,
+        )
+        + "\n",
+    )
+
+
+def clear_newer_history(run_directory) -> None:
+    """Forget it after a run that read every history it met."""
+    try:
+        (Path(run_directory) / NEWER_HISTORY).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def read_newer_history(run_directory) -> dict | None:
+    """The last such run's ``schema_version``, ``at`` and ``message``,
+    or ``None`` (also for a marker that is not this program's)."""
+    path = Path(run_directory) / NEWER_HISTORY
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "r", encoding="utf-8") as source:
+            metadata = os.fstat(source.fileno())
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or metadata.st_uid != os.getuid()
+                or stat.S_IMODE(metadata.st_mode) & 0o077
+            ):
+                return None
+            data = json.load(source)
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("schema_version"), int)
+        or not isinstance(data.get("at"), str)
+        or not isinstance(data.get("message"), str)
+    ):
+        return None
+    return {key: data[key] for key in ("schema_version", "at", "message")}
+
+
 @dataclass(frozen=True)
 class RetirementRecord:
     """Terminal retirement metadata for a disposable session."""

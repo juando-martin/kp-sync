@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Juan Domingo Martín
 import hashlib
 import unittest
+from pathlib import Path
 from datetime import datetime, timezone
 
 from kp_sync.history import (
@@ -176,6 +177,33 @@ class HistoryTest(unittest.TestCase):
         different = Version(left.sha, (), 2, "a", left.time, size=101)
         with self.assertRaisesRegex(StateError, "conflicting immutable"):
             merge_states((a, HistoryState(2, {left.sha: different}, {})))
+
+    def test_the_newer_history_marker_is_private_and_checked(self) -> None:
+        import tempfile
+
+        from kp_sync.state import (
+            NewerHistoryError,
+            clear_newer_history,
+            read_newer_history,
+            record_newer_history,
+        )
+
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            self.assertIsNone(read_newer_history(directory))
+            record_newer_history(directory, NewerHistoryError(7))
+            read = read_newer_history(directory)
+            self.assertEqual(read["schema_version"], 7)
+            self.assertIn("upgrade kp-sync", read["message"])
+            marker = directory / "newer-history.json"
+            marker.chmod(0o644)  # not this program's: ignored
+            self.assertIsNone(read_newer_history(directory))
+            marker.chmod(0o600)
+            marker.write_text('{"schema_version": "7"}')
+            self.assertIsNone(read_newer_history(directory))
+            clear_newer_history(directory)
+            clear_newer_history(directory)  # already gone: fine
+            self.assertFalse(marker.exists())
 
     def test_unknown_schema_is_refused(self) -> None:
         from kp_sync.state import NewerHistoryError

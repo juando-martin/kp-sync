@@ -353,11 +353,18 @@ Rules:
   - A state whose `schema_version` is a number above the newest this
     release knows raises `NewerHistoryError` (a `StateError`, handled
     everywhere as before) whose text says the history was written by a
-    newer kp-sync and to upgrade this machine, so `status`, the window
-    and the journal name the fix instead of an unsupported schema
-    (PLAN 41; 0.13.0 meeting schema 4 showed empty lists). The runtime
-    hub's rescue offer stays, since such a release cannot tell whether
-    the hub is synced, but its notification gives that reason and the
+    newer kp-sync and to upgrade this machine (PLAN 41; 0.13.0 meeting
+    schema 4 showed empty lists and only a rescue offer). Shared stores
+    are read only by syncs, so a sync stopped by one (any store, the
+    usual case: another machine upgraded first) leaves the private
+    runtime marker `newer-history.json` (`schema_version`, `at`,
+    `message`); a completed non-dry-run sync removes it. `status`
+    reports it as `newer_history` (the CLI's "Problem:" line, the
+    window's Problem field and the tray's failed state), and a runtime
+    `state.json` from a newer release fails `status` with the same
+    text. The runtime hub's rescue offer stays, since such a release
+    cannot tell whether the hub is synced, but with the marker or a
+    newer runtime history its notification gives that reason and the
     upgrade first. Only releases after 0.14.0 say this.
   - Eligibility, checked by the preview and again when applying:
     the identity is a `hub:` or `cloud:` record in the merged history;

@@ -99,6 +99,20 @@ class ModelTest(unittest.TestCase):
     def test_a_synchronized_profile(self):
         self.assertEqual(self.state(), model.SYNCED)
 
+    def test_a_newer_history_is_a_problem(self):
+        newer = {
+            "schema_version": 5,
+            "at": "2026-12-15T10:00:00+00:00",
+            "message": "the history was written by a newer kp-sync",
+        }
+        self.assertEqual(self.state(newer_history=newer), model.ERROR)
+        self.assertEqual(
+            model.newer_history_text(status(newer_history=newer)),
+            "The last synchronization stopped: the history was written by "
+            "a newer kp-sync.",
+        )
+        self.assertEqual(model.newer_history_text(status()), "")
+
     def test_states_follow_their_urgency(self):
         decision = {
             "summary": {"pending_decisions": 1},

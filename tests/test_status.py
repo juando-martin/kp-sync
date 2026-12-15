@@ -65,6 +65,31 @@ class StatusTest(unittest.TestCase):
         self.assertIn(current, output.getvalue())
         self.assertIn(ancestor, output.getvalue())
 
+    def test_a_newer_history_is_printed_as_the_problem(self):
+        from kp_sync.cli import _print_status
+
+        result = {
+            "newer_history": {
+                "schema_version": 5,
+                "at": "2026-12-15T10:00:00.123456+00:00",
+                "message": "the history was written by a newer kp-sync "
+                "(state schema 5; this release reads up to 4): upgrade "
+                "kp-sync on this machine",
+            }
+        }
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            _print_status(result)
+        self.assertIn(
+            "Problem: the last synchronization (2026-12-15T10:00) stopped: "
+            "the history was written by a newer kp-sync",
+            output.getvalue(),
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            _print_status({})
+        self.assertNotIn("Problem:", output.getvalue())
+
     def test_status_uses_display_aliases_and_separates_unknown_sessions(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

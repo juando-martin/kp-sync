@@ -165,3 +165,14 @@ relay values, retire timeout`, the eighth (a checkout client reaching
 the release's already-listening daemon) in `Client: a checkout refuses
 the release's running daemon`; the next review starts after that
 commit.
+
+### 2026-12-15 review of `0a4898d..b02b80e` (`/code-review high`)
+
+PLAN 37 and 41: three findings, all fixed in `Review fixes: a newer
+shared history reaches status and the rescue`. PLAN 41 handled only a
+newer runtime `state.json` (a downgrade); the usual case, a newer cloud
+or drive history, reached only the journal, so `status` and the rescue
+notification said nothing (now the `newer-history.json` marker); and a
+`create_ui` patch lacked `autospec`. The next review starts after that
+commit.
+

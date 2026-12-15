@@ -1510,6 +1510,12 @@ def _print_status(result, *, long=False, versions=()):
         f"{display(result.get('current')) or 'no known version'}"
     )
     print("Cached history only; endpoints were not probed.")
+    newer = result.get("newer_history")
+    if isinstance(newer, dict) and newer.get("message"):
+        print(
+            f"Problem: the last synchronization ({str(newer.get('at'))[:16]}"
+            f") stopped: {newer['message']}."
+        )
     pending_decisions = summary.get(
         "pending_decisions", len(result.get("decisions", {}))
     )

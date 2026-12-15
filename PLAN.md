@@ -607,8 +607,11 @@ join this list as one line and wait their turn. Added 2026-12-15
     list recent refusals with an **Allow this address...** action
     (editing `allowed_hosts` after confirmation). Small.
 41. **Say when history is from a newer kp-sync.** Done 2026-12-15
-    (`state.NewerHistoryError`; the rescue offer stays, with the reason,
-    since such a release cannot tell whether the hub is synced).
+    (`state.NewerHistoryError` and the runtime marker
+    `newer-history.json`, which a sync stopped by a newer shared history
+    leaves for `status`, the window, the tray and the rescue check; the
+    rescue offer stays, with the reason, since such a release cannot
+    tell whether the hub is synced).
     Approved 2026-12-15 (owner). A release
     meeting a state schema it cannot read (0.13.0 and schema 4, the
     kp-test incident of 2026-12-12) showed empty lists and asked for a

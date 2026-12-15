@@ -197,6 +197,14 @@ def _read_status(config: Config, directory: Path, client) -> Snapshot:
     return Snapshot(result.to_dict(), False)
 
 
+def newer_history_text(status: dict[str, Any]) -> str:
+    """The status's "upgrade this machine" problem (PLAN 41), or ""."""
+    newer = status.get("newer_history")
+    if isinstance(newer, dict) and isinstance(newer.get("message"), str):
+        return f"The last synchronization stopped: {newer['message']}."
+    return ""
+
+
 def tray_state(snapshot: Snapshot, sync: dict[str, Any] | None = None) -> str:
     """The tray's state, most urgent first.
 
@@ -217,7 +225,7 @@ def tray_state(snapshot: Snapshot, sync: dict[str, Any] | None = None) -> str:
     if (sync or {}).get("syncing") or status.get("syncing"):
         return SYNCING
     last = (sync or {}).get("last") or {}
-    if snapshot.error or last.get("failed"):
+    if snapshot.error or last.get("failed") or newer_history_text(status):
         return ERROR
     summary = status.get("summary") or {}
     if summary.get("pending_decisions") or status.get("decisions"):

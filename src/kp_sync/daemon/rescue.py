@@ -735,9 +735,15 @@ def hub_is_safe_to_remove(config: Any, runtime: Any) -> bool:
 
 
 def history_is_newer(runtime: Any) -> bool:
-    """Whether the runtime history was written by a newer kp-sync."""
+    """Whether a history this profile met (the runtime cache, or a
+    shared store in the last run) was written by a newer kp-sync."""
+    from kp_sync.state import read_newer_history
+
     try:
-        HistoryState.load(_runtime_directory(runtime) / "state.json")
+        directory = _runtime_directory(runtime)
+        if read_newer_history(directory) is not None:
+            return True
+        HistoryState.load(directory / "state.json")
     except NewerHistoryError:
         return True
     except (OSError, StateError, TypeError, ValueError):

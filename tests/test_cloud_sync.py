@@ -323,6 +323,39 @@ class CloudSyncTest(unittest.TestCase):
         database.entries[0].mtime = datetime.now(timezone.utc)
         database.save()
 
+    def test_a_newer_cloud_history_is_reported_until_a_sync_reads_it(self):
+        # PLAN 41 (review 2026-12-15): another machine's newer release
+        # publishes a schema this one cannot read; status and the rescue
+        # check must say so, not only the journal.
+        import json as json_module
+
+        from kp_sync.daemon.rescue import history_is_newer
+        from kp_sync.state import NewerHistoryError
+
+        engine = self.engine("left")
+        engine.sync()
+        shared = self.remote / "kp-sync" / "state.json"
+        original = shared.read_bytes()
+        payload = json_module.loads(original)
+        shared.write_text(json_module.dumps(payload | {"schema_version": 99}))
+        with self.assertRaises(NewerHistoryError):
+            engine.sync()
+        newer = engine.status().newer_history
+        self.assertEqual(newer["schema_version"], 99)
+        self.assertIn("upgrade kp-sync on this machine", newer["message"])
+        self.assertTrue(history_is_newer(engine.run_directory))
+        marker = engine.run_directory / "newer-history.json"
+        self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+        # A dry run neither records success nor clears it.
+        with self.assertRaises(NewerHistoryError):
+            engine.sync(dry_run=True)
+        shared.write_bytes(original)
+        engine.sync(dry_run=True)
+        self.assertIsNotNone(engine.status().newer_history)
+        engine.sync()
+        self.assertIsNone(engine.status().newer_history)
+        self.assertFalse(history_is_newer(engine.run_directory))
+
     def test_two_hosts_recognize_stale_hub_without_password(
         self,
     ):
