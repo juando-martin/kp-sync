@@ -231,7 +231,11 @@ class AutostartCommandTest(Base):
             calls.append((action, resource, name))
             return 0
 
-        with patch("kp_sync.services.manage_service", side_effect=manage):
+        with patch(
+            "kp_sync.services.manage_service",
+            autospec=True,
+            side_effect=manage,
+        ):
             self.assertEqual(commands.autostart_command(self.config()), 0)
         self.assertEqual(calls, [("start", "relay", "office")])
 
@@ -241,13 +245,18 @@ class AutostartCommandTest(Base):
         with (
             patch(
                 "kp_sync.services.manage_service",
+                autospec=True,
                 side_effect=ServiceError("no systemd"),
             ),
             patch("kp_sync.relay.commands.log.error") as error,
         ):
             self.assertEqual(commands.autostart_command(self.config()), 1)
         self.assertIn("office", error.call_args[0][0])
-        with patch("kp_sync.services.manage_service", return_value=1):
+        with patch(
+            "kp_sync.services.manage_service",
+            autospec=True,
+            return_value=1,
+        ):
             self.assertEqual(commands.autostart_command(self.config()), 1)
 
     def test_a_running_relay_is_not_started_twice(self):
@@ -272,13 +281,19 @@ class CommandLineTest(Base):
 
         output = io.StringIO()
         with (
-            patch("kp_sync.cli.load_config", return_value=self.config()),
+            patch(
+                "kp_sync.cli.load_config",
+                autospec=True,
+                return_value=self.config(),
+            ),
+            # Not autospec: a test may have patched it already.
             patch(
                 "kp_sync.desktop_entries.default_install_paths",
                 return_value=self.paths,
             ),
             patch(
                 "kp_sync.sessions.session.kp_sync_executable",
+                autospec=True,
                 return_value=self.executable,
             ),
             contextlib.redirect_stderr(output),
@@ -483,6 +498,50 @@ class GuiEntryTest(Base):
             entries.gui_entry_problem(self.config(), self.paths),
         )
 
+    def test_refresh_keeps_a_login_entry_the_desktop_turned_off(self):
+        entries.install_gui(
+            self.config(),
+            executable=self.executable,
+            kinds=("autostart",),
+            paths=self.paths,
+        )
+        entries.sync_relay_entry(
+            self.config(), executable=self.executable, paths=self.paths
+        )
+        paths = [
+            self.paths.autostart_dir / "kp-sync-gui-test.desktop",
+            entries.relay_entry_path(self.config(), self.paths),
+        ]
+        for path in paths:
+            path.write_text(
+                path.read_text().replace(
+                    "X-GNOME-Autostart-enabled=true",
+                    "X-GNOME-Autostart-enabled=false\nHidden=true",
+                )
+            )
+        other = str(self.root / "bin" / "kp-sync-new")
+        entries.refresh_executable(self.config(), other, self.paths)
+        for path in paths:
+            text = path.read_text()
+            self.assertIn(f"Exec={other} ", text)
+            self.assertIn("X-GNOME-Autostart-enabled=false\n", text)
+            self.assertIn("Hidden=true\n", text)
+            self.assertNotIn("X-GNOME-Autostart-enabled=true", text)
+            self.assertTrue(text.endswith("X-kp-sync-Profile=test\n"))
+
+    def test_an_icon_that_cannot_be_installed_leaves_the_entries(self):
+        target = entries.icon_path(self.paths)
+        entries._make_directories(target.parent.parent)
+        target.parent.mkdir()
+        target.parent.chmod(0o775)  # refused: group-writable
+        with patch.object(entries, "error", autospec=True) as error:
+            written = entries.install_gui(
+                self.config(), executable=self.executable, paths=self.paths
+            )
+        self.assertTrue(written[0].exists())
+        self.assertFalse(target.exists())
+        self.assertIn("icon not installed", error.call_args[0][0])
+
     def test_refresh_restores_the_icon_of_the_windows_entry(self):
         entries.install_gui(
             self.config(), executable=self.executable, paths=self.paths
@@ -578,10 +637,12 @@ class WizardsProviderTest(Base):
         with (
             patch(
                 "kp_sync.desktop_entries.default_install_paths",
+                autospec=True,
                 return_value=self.paths,
             ),
             patch(
                 "kp_sync.sessions.session.kp_sync_executable",
+                autospec=True,
                 return_value=self.executable,
             ),
         ):

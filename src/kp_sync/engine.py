@@ -573,7 +573,14 @@ class SyncEngine:
                 "history is read again at the next synchronization"
             )
         for handle in credentials_for(self.config, self.run_directory):
-            if not handle.copy_exists() and not handle.external_present():
+            try:
+                missing = (
+                    not handle.copy_exists() and not handle.external_present()
+                )
+            except OSError:
+                # An unreadable drive: no note, never a failed status.
+                continue
+            if missing:
                 notes.append(
                     f"endpoint {handle.name}: its rclone configuration "
                     f"({handle.external}) is not available, normally "

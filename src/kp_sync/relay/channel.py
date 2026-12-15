@@ -376,7 +376,7 @@ class Channel:
             if self.on_refused is not None:
                 try:
                     self.on_refused(event.get("peer"))
-                except (OSError, ValueError) as exc:
+                except Exception as exc:  # a record never stops the relay
                     log.error(
                         f"relay {self.name}: cannot record the refusal: "
                         f"{exc}"

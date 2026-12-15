@@ -140,6 +140,15 @@ class StatusTest(unittest.TestCase):
             config.hub.parent.mkdir()
             config.hub.write_bytes(b"hub")
             self.assertEqual(notes(), ())
+            # An unreadable drive gives no note, not a failed status.
+            provided.unlink()
+            with patch(
+                "kp_sync.rclone_credentials.RcloneCredentials."
+                "external_present",
+                autospec=True,
+                side_effect=PermissionError("denied"),
+            ):
+                self.assertEqual(notes(), ())
 
     def test_status_uses_display_aliases_and_separates_unknown_sessions(self):
         with tempfile.TemporaryDirectory() as name:

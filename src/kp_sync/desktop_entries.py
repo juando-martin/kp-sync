@@ -25,11 +25,15 @@ from kp_sync.integration import (
     _safe_write,
     default_install_paths,
 )
+from kp_sync.log import error
 from kp_sync.services import _profile_part
 
 #: The key marking an entry as kp-sync's, valued with its profile.
 MARK = "X-kp-sync-Profile"
 _SAFE = re.compile(r"[A-Za-z0-9_./+-]+\Z")
+#: The desktop's own switches of an entry (a login entry turned off in
+#: its settings), which a refresh keeps.
+_SWITCHES = ("Hidden=", "X-GNOME-Autostart-enabled=")
 
 
 def profile_key(config) -> str:
@@ -158,7 +162,8 @@ def _ours(path: Path, config) -> bool | None:
                 f"({line[len(MARK) + 1:]}); leaving it alone"
             )
     raise InstallError(
-        f"refusing a desktop entry kp-sync did not write: {path}"
+        f"refusing a desktop entry kp-sync did not write: {path} (move "
+        "it away to let kp-sync write its own)"
     )
 
 
@@ -195,24 +200,26 @@ def sync_relay_entry(
 def relay_entry_problem(
     config, paths: InstallPaths | None = None
 ) -> str | None:
-    """Why the relay entry disagrees with the profile, or None."""
+    """Why the relay entry disagrees with the profile, or None; with
+    what to run when ``service install relays`` would fix it."""
     path = relay_entry_path(config, paths)
     try:
         present = _ours(path, config)
     except InstallError as exc:
-        return str(exc)
+        return str(exc)  # a file that command would refuse too
+    hint = "; run kp-sync service install relays"
     wanted = autostart_relays(config)
     if wanted and not present:
         return (
             f"{', '.join(wanted)} should start at login, but {path} is "
-            "missing"
+            f"missing{hint}"
         )
     if present and not wanted:
-        return f"{path} starts no relay (none has autostart = true)"
+        return f"{path} starts no relay (none has autostart = true){hint}"
     if present:
         executable = _exec_program(_read_regular_file(path))
         if executable is None or not os.access(executable, os.X_OK):
-            return f"{path} runs a missing program: {executable}"
+            return f"{path} runs a missing program: {executable}{hint}"
     return None
 
 
@@ -290,11 +297,41 @@ def gui_entries(config, paths: InstallPaths | None = None) -> dict:
 
 
 def _install_icon(paths: InstallPaths | None) -> None:
+    """Install the icon; a failure is reported, not raised: the
+    entries, already written, work without it."""
     target = icon_path(paths)
-    if os.path.lexists(target):
-        if _ICON_MARK not in _read_regular_file(target):
-            return  # someone else's kp-sync.svg: keep it
-    _write(target, ICON_SOURCE.read_text(encoding="utf-8"))
+    try:
+        if os.path.lexists(target):
+            if _ICON_MARK not in _read_regular_file(target):
+                return  # someone else's kp-sync.svg: keep it
+        _write(target, ICON_SOURCE.read_text(encoding="utf-8"))
+    except (InstallError, OSError) as exc:
+        error(f"kp-sync's icon not installed: {exc}")
+
+
+def _keep_switches(path: Path, contents: str) -> str:
+    """``contents`` with the desktop's switches (``_SWITCHES``) of the
+    entry now at ``path``: a login entry turned off stays off."""
+    try:
+        kept = [
+            line
+            for line in _read_regular_file(path).splitlines()
+            if line.startswith(_SWITCHES)
+        ]
+    except InstallError:
+        return contents
+    if not kept:
+        return contents
+    lines = [
+        line
+        for line in contents.splitlines()
+        if not line.startswith(_SWITCHES)
+    ]
+    mark = next(
+        (i for i, line in enumerate(lines) if line.startswith(f"{MARK}=")),
+        len(lines),
+    )
+    return "\n".join([*lines[:mark], *kept, *lines[mark:]]) + "\n"
 
 
 def _remove_icon_if_unused(paths: InstallPaths | None) -> None:
@@ -364,38 +401,45 @@ def refresh_executable(
     config, executable: str, paths: InstallPaths | None = None
 ) -> list[Path]:
     """Rewrite the ``Exec`` of this profile's existing entries for
-    ``executable`` (``post-install``); nothing is added or removed."""
+    ``executable`` (``post-install``); nothing is added or removed, and
+    an entry the desktop turned off stays off."""
     refreshed = []
     existing = gui_entries(config, paths)
     for kind, present in existing.items():
         if present:
-            refreshed.append(
-                _write(
-                    gui_entry_paths(config, paths)[kind],
-                    render_gui_entry(
-                        config, executable, autostart=kind == "autostart"
-                    ),
-                )
+            path = gui_entry_paths(config, paths)[kind]
+            rendered = render_gui_entry(
+                config, executable, autostart=kind == "autostart"
             )
-    if _ours(relay_entry_path(config, paths), config):
-        sync_relay_entry(config, executable=executable, paths=paths)
-        refreshed.append(relay_entry_path(config, paths))
+            refreshed.append(_write(path, _keep_switches(path, rendered)))
+    relay = relay_entry_path(config, paths)
+    if _ours(relay, config):
+        if autostart_relays(config):
+            rendered = render_relay_entry(config, executable)
+            _write(relay, _keep_switches(relay, rendered))
+        else:
+            sync_relay_entry(config, executable=executable, paths=paths)
+        refreshed.append(relay)
     if refreshed:
         _install_icon(paths)
     return refreshed
 
 
 def gui_entry_problem(config, paths: InstallPaths | None = None) -> str | None:
-    """Why the window's entries would not start it, or None."""
+    """Why the window's entries would not start it, or None; with what
+    to run when ``service install gui`` would fix it."""
     try:
         existing = gui_entries(config, paths)
     except InstallError as exc:
-        return str(exc)
+        return str(exc)  # a file that command would refuse too
     for kind, present in existing.items():
         if not present:
             continue
         path = gui_entry_paths(config, paths)[kind]
         executable = _exec_program(_read_regular_file(path))
         if executable is None or not os.access(executable, os.X_OK):
-            return f"{path} runs a missing program: {executable}"
+            return (
+                f"{path} runs a missing program: {executable}; run "
+                "kp-sync service install gui"
+            )
     return None

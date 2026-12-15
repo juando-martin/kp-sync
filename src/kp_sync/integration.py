@@ -1347,11 +1347,7 @@ def doctor(
             Check(
                 "gui:entry",
                 problem is None,
-                (
-                    "the window's desktop entries start this kp-sync"
-                    if problem is None
-                    else f"{problem}; run kp-sync service install gui"
-                ),
+                problem or "the window's desktop entries start this kp-sync",
             )
         )
 
@@ -1364,11 +1360,7 @@ def doctor(
             Check(
                 "relay:autostart",
                 problem is None,
-                (
-                    "the relays' login entry matches the profile"
-                    if problem is None
-                    else f"{problem}; run kp-sync service install relays"
-                ),
+                problem or "the relays' login entry matches the profile",
             )
         )
     if history:
