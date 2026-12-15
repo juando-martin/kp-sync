@@ -14,6 +14,8 @@ hold the details; design decisions live in the `design/` chapters.
 - A history written by a newer kp-sync is reported as such, with
   "upgrade kp-sync on this machine", instead of an unsupported schema;
   the rescue notification it causes says so first.
+- The Relays page lists the addresses a relay recently refused (not in
+  its allowed clients) and can add one to them after asking.
 - `status` and the window say why they show nothing: the history and
   database copy were cleared (as when the key drive is removed), or a
   cloud's rclone configuration is missing because the key drive that

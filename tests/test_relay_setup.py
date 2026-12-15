@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from kp_sync.config import load_config
 from kp_sync.gui import relay_setup as setup
@@ -138,6 +138,42 @@ class RelaySettingsTest(unittest.TestCase):
         self.assertEqual(config.relays, {})
         self.assertNotIn("relays", self.path.read_text())
         self.assertIn('db_path = "/vault/pass.kdbx"', self.path.read_text())
+
+    def test_allow_host_appends_once_and_keeps_the_file(self):
+        original = setup.written_relays(self.config())["office"]
+        with self.assertRaisesRegex(setup.RelaySetupError, "not an IP"):
+            setup.allow_host(self.config(), "office", original, "pc.example")
+        config = setup.allow_host(
+            self.config(), "office", original, "192.0.2.7"
+        )
+        self.assertEqual(
+            config.relays["office"]["allowed_hosts"],
+            ["10.0.0.0/8", "192.0.2.7"],
+        )
+        text = self.path.read_text()
+        self.assertIn("# the office PC", text)
+        self.assertIn("# by ssh", text)
+        # A table changed since the page read it is refused.
+        with self.assertRaisesRegex(setup.RelaySetupError, "changed"):
+            setup.allow_host(self.config(), "office", original, "192.0.2.8")
+        original = setup.written_relays(self.config())["office"]
+        setup.allow_host(self.config(), "office", original, "192.0.2.7")
+        self.assertEqual(self.path.read_text(), text)
+
+    def test_page_rows_list_refusals_not_yet_allowed(self):
+        from kp_sync.relay import refusals
+
+        runner = Mock(
+            return_value=subprocess.CompletedProcess([], 0, "active\n", "")
+        )
+        run_dir = self.root / "run"
+        with patch("kp_sync.paths.ensure_run_dir", return_value=run_dir):
+            refusals.record(run_dir, "office", "192.0.2.7")
+            refusals.record(run_dir, "office", "10.1.2.3")  # in 10/8
+            row = setup.relays(self.config(), runner=runner)[0]
+        self.assertEqual(
+            [item["peer"] for item in row["refused"]], ["192.0.2.7"]
+        )
 
     def test_page_rows(self):
         users.add(self.root / "users", "alice", "pw")

@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -1069,8 +1070,8 @@ class RelaysPage(Page):
     ``relays`` provides ``read_relays()``, ``relay_service(action,
     name)``, ``relay_check(name)``, ``relay_log(name)``,
     ``relay_dialog(row, parent)``, ``remove_relay(row)``,
-    ``relay_users_dialog(row, parent)`` and
-    ``relay_certificate_dialog(row, parent)`` (``None`` leaves the
+    ``allow_relay_host(row, peer)``, ``relay_users_dialog(row, parent)``
+    and ``relay_certificate_dialog(row, parent)`` (``None`` leaves the
     page read-only and empty). Reading contacts nothing: only **Check**
     reaches the intermediary.
     """
@@ -1150,6 +1151,26 @@ class RelaysPage(Page):
         row.addStretch(1)
         row.addWidget(self.journal)
         pane.addLayout(row)
+        # PLAN 40: clients the relay refused (not in allowed_hosts),
+        # which Windows only reports as a closed connection.
+        self.refused_label = _plain(
+            tr("Recently refused (not in the allowed clients):")
+        )
+        pane.addWidget(self.refused_label)
+        self.refused = QListWidget()
+        self.refused.setAccessibleName(tr("Addresses the relay refused"))
+        self.refused.setMaximumHeight(90)
+        self.refused.itemSelectionChanged.connect(self.update_buttons)
+        pane.addWidget(self.refused)
+        row = QHBoxLayout()
+        self.allow = QPushButton(tr("Allow this address..."))
+        self.allow.setAccessibleName(
+            tr("Add the selected address to the relay's allowed clients")
+        )
+        self.allow.clicked.connect(self.allow_selected)
+        row.addWidget(self.allow)
+        row.addStretch(1)
+        pane.addLayout(row)
         self.message = _plain("")
         self.message.setWordWrap(True)
         pane.addWidget(self.message)
@@ -1227,11 +1248,71 @@ class RelaysPage(Page):
         row = rows.pop()
         return self.rows[row] if 0 <= row < len(self.rows) else None
 
+    def show_refused(self) -> None:
+        """The selected relay's recent refusals."""
+        row = self.selected()
+        chosen = self.refused_peer()
+        self.refused.clear()
+        for item in (row or {}).get("refused") or ():
+            entry = QListWidgetItem(
+                tr("{peer}, last {time} ({count} times)").format(
+                    peer=item["peer"],
+                    time=item["last"].replace("T", " ")[:16],
+                    count=item["count"],
+                )
+            )
+            entry.setData(Qt.ItemDataRole.UserRole, item["peer"])
+            self.refused.addItem(entry)
+            if item["peer"] == chosen:
+                entry.setSelected(True)
+        shown = self.refused.count() > 0
+        for widget in (self.refused_label, self.refused, self.allow):
+            widget.setVisible(shown)
+
+    def refused_peer(self) -> str | None:
+        items = self.refused.selectedItems()
+        return items[0].data(Qt.ItemDataRole.UserRole) if items else None
+
+    def confirm_allow(self, peer: str, name: str) -> bool:
+        """Last question; No is the default."""
+        answer = QMessageBox.question(
+            self,
+            tr("Allow an address"),
+            tr(
+                "Add {peer} to the allowed clients of {name}? A client at "
+                "that address can then reach the relay; it still needs your "
+                "approval or a relay user. A running relay applies it when "
+                "restarted."
+            ).format(peer=peer, name=name),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def allow_selected(self) -> None:
+        row, peer = self.selected(), self.refused_peer()
+        if (
+            row is None
+            or peer is None
+            or self.relays is None
+            or self.acting.running
+            or not self.confirm_allow(peer, row["name"])
+        ):
+            return
+        relays = self.relays
+        self.action = "allow"
+        self.message.setText(tr("Allowing {peer}...").format(peer=peer))
+        self.acting.start(lambda: relays.allow_relay_host(row, peer))
+        self.update_buttons()
+
     def update_buttons(self) -> None:
         present = self.relays is not None
         idle = present and not self.acting.running
         row = self.selected()
         running = row is not None and row.get("state") in RUNNING
+        if self.sender() is not self.refused:
+            self.show_refused()
+        self.allow.setEnabled(idle and self.refused_peer() is not None)
         self.add.setEnabled(present)
         for button in (self.edit, self.users, self.certificate):
             button.setEnabled(present and row is not None)

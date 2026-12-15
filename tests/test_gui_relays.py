@@ -78,6 +78,10 @@ class FakeRelays:
         self.actions.append(("remove", row["name"]))
         return f"Removed {row['name']}."
 
+    def allow_relay_host(self, row, peer):
+        self.actions.append(("allow", row["name"], peer))
+        return f"Allowed {peer} for {row['name']}."
+
     def _dialog(self, what, row, parent):
         from PySide6.QtWidgets import QDialog
 
@@ -214,6 +218,36 @@ class RelaysPageTest(QtCase):
         with patch.object(page, "confirm_remove", return_value=True):
             page.remove.click()
         self.wait_for(lambda: "Removed home." in page.message.text())
+
+    def test_refused_addresses_can_be_allowed(self):
+        rows = [dict(row) for row in ROWS]
+        rows[0]["refused"] = [
+            {
+                "peer": "192.0.2.7",
+                "last": "2026-12-15T10:00:00+00:00",
+                "count": 3,
+            }
+        ]
+        page = self.page(rows)
+        page.table.selectRow(1)
+        self.assertTrue(page.refused.isHidden())
+        page.table.selectRow(0)
+        self.assertFalse(page.refused.isHidden())
+        self.assertEqual(
+            page.refused.item(0).text(),
+            "192.0.2.7, last 2026-12-15 10:00 (3 times)",
+        )
+        self.assertFalse(page.allow.isEnabled())
+        page.refused.item(0).setSelected(True)
+        self.assertTrue(page.allow.isEnabled())
+        with patch.object(page, "confirm_allow", return_value=False) as ask:
+            page.allow.click()
+        ask.assert_called_once_with("192.0.2.7", "home")
+        self.assertEqual(self.fake.actions, [])
+        with patch.object(page, "confirm_allow", return_value=True):
+            page.allow.click()
+        self.wait_for(lambda: "Allowed 192.0.2.7" in page.message.text())
+        self.assertEqual(self.fake.actions, [("allow", "home", "192.0.2.7")])
 
     def test_without_a_provider_it_stays_empty(self):
         from kp_sync.gui.app import RelaysPage
@@ -457,6 +491,23 @@ class RelayProviderTest(QtCase):
         self.assertIn("[relays.work]", self.path.read_text())
         self.assertIn("kept", self.wizards.remove_relay(self.row("work")))
         self.assertNotIn("[relays.work]", self.path.read_text())
+
+    def test_allowing_an_address_says_when_to_restart(self):
+        row = self.row()
+        self.assertEqual(
+            self.wizards.allow_relay_host(row, "192.0.2.7"),
+            "Allowed 192.0.2.7 for office.",
+        )
+        self.systemctl.return_value = subprocess.CompletedProcess(
+            [], 0, "active\n", ""
+        )
+        row = self.row()
+        self.assertIn("192.0.2.7", row["written"]["allowed_hosts"])
+        self.assertIn(
+            "stop and start the relay",
+            self.wizards.allow_relay_host(row, "192.0.2.8"),
+        )
+        self.assertIn("192.0.2.8", self.row()["written"]["allowed_hosts"])
 
     def test_an_unchanged_database_path_is_not_written_back(self):
         # Two relay windows show the shared db_path; one changes it,

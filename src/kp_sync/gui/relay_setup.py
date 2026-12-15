@@ -282,6 +282,35 @@ def edit_relay(
     return _edit(config, change, edit=edit)
 
 
+def allow_host(config, name: str, original: dict, peer: str, *, edit=None):
+    """Add the IP address ``peer`` to ``[relays.NAME] allowed_hosts``
+    (PLAN 40), refusing a table changed since ``original`` was read.
+    A running relay applies it when restarted.
+
+    Raises:
+        RelaySetupError: Not an address, or the table changed.
+    """
+    import ipaddress
+
+    try:
+        address = str(ipaddress.ip_address(peer))
+    except ValueError as exc:
+        raise RelaySetupError(f"not an IP address: {peer!r}") from exc
+
+    def change(document):
+        import tomlkit
+
+        relays = _find(document, name, original)
+        hosts = relays[name].get("allowed_hosts")
+        if hosts is None:
+            hosts = tomlkit.array()
+            relays[name]["allowed_hosts"] = hosts
+        if address not in [str(item) for item in hosts]:
+            hosts.append(address)
+
+    return _edit(config, change, edit=edit)
+
+
 def remove_relay(config, name: str, original: dict, *, edit=None):
     """Remove ``[relays.NAME]``; its certificate, key and users stay.
 
@@ -361,9 +390,15 @@ def relays(config, *, runner=subprocess.run) -> list[dict]:
     ``db_path``, ``state`` (its unit's, or ``unknown``),
     ``certificate`` (:func:`certificate`), ``users_file``, ``users``
     (a count, or ``None`` when the file cannot be read),
-    ``users_error`` and ``written`` (the table as the file has it).
+    ``users_error``, ``written`` (the table as the file has it) and
+    ``refused`` (recent refusals not yet allowed, from
+    :func:`kp_sync.relay.refusals.recent`).
     """
+    from kp_sync.paths import ensure_run_dir
+    from kp_sync.relay import hosts, refusals
     from kp_sync.services import ServiceError, _state, service_unit
+
+    run_dir = ensure_run_dir(config.profile)
 
     try:
         written = written_relays(config)
@@ -394,6 +429,13 @@ def relays(config, *, runner=subprocess.run) -> list[dict]:
                 "users": count,
                 "users_error": problem,
                 "written": written.get(name, {}),
+                "refused": [
+                    item
+                    for item in refusals.recent(run_dir, name)
+                    if not hosts.covers(
+                        settings["allowed_hosts"], item["peer"]
+                    )
+                ],
             }
         )
     return rows

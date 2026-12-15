@@ -3287,6 +3287,19 @@ class Wizards:
             "are kept."
         )
 
+    def allow_relay_host(self, row, peer: str) -> str:
+        """Add ``peer`` to the relay's ``allowed_hosts`` (PLAN 40)."""
+        from kp_sync.gui import relay_setup as setup
+
+        config = self.current_config()
+        setup.allow_host(config, row["name"], dict(row["written"]), peer)
+        if row.get("state") in ACTIVE:
+            return (
+                f"Allowed {peer} for {row['name']}; stop and start the relay "
+                "to apply it."
+            )
+        return f"Allowed {peer} for {row['name']}."
+
     def relay_users_dialog(self, row, parent=None) -> RelayUsersDialog:
         from kp_sync.gui import relay_setup as setup
 

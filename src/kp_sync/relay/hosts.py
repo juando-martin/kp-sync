@@ -80,3 +80,30 @@ def parse_entries(entries):
     if not isinstance(entries, list) or not entries:
         raise ValueError("allowed_hosts must be a non-empty list")
     return [parse_entry(entry) for entry in entries]
+
+
+def covers(entries, peer):
+    """Whether ``entries`` admit the IP address ``peer`` without a name
+    lookup (any, address, network or address pattern); host-name entries
+    are not resolved, so they never count. For display only (PLAN 40):
+    the relay program decides."""
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    if address.version == 6 and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    for entry in entries:
+        try:
+            kind, value = parse_entry(entry)
+        except ValueError:
+            continue
+        if kind == "any" or (kind == "address" and value == str(address)):
+            return True
+        if kind == "network" and address in ipaddress.ip_network(value):
+            return True
+        if kind == "glob" and address.version == 4:
+            octets = str(address).split(".")
+            if all(p in ("*", o) for p, o in zip(value.split("."), octets)):
+                return True
+    return False

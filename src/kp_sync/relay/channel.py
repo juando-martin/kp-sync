@@ -86,6 +86,7 @@ class Channel:
         *,
         key=None,
         on_ports=None,
+        on_refused=None,
         ssh_prefix=("ssh",),
         remote_dir="/tmp",
         popen=subprocess.Popen,
@@ -100,6 +101,8 @@ class Channel:
             local_socket: The laptop server's unix socket.
             key: The key file's bytes, or None without a key file.
             on_ports: Called with the ports each relay program reports.
+            on_refused: Called with each address the relay program
+                refused (not in ``allowed_hosts``).
             ssh_prefix: The ssh program and options before the rest.
             remote_dir: Directory of the remote forward socket.
             popen: ``subprocess.Popen`` (tests inject another).
@@ -111,6 +114,7 @@ class Channel:
         self.local_socket = str(local_socket)
         self.key = key
         self.on_ports = on_ports
+        self.on_refused = on_refused
         self.ssh_prefix = list(ssh_prefix)
         self.remote_dir = remote_dir.rstrip("/") or "/"
         self.popen = popen
@@ -353,6 +357,14 @@ class Channel:
                 f"relay {self.name}: refused {event.get('peer', '?')} "
                 "(not in allowed_hosts)"
             )
+            if self.on_refused is not None:
+                try:
+                    self.on_refused(event.get("peer"))
+                except (OSError, ValueError) as exc:
+                    log.error(
+                        f"relay {self.name}: cannot record the refusal: "
+                        f"{exc}"
+                    )
         elif kind == "error":
             log.error(f"relay {self.name}: {event.get('message', '')}")
         elif kind == "bye":

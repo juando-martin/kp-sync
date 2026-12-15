@@ -529,6 +529,25 @@ class ServeTest(ServeBase):
         self.assertTrue(self.log.seen("ssh channel failed: TypeError"))
         self.assertEqual(self.client.operations(), ["BEGIN", "END"])
 
+    def test_refusals_are_recorded_for_the_page(self):
+        # PLAN 40: the channel's refusals land in the profile's runtime
+        # directory, under the relay's name.
+        from kp_sync.relay import refusals
+
+        def run(channel):
+            channel.on_refused("192.0.2.7")
+            return 0
+
+        with mock.patch.object(
+            service.Channel, "run", autospec=True, side_effect=run
+        ):
+            self.start_relay()
+            self.thread.join(30)
+        self.assertEqual(
+            [item["peer"] for item in refusals.recent(self.run_dir, "office")],
+            ["192.0.2.7"],
+        )
+
     def test_start_serve_and_stop_in_order(self):
         self.start_relay()
         self.listening()

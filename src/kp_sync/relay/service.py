@@ -27,7 +27,7 @@ from kp_sync.access_ops import (
 from kp_sync.daemon.client import ClientError, DaemonRefused
 from kp_sync.daemon.protocol import ProtocolError
 from kp_sync.paths import ensure_private_directory
-from kp_sync.relay import daemon_ops, users
+from kp_sync.relay import daemon_ops, refusals, users
 from kp_sync.relay.channel import Channel
 from kp_sync.relay.http import RelayServer, RelayState
 from kp_sync.relay.settings import MAX_KEY_FILE
@@ -351,6 +351,7 @@ def _run_locked(
             socket_path,
             key=key,
             on_ports=state.set_ports,
+            on_refused=lambda peer: refusals.record(run_dir, name, peer),
             **channel_options,
         )
         if key is not None:

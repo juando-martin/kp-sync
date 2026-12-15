@@ -537,6 +537,16 @@ command printed is shown.
     recent lines as the Daemon page does. **Check** runs
     `relay check NAME` (it contacts the intermediary over ssh, so only
     on the button) and shows its output.
+  - **Recently refused** (PLAN 40): Windows reports a client outside
+    `allowed_hosts` only as a closed connection, so the selected relay's
+    refused addresses are listed (last time and count, from the runtime
+    record in the relay chapter's Allow-list section), leaving out those
+    its entries already cover without a name lookup (address, network,
+    `*`, address pattern; `relay.hosts.covers`). **Allow this
+    address...** asks first (No the default) and appends the address to
+    `allowed_hosts` by the same record-and-content rule as **Edit...**;
+    a running relay applies it after **Stop** and **Start**, which the
+    message says.
   - **Add...**, **Edit...** and **Remove** change `[relays.NAME]` with
     `config_edit.edit_config` and the Settings page's rules (the record
     found by its name and its content when the window opened; the whole

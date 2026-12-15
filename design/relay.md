@@ -422,7 +422,11 @@ otherwise, if there are host-name entries, a reverse lookup whose name
 out after 3 s and fail closed; results are cached per address for 60 s.
 `*.SUFFIX` matches exactly one label, `**.SUFFIX` one or more,
 case-insensitively without a trailing dot. No match → close, `rejected`
-event (once per peer per minute). Otherwise connect to the forward
+event (once per peer per minute). The laptop logs it and keeps the last
+20 refused addresses per relay for a week in
+`RUN_DIR/relay/refusals-NAME.json` (0600; address, last time, count;
+anything but a plain IP address is ignored), which the Relays page
+lists (PLAN 40). Otherwise connect to the forward
 socket, write the PROXY line (for an IPv4-mapped peer both addresses
 unmapped and `TCP4`), and copy bytes both ways until either side closes.
 Payload bytes are never parsed, stored or logged.

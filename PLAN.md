@@ -601,11 +601,12 @@ join this list as one line and wait their turn. Added 2026-12-15
     or an autostart entry, shared with PLAN 38's), and what happens when
     ssh cannot reach the intermediary or needs an unlocked key at that
     moment (retry, then a notification as in PLAN 37). Small.
-40. **Show who the relay refused.** Approved 2026-12-15 (owner).
-    alpha's first Windows open failed with "the underlying connection was closed"; only the journal
-    said `refused ADDRESS (not in allowed_hosts)`. The Relays page could
-    list recent refusals with an **Allow this address...** action
-    (editing `allowed_hosts` after confirmation). Small.
+40. **Show who the relay refused.** Done 2026-12-15 (the runtime
+    record `relay/refusals-NAME.json`, the Relays page's Recently refused
+    list and **Allow this address...**). Approved 2026-12-15 (owner).
+    alpha's first Windows open failed with "the underlying connection
+    was closed"; only the journal said `refused ADDRESS (not in
+    allowed_hosts)`.
 41. **Say when history is from a newer kp-sync.** Done 2026-12-15
     (`state.NewerHistoryError` and the runtime marker
     `newer-history.json`, which a sync stopped by a newer shared history
