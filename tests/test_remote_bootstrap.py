@@ -177,6 +177,20 @@ class BootstrapTest(unittest.TestCase):
         self.assertIn('File "relé.py", line 7, in f\n    return 1 / 0', err)
         self.assertTrue(err.endswith("ZeroDivisionError: division by zero\n"))
 
+    def test_tracebacks_read_the_registered_source(self):
+        # Before 3.13 the built-in hook reads source lines from disk
+        # (CI's 3.11 and 3.12 showed none); traceback's reads linecache.
+        proc = start()
+        rb.send_code(
+            proc,
+            "import sys, traceback\n"
+            "print(sys.excepthook is traceback.print_exception)\n",
+        )
+        self.assertEqual(proc.wait(10), 0)
+        out = proc.stdout.read().decode("utf-8")
+        close_pipes(proc)
+        self.assertEqual(out, "True\n")
+
     def test_refused_before_sending(self):
         for source, error in (
             ("def (:\n", SyntaxError),

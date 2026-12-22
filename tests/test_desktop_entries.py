@@ -628,9 +628,9 @@ class GuiDoctorAndRefreshTest(DoctorTest):
 
 class WizardsProviderTest(Base):
     def test_set_gui_entry_writes_only_its_kind(self):
-        from kp_sync.gui.wizards import Wizards
-
         try:
+            from kp_sync.gui.wizards import Wizards
+
             wizards = Wizards(self.config())
         except ImportError:
             self.skipTest("PySide6 is not installed")

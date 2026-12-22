@@ -3,6 +3,14 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Fixed
+
+- A relay error raised on an intermediary with Python 3.11 or 3.12
+  shows the relay program's source lines in its traceback again (only
+  3.13 showed them).
+
 ## 0.15.0 (2026-12-15)
 
 ### Added

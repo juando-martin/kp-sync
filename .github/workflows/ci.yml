@@ -75,11 +75,12 @@ jobs:
         run: |
           mkdir -p -m 700 "$HOME/kp-sync-tmp"
           echo "TMPDIR=$HOME/kp-sync-tmp" >> "$GITHUB_ENV"
-      - name: Libraries for Qt's offscreen platform
+      - name: Libraries for Qt's offscreen platform, keepassxc-cli
+        # keepassxc-cli for the New database window's "Create it here".
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libgl1 libxkbcommon0 \
-            libfontconfig1 libdbus-1-3
+            libfontconfig1 libdbus-1-3 keepassxc
       - name: Install with the gui extra
         run: python -m pip install -e '.[gui,dev]'
       - name: Qt and gui-extra tests (none may skip)
@@ -89,7 +90,7 @@ jobs:
           GUI_TESTS=$(printf '%s\n' tests/test_gui*.py \
             | sed 's#/#.#g; s#\.py$##')
           python -m unittest -v $GUI_TESTS tests.test_ui_qt \
-            tests.test_config_edit \
+            tests.test_config_edit tests.test_desktop_entries \
             2>&1 | tee "$RUNNER_TEMP/qt-tests.log"
           test "${PIPESTATUS[0]}" -eq 0
           if grep -E '\.\.\. skipped' "$RUNNER_TEMP/qt-tests.log"; then

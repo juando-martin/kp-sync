@@ -62,6 +62,18 @@ class EventStreamTest(Base):
                 return event
         self.fail(f"no {kind} event")
 
+    def finished_sync(self, events, seconds=5):
+        """The next ``sync`` event of a finished run: the start of that
+        run (``last`` not yet set) may or may not reach the stream
+        first, depending on timing."""
+        deadline = time.monotonic() + seconds
+        while True:
+            event = self.next_event(
+                events, "sync", max(deadline - time.monotonic(), 0.1)
+            )
+            if not event["syncing"] and event["last"] is not None:
+                return event
+
     def assert_ends(self, events, seconds=5):
         """The stream ends, without an error, within ``seconds``."""
         deadline = time.monotonic() + seconds
@@ -110,7 +122,7 @@ class EventStreamTest(Base):
                 self.assertTrue(self.next_event(events, "sync")["syncing"])
             self.assertFalse(self.next_event(events, "sync")["syncing"])
             controller.sync({"ui": "none"})
-            ended = self.next_event(events, "sync")
+            ended = self.finished_sync(events)
             self.assertEqual(ended["runs"], 1)
             self.assertEqual(ended["last"]["run"], 1)
             self.assertIsInstance(ended["last"]["action"], str)
@@ -130,7 +142,7 @@ class EventStreamTest(Base):
                 self.assertRaises(RuntimeError),
             ):
                 controller.sync({"ui": "none"})
-            last = self.next_event(events, "sync")["last"]
+            last = self.finished_sync(events)["last"]
             self.assertEqual(last["action"], "failed")
 
     def test_decisions_are_counted_without_their_content(self):

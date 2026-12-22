@@ -28,7 +28,10 @@ the code is sent. The sender writes everything below in one go:
 3. Stage 1 compiles the text under the given file name. It also
    registers the text in ``linecache`` under that name, split into lines
    the way Python counts them, so tracebacks, warnings and ``inspect``
-   show the code's file name, line numbers and source lines.
+   show the code's file name, line numbers and source lines. Before
+   Python 3.13 the built-in ``sys.excepthook`` reads source lines from
+   disk, not ``linecache``, so stage 1 replaces it with
+   ``traceback.print_exception``, which reads ``linecache``.
 4. Only after the code has been compiled does stage 1 write
    ``\\nkp-bootstrap <token>\\n`` to stdout and then execute the code in
    a fresh namespace holding only ``__name__`` (``exec`` adds
@@ -156,6 +159,7 @@ def stage1_line(token, filename="<remote>"):
         "(lambda s, f: (lambda c: ("
         "s.stdout.buffer.write(b'\\nkp-bootstrap %(token)s\\n'), "
         "s.stdout.buffer.flush(), "
+        "setattr(s, 'excepthook', __import__('traceback').print_exception), "
         "exec(c, {'__name__': '__remote__'})))"
         "((lambda t: (__import__('linecache').cache.__setitem__(f, "
         "(len(t), None, __import__('io').StringIO(t, None).readlines(), "
