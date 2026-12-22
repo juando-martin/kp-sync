@@ -224,6 +224,14 @@ class RetireCopyEngineTest(unittest.TestCase):
         self.assertIn("pending decision", " ".join(blocked["blockers"]))
         self.assertNotIn("revoke", " ".join(blocked["warnings"]))
 
+    def test_a_session_does_not_hold_the_version(self):
+        state = HistoryState()
+        state.commit(SHA_A, (), "h", (OLD, "session:r:aa"), size=1)
+        state.save(self.run_dir / "state.json")
+        preview = self.engine().copy_retire_preview(OLD)
+        self.assertEqual(preview["held_by"], [])
+        self.assertFalse(preview["eligible"])
+
     def test_an_enabled_cloud_endpoint_is_refused(self):
         class Endpoint:
             identity = CLOUD

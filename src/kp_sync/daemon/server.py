@@ -768,6 +768,7 @@ class Controller:
                             # or hash still triggers, polls still retry.
                             self.watch.read()
                             self.failed_hub = file_hash(self.config.hub)
+                            self._update_rescue()
                     raise
                 after = file_hash(self.config.hub)
                 if not request.get("dry_run", False):
@@ -785,8 +786,7 @@ class Controller:
                         if before != after and self.apps is not None:
                             with self.app_gate:
                                 self.apps.hub_updated()
-                        if self.rescue is not None:
-                            self.rescue_needed = self.rescue.update()
+                        self._update_rescue()
                         self.watch.read()
                         self.has_reachable_copy = after is not None or any(
                             state != "missing"
@@ -818,6 +818,15 @@ class Controller:
                     }
                     self.inflight -= 1
                     self.triggers.idle_since = self.clock()
+
+    def _update_rescue(self):
+        """Check the hub after a run; a problem never fails the run."""
+        if self.rescue is None:
+            return
+        try:
+            self.rescue_needed = self.rescue.update()
+        except Exception as exc:
+            error(f"rescue check failed: {exc}")
 
     def queue_sync(self, request=None, connection=None):
         """Queue sync and coalesce ordinary requests into one follow-up.

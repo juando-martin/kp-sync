@@ -50,30 +50,35 @@ def backup_file(
         destination = directory / f"{timestamp}-{safe_identity}-{suffix}.kdbx"
         suffix += 1
 
-    with (
-        source_path.open("rb") as source_file,
-        destination.open("xb") as backup,
-    ):
-        os.fchmod(backup.fileno(), 0o600)
-        shutil.copyfileobj(source_file, backup)
-        backup.flush()
-        os.fsync(backup.fileno())
+    with source_path.open("rb") as source_file:
+        with destination.open("xb") as backup:
+            try:
+                os.fchmod(backup.fileno(), 0o600)
+                shutil.copyfileobj(source_file, backup)
+                backup.flush()
+                os.fsync(backup.fileno())
+            except BaseException:
+                # A partial file would count as a backup.
+                destination.unlink()
+                raise
     _fsync_directory(directory)
 
-    backups = sorted(
+    # The new one stays whatever its name: the clock may have gone back.
+    older = sorted(
         (
             path
             for path in directory.glob("*.kdbx")
-            if re.search(
+            if path != destination
+            and re.search(
                 rf"-{re.escape(safe_identity)}(?:-\d+)?\.kdbx\Z", path.name
             )
         ),
         key=lambda path: path.name,
         reverse=True,
     )
-    for old in backups[keep:]:
+    for old in older[keep - 1 :]:
         old.unlink()
-    if len(backups) > keep:
+    if len(older) >= keep:
         _fsync_directory(directory)
     return destination
 

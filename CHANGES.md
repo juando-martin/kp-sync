@@ -20,6 +20,18 @@ hold the details; design decisions live in the `design/` chapters.
 - A copy that holds the newest version but has no record (a hub after
   its path or `/etc/machine-id` changed) updates the others instead of
   asking for the password to merge.
+- Changing only the database's encryption settings (key derivation or
+  cipher) is synchronized; with a cached password it was taken for a
+  plain re-save and undone.
+- A database held only by this machine and one of its sessions counts
+  as not synced: logout would have lost it without a rescue offer. The
+  offer also comes after a failed synchronization, and an outstanding
+  notification, an unusual or full drive, the file's mode or the host
+  name no longer prevent it.
+- `repair-history --apply` is no longer blocked by the pending decision
+  that asks for it.
+- A backup is kept when the clock has gone back, and a failed one leaves
+  no partial file.
 - A damaged database copy is reported as such instead of stopping the
   synchronization with an internal error.
 

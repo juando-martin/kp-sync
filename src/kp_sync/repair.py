@@ -18,7 +18,11 @@ from kp_sync.history import contract_versions
 from kp_sync.kdbx import KdbxError, inspect_kdbx
 from kp_sync.lock import file_lock
 from kp_sync.paths import ensure_run_dir
+from kp_sync.pending import PendingStore
 from kp_sync.state import StateError
+
+# The pending decision that asks for this repair; it cannot block it.
+LOST_BASES = "history-bases:lost"
 
 
 def _present(size, expected) -> bool:
@@ -117,7 +121,7 @@ def repair_history(config, *, apply=False, writers_paused=False, engine=None):
                 keep_days=config.baseline["keep_days"],
             )
             state = manager.load(temporary, read_only=not apply)
-            blockers = list(_blockers(runtime))
+            blockers = _blockers(runtime, ignore={LOST_BASES})
             blockers += [
                 f"unavailable history: {name}"
                 for name, outcome in manager.publication_outcomes.items()
@@ -187,4 +191,5 @@ def repair_history(config, *, apply=False, writers_paused=False, engine=None):
             state.save(runtime / "state.json")
             manager.save(state, temporary, sources=local)
             report["stores"] = dict(manager.publication_outcomes)
+            PendingStore(runtime).resolve(LOST_BASES)
     return report

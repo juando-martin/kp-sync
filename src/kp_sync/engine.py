@@ -64,7 +64,7 @@ from kp_sync.history import (
     merge_base,
     sha256_file,
 )
-from kp_sync.kdbx import KdbxError, inspect_kdbx
+from kp_sync.kdbx import KdbxError, encryption_settings, inspect_kdbx
 from kp_sync.lock import acquire_lock, file_lock
 from kp_sync.log import debug, debug_enabled, error, info
 from kp_sync.merge import (
@@ -799,7 +799,9 @@ class SyncEngine:
                 other.version
                 for key, other in state.copies.items()
                 if key != identity
-                # Others may be earlier identities of this hub.
+                # Others may be earlier identities of this hub, and a
+                # session's copy goes with the session.
+                and not key.startswith("session:")
                 and (not key.startswith("hub:") or key == self.hub_identity)
             }
             if not any(
@@ -851,10 +853,13 @@ class SyncEngine:
                 blockers.append("it has no record in the history")
         else:
             # The holders drive-retire accepts: another hub's record may
-            # be this hub's own under an earlier identity.
+            # be this hub's own under an earlier identity, and a
+            # session's copy goes with the session.
             for key, other in sorted(state.copies.items()):
-                if key == identity or (
-                    key.startswith("hub:") and key != self.hub_identity
+                if (
+                    key == identity
+                    or key.startswith("session:")
+                    or (key.startswith("hub:") and key != self.hub_identity)
                 ):
                     continue
                 if other.version == record.version or is_ancestor(
@@ -3506,9 +3511,34 @@ class SyncEngine:
                 # An optional shortcut: verification and merges report
                 # a damaged copy.
                 continue
-            if digest == version.content_hash:
+            if digest == version.content_hash and self._same_encryption(
+                observation, record.version, observations, state
+            ):
                 result[observation.identity] = record.version
         return result
+
+    def _same_encryption(
+        self,
+        observation: Observation,
+        version: str,
+        observations: list[Observation],
+        state: HistoryState,
+    ) -> bool:
+        """Whether a re-save kept the cipher and key derivation.
+
+        They are in the header, which the content hash does not cover:
+        without this, changing only them would be undone as a re-save.
+        An unavailable base decides nothing, so the copy is a change.
+        """
+        try:
+            base = self._version_path(
+                version, {item.identity: item for item in observations}, state
+            )
+            return base is not None and encryption_settings(
+                base
+            ) == encryption_settings(observation.local_path)
+        except (OSError, KdbxError, StateError, SyncError):
+            return False
 
     def _cached_password(self) -> str | None:
         # Optional hashing must neither prompt nor mask the configured

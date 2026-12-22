@@ -240,7 +240,10 @@ command is a short client that sends it a request over a Unix socket.
   only copy of its content and a display is available, the same offer is
   shown as a dialog (Qt with the Qt dialogs, else zenity; see the GUI
   chapter) that waits up to `rescue_wait` (default 60 s, within
-  `TimeoutStopSec`) for a drive. A rescue file is brought back with
+  `TimeoutStopSec`) for a drive. The check follows every run, failed ones
+  too. A session's staged copy is no other copy: it is in the same
+  runtime storage. A notification, drive or listing that fails is logged
+  and never stops the offer, the other drives or the run. A rescue file is brought back with
   `kp-sync restore --merge --file`, or by attaching the drive. Nothing is
   written to the machine's own disk.
 - **Crash**: the service has `Restart=on-failure`; named leases and

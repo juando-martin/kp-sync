@@ -17,12 +17,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Any, Mapping
 
-from kp_sync.drives import Drive, DriveEndpoint
+from kp_sync import log
+from kp_sync.drives import (
+    Drive,
+    DriveEndpoint,
+    DriveError,
+    _validate_identity,
+    drive_identity,
+)
 from kp_sync.host_identity import hub_identity
 from kp_sync.kdbx import KdbxError, inspect_kdbx
 from kp_sync.state import HistoryState, NewerHistoryError, StateError
 from kp_sync.pending import PendingError, PendingStore
-from kp_sync.drives import _validate_identity
 from kp_sync.log import logged
 
 
@@ -79,7 +85,7 @@ class RescueManager:
         Args:
             hub: Runtime hub file to preserve.
             drive: Eligible removable drive descriptor.
-            host: Safe hostname used in the rescue filename.
+            host: Host name, made safe for the rescue filename.
             expected_sha256: Optional hub digest for race detection.
 
         Returns:
@@ -101,16 +107,13 @@ class RescueManager:
             raise RescueError(
                 "rescue source must be a regular, non-symlink hub file"
             )
-        if source_mode & 0o077:
-            raise RescueError("rescue source permissions are not private")
         digest = _sha256(source)
         if expected_sha256 is not None and digest != expected_sha256:
             raise RescueError(
                 "hub changed before rescue; retry after a fresh sync check"
             )
         self._verify(source, digest)
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", host):
-            raise RescueError("host name is not safe for a rescue filename")
+        host = re.sub(r"[^A-Za-z0-9_.-]", "_", host)[:64]
         timestamp = (
             self.clock().astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         )
@@ -225,7 +228,7 @@ class RescueCoordinator:
         self._notified_digests: set[str] = set()
         self._rescued: dict[str, set[str]] = {}
         self._notification_process: Any | None = None
-        self.discovery_errors: list[str] = []
+        self._reported: set[str] = set()
 
     @property
     def rescue_needed(self) -> bool:
@@ -294,7 +297,6 @@ class RescueCoordinator:
         saved_identities = self._rescued.setdefault(digest, set())
         attached = _attached_drive_identities(self.runtime)
         results: list[RescueResult] = []
-        self.discovery_errors.clear()
         for drive in self.mounts_provider():
             try:
                 identity = _validate_identity(drive.identity)
@@ -306,8 +308,12 @@ class RescueCoordinator:
                     host=self.config.host,
                     expected_sha256=digest,
                 )
-            except RescueError as exc:
-                self.discovery_errors.append(str(exc))
+            except (RescueError, DriveError) as exc:
+                # Retried at the next check, but reported once.
+                message = f"no rescue copy on {drive.identity}: {exc}"
+                if message not in self._reported:
+                    self._reported.add(message)
+                    log.error(message)
                 continue
             saved_identities.add(identity)
             results.append(result)
@@ -385,9 +391,9 @@ class RescueCoordinator:
                 env=self.environ,
             )
         except OSError as exc:
-            raise RescueError(
-                f"cannot show rescue notification: {exc}"
-            ) from exc
+            # The copy to an attached drive must still be tried.
+            log.error(f"cannot show rescue notification: {exc}")
+            return
         if self._notification_process.stdout is not None:
             os.set_blocking(self._notification_process.stdout.fileno(), False)
         self._notification_action = action
@@ -416,9 +422,12 @@ class RescueCoordinator:
         action = getattr(self, "_notification_action", None)
         self._notification_action = None
         if process.returncode:
-            raise RescueError(
+            # Also when systemd ends the whole unit at logout, just
+            # before the shutdown question.
+            log.error(
                 f"rescue notification failed: {error or process.returncode}"
             )
+            return
         if output == "save" and action is not None:
             action()
 
@@ -512,7 +521,8 @@ def removable_mounts(
         Writable removable drives with validated filesystem identities.
 
     Raises:
-        RescueError: If system queries fail or return malformed data.
+        RescueError: If the devices cannot be listed. A drive that
+            cannot be inspected is logged and left out.
     """
     run = runner
     # --tree: without a NAME column lsblk prints a flat list, and a
@@ -555,6 +565,67 @@ def removable_mounts(
 
     candidates: dict[tuple[str, str], Drive] = {}
 
+    def inspect(point: str, serial: str, fs_uuid: str) -> None:
+        """Add one mounted removable filesystem if it is writable."""
+        identity = drive_identity(serial, fs_uuid)
+        mount = Path(point)
+        try:
+            metadata = mount.lstat()
+        except OSError:
+            return
+        if not stat.S_ISDIR(metadata.st_mode) or mount.is_symlink():
+            return
+        if not os.access(mount, os.W_OK | os.X_OK):
+            return
+        try:
+            mount_result = run(
+                [
+                    "findmnt",
+                    "--noheadings",
+                    "--output",
+                    "OPTIONS",
+                    "--target",
+                    str(mount),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RescueError(
+                f"cannot inspect mount options for {mount}: {exc}"
+            ) from exc
+        if mount_result.returncode:
+            detail = (
+                mount_result.stderr or ""
+            ).strip() or mount_result.returncode
+            raise RescueError(
+                f"cannot determine whether {mount} is read-only: {detail}"
+            )
+        options = mount_result.stdout.strip().split(",")
+        if not options or "ro" in options:
+            return
+        if "rw" not in options:
+            raise RescueError(
+                f"mount options for {mount} do not establish writability"
+            )
+        actual_identity = (
+            identity_resolver(mount)
+            if identity_resolver is not None
+            else identity
+        )
+        if actual_identity != identity:
+            raise RescueError(
+                f"removable-drive identity changed at {mount}: "
+                f"expected {identity}"
+            )
+        candidates[(identity, str(mount))] = Drive(
+            identity,
+            mount,
+            datetime.now(timezone.utc).isoformat(),
+        )
+
     def walk(
         device: dict[str, Any],
         *,
@@ -595,69 +666,13 @@ def removable_mounts(
             and isinstance(fs_uuid, str)
             and fs_uuid
         ):
-            identity = _validate_identity(f"{serial}:{fs_uuid}")
             for point in mountpoints:
                 if not point:
                     continue
-                mount = Path(point)
                 try:
-                    metadata = mount.lstat()
-                except OSError:
-                    continue
-                if not stat.S_ISDIR(metadata.st_mode) or mount.is_symlink():
-                    continue
-                if not os.access(mount, os.W_OK | os.X_OK):
-                    continue
-                try:
-                    mount_result = run(
-                        [
-                            "findmnt",
-                            "--noheadings",
-                            "--output",
-                            "OPTIONS",
-                            "--target",
-                            str(mount),
-                        ],
-                        capture_output=True,
-                        text=True,
-                        timeout=5,
-                        check=False,
-                    )
-                except (OSError, subprocess.SubprocessError) as exc:
-                    raise RescueError(
-                        f"cannot inspect mount options for {mount}: {exc}"
-                    ) from exc
-                if mount_result.returncode:
-                    detail = (
-                        mount_result.stderr or ""
-                    ).strip() or mount_result.returncode
-                    raise RescueError(
-                        f"cannot determine whether {mount} is read-only: "
-                        f"{detail}"
-                    )
-                options = mount_result.stdout.strip().split(",")
-                if not options or "ro" in options:
-                    continue
-                if "rw" not in options:
-                    raise RescueError(
-                        f"mount options for {mount} do not establish "
-                        "writability"
-                    )
-                actual_identity = (
-                    identity_resolver(mount)
-                    if identity_resolver is not None
-                    else identity
-                )
-                if actual_identity != identity:
-                    raise RescueError(
-                        f"removable-drive identity changed at {mount}: "
-                        f"expected {identity}"
-                    )
-                candidates[(identity, str(mount))] = Drive(
-                    identity,
-                    mount,
-                    datetime.now(timezone.utc).isoformat(),
-                )
+                    inspect(point, serial, fs_uuid)
+                except (RescueError, DriveError) as exc:
+                    log.error(f"removable drive at {point} left out: {exc}")
         children = device.get("children", [])
         if children is None:
             children = []
@@ -723,7 +738,8 @@ def hub_is_safe_to_remove(config: Any, runtime: Any) -> bool:
             if (
                 # Also this hub's own record under an earlier identity;
                 # another machine's hub got it through a cloud or drive.
-                identity.startswith("hub:")
+                # A session's staged copy is runtime storage too.
+                identity.startswith(("hub:", "session:"))
                 or record.version != hub_record.version
             ):
                 continue

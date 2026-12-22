@@ -35,6 +35,26 @@ class PendingStoreTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.save_choices("input-hash", {"entry:title": "invalid"})
 
+    def test_rejects_malformed_values(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            store = PendingStore(temp_dir)
+            for path, payload, read in (
+                (store.choices_path, {"choices": {"h": {"f": []}}}, "choices"),
+                (store.pending_path, {"decisions": {"sync": "text"}}, "load"),
+                (
+                    store.pending_path,
+                    {"decisions": {"sync": {"reason": None}}},
+                    "load",
+                ),
+            ):
+                with self.subTest(payload=payload):
+                    path.write_text(
+                        json.dumps({"schema_version": 1} | payload)
+                    )
+                    path.chmod(0o600)
+                    with self.assertRaises(PendingError):
+                        getattr(store, read)()
+
     def test_rejects_invalid_choice_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "choices.json"

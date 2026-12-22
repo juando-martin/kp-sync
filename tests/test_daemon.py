@@ -2702,6 +2702,30 @@ class DaemonTest(unittest.TestCase):
         controller._watch_credentials()
         self.assertFalse(handle.copy_exists())
 
+    def test_a_failed_sync_still_checks_the_rescue(self):
+        def fail():
+            raise RuntimeError("synthetic promotion failure")
+
+        controller = self.controller(fail)
+        controller.rescue = Mock()
+        controller.rescue.update.return_value = True
+        with self.assertRaisesRegex(RuntimeError, "promotion failure"):
+            controller.sync({"ui": "none"})
+        controller.rescue.update.assert_called_once()
+        self.assertTrue(controller.rescue_needed)
+        with self.assertRaises(RuntimeError):
+            controller.sync({"ui": "none", "dry_run": True})
+        controller.rescue.update.assert_called_once()
+
+    def test_a_rescue_error_never_fails_a_finished_sync(self):
+        controller = self.controller()
+        controller.rescue = Mock()
+        controller.rescue.update.side_effect = RuntimeError("lsblk failed")
+        with patch("kp_sync.daemon.server.error") as logged:
+            result = controller.sync({"ui": "none"})
+        self.assertEqual(result["action"], "unchanged")
+        self.assertIn("lsblk failed", logged.call_args.args[0])
+
     def test_shutdown_offers_rescue_even_if_final_sync_fails(self):
         controller = self.controller()
         controller.rescue = Mock()

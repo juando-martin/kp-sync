@@ -220,6 +220,32 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.copy_a.read_bytes(), bytes(damaged))
         self.assertEqual(self.copy_b.read_bytes(), good)
 
+    def test_a_key_derivation_change_alone_is_a_change(self):
+        from kp_sync.content import content_hash
+
+        create_database(str(self.hub_path), password="test-password")
+        state, sha = self._seed(self.hub_path.read_bytes())
+        digest = content_hash(self.hub_path, password="test-password")
+        state.versions[sha] = replace(state.versions[sha], content_hash=digest)
+        state.save(self.run_dir / "state.json")
+        self.engine.credentials = StaticCredentials(None)
+        self.engine.config = replace(self.config, key_file=None)
+        database = PyKeePass(str(self.hub_path), password="test-password")
+        database.save()  # a plain re-save: nothing to synchronize
+        result = self.engine.sync()
+        self.assertEqual(result.current, sha, result.pending)
+        header = database.kdbx.header.value.dynamic_header
+        header.kdf_parameters.data.dict["I"].value += 1
+        database.save()
+        changed = self.hub_path.read_bytes()
+        self.assertEqual(
+            content_hash(self.hub_path, password="test-password"), digest
+        )
+        result = self.engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+        for path in (self.hub_path, self.copy_a, self.copy_b):
+            self.assertEqual(path.read_bytes(), changed)
+
     def test_keep_days_zero_keeps_the_committed_copies(self):
         self.config = replace(
             self.config, baseline=self.config.baseline | {"keep_days": 0}

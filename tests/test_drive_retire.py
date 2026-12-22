@@ -211,6 +211,16 @@ class DriveDecommissionEngineTest(unittest.TestCase):
         with self.assertRaisesRegex(SyncError, "not held or merged"):
             self.engine().decommission_drive(DRIVE)
 
+    def test_a_session_does_not_count_as_a_copy(self):
+        state = HistoryState()
+        state.commit(SHA_A, (), "test-host", ("drive:S2:U2",), size=1)
+        state.commit(
+            SHA_B, (SHA_A,), "test-host", (DRIVE, "session:r:aa"), size=1
+        )
+        state.save(self.run_dir / "state.json")
+        with self.assertRaisesRegex(SyncError, "not held or merged"):
+            self.engine().decommission_drive(DRIVE)
+
     def test_only_this_machines_hub_counts_as_a_copy(self):
         # Another one may be this hub's own under an earlier identity.
         state = HistoryState()

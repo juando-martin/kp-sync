@@ -281,7 +281,8 @@ Rules:
     another machine afterwards only removes that machine's device.
   - Without the drive, the only checkable evidence is its record.
     Refuse when no other copy record holds the drive's recorded version
-    or a descendant of it (its content would be pruned), while the
+    or a descendant of it (its content would be pruned; a session's
+    record does not count, its staged copy goes with it), while the
     drive is attached (detach or final sync first), while pending
     decisions, a `keydisk-up` pending marker, in-flight writes or
     recovery progress reference it, and, unless explicitly overridden,
@@ -536,8 +537,9 @@ parents pass to its children) and removing copy records that point at it;
 those copies are then unknown on their next sync and get the unknown-copy
 safeguards. The result is committed to runtime history and published
 through the normal mechanism. The same blockers as explicit cleanup apply
-(pending decisions, in-flight writes, recovery or retirement progress,
-unavailable configured history), as does the requirement that every other
+(pending decisions other than `history-bases:lost`, which asks for this
+repair and is cleared by it, in-flight writes, recovery or retirement
+progress, unavailable configured history), as does the requirement that every other
 writer of this history is paused. A removed version can return from a
 store that still lists it (for example a pendrive attached later); such a
 store normally also holds its base, which then heals the others, and
@@ -657,7 +659,10 @@ that host too.
    access times, usage counts, `LocationChanged` and metadata timestamps
    whose value did not change) equals that of the version it diverged from is treated as
    holding that version; this avoids merges caused by plain re-saves, since
-   KDBX is re-encrypted on every save.
+   KDBX is re-encrypted on every save. The clear-text header must also
+   show the version's format, cipher and key derivation settings (seeds
+   aside): the content hash does not cover them, and a copy where only
+   they changed is `changed`, or the old settings would come back.
    Copies with identical bytes are one source, not several. A `readonly`
    endpoint is never a source.
    - Nothing `changed`, `new` or `diverged` and nothing `stale`: done.

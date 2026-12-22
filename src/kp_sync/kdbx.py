@@ -37,8 +37,8 @@ def inspect_kdbx(path: str | os.PathLike[str]) -> KdbxInfo:
     ``KdbxError`` for malformed content.
     """
     file_path = Path(path)
-    size = file_path.stat().st_size
     with file_path.open("rb") as source:
+        size = os.fstat(source.fileno()).st_size
         signature = source.read(12)
         if (
             len(signature) < 12
@@ -119,6 +119,61 @@ def inspect_kdbx(path: str | os.PathLike[str]) -> KdbxInfo:
         calculated_header_hash.hex(),
         blocks,
     )
+
+
+def encryption_settings(path: str | os.PathLike[str]) -> tuple:
+    """Return the format, cipher and key derivation of a KDBX file.
+
+    Read from the clear-text header, without the per-save seeds, so two
+    saves of one database compare equal unless a setting changed.
+    """
+    with Path(path).open("rb") as source:
+        signature = source.read(12)
+        if signature[:8] != SIGNATURE_1 + SIGNATURE_2 or len(signature) < 12:
+            raise KdbxError("invalid KDBX signature")
+        major = struct.unpack_from("<H", signature, 10)[0]
+        if major not in {3, 4}:
+            raise KdbxError(f"unsupported KDBX major version: {major}")
+        layout = "<BI" if major == 4 else "<BH"
+        fields = {}
+        while True:
+            header = source.read(struct.calcsize(layout))
+            if len(header) != struct.calcsize(layout):
+                raise KdbxError("truncated KDBX header field")
+            field_id, length = struct.unpack(layout, header)
+            value = source.read(length)
+            if len(value) != length:
+                raise KdbxError("truncated KDBX header value")
+            if field_id == 0:
+                break
+            fields[field_id] = value
+    if major == 3:
+        # Cipher and AES-KDF rounds.
+        return major, fields.get(2), fields.get(6)
+    return major, fields.get(2), _kdf_parameters(fields.get(11, b""))
+
+
+def _kdf_parameters(data: bytes) -> tuple:
+    """Parse a KDBX 4 variant dictionary, leaving out the salt."""
+    items = []
+    position = 2  # The dictionary's own version.
+    try:
+        while (kind := data[position]) != 0:
+            position += 1
+            pair = []
+            for _ in range(2):
+                length = struct.unpack_from("<I", data, position)[0]
+                position += 4
+                value = data[position : position + length]
+                if len(value) != length:
+                    raise KdbxError("truncated KDBX 4 key derivation")
+                pair.append(value)
+                position += length
+            if pair[0] != b"S":
+                items.append((pair[0], kind, pair[1]))
+    except (IndexError, struct.error) as exc:
+        raise KdbxError("malformed KDBX 4 key derivation") from exc
+    return tuple(sorted(items))
 
 
 def sha256_file(path: str | os.PathLike[str]) -> tuple[str, int]:

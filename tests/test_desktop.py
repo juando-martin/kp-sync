@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kp_sync.host_identity import hub_identity
 from kp_sync.config import load_config
@@ -19,6 +19,7 @@ from kp_sync.daemon.dbus import DBusMonitor, KEEPASSXC_NAME
 from kp_sync.daemon.inhibit import LogindInhibitor
 from kp_sync.daemon.rescue import (
     RescueCoordinator,
+    RescueError,
     RescueManager,
     RescueResult,
     hub_is_safe_to_remove,
@@ -591,6 +592,23 @@ class DesktopTest(unittest.TestCase):
         state.save(self.runtime / "state.json")
         self.assertFalse(hub_is_safe_to_remove(config, self.runtime))
 
+    def test_down_safety_never_counts_a_session_copy(self):
+        # Its staged file is in this machine's runtime storage too.
+        hub = self.root / "pass.kdbx"
+        write_kdbx4(hub, b"database")
+        hub.chmod(0o600)
+        config = replace(self.config, hub=hub, host="test-host")
+        state = HistoryState()
+        state.commit(
+            hashlib.sha256(hub.read_bytes()).hexdigest(),
+            (),
+            config.host,
+            ("hub:test-host", "session:remote:aabbccdd"),
+            size=hub.stat().st_size,
+        )
+        state.save(self.runtime / "state.json")
+        self.assertFalse(hub_is_safe_to_remove(config, self.runtime))
+
     def test_down_safety_uses_the_hub_identity(self):
         hub = self.root / "pass.kdbx"
         write_kdbx4(hub, b"database")
@@ -870,6 +888,106 @@ class DesktopTest(unittest.TestCase):
         )
         self.assertFalse(no_display.stop(timeout=1))
 
+    def test_a_killed_notification_never_stops_the_shutdown_rescue(self):
+        # systemd ends every process of the stopping unit, so the
+        # waiting notify-send fails just before the question.
+        hub = self.root / "pass.kdbx"
+        write_kdbx4(hub, b"shutdown")
+        hub.chmod(0o600)
+
+        class Killed:
+            returncode = None
+            stdout = stderr = None
+
+            def poll(self):
+                return self.returncode
+
+        process = Killed()
+        prompts = []
+        coordinator = RescueCoordinator(
+            replace(self.config, hub=hub),
+            self.runtime,
+            mounts_provider=lambda: [],
+            environ={"DISPLAY": ":1"},
+            popen=lambda *args, **kwargs: process,
+            prompt=lambda message, timeout: prompts.append(message),
+        )
+        coordinator.update()
+        process.returncode = -15
+        with patch("kp_sync.log.error") as logged:
+            self.assertFalse(coordinator.stop(timeout=1))
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("notification failed", logged.call_args.args[0])
+
+    def test_a_missing_notifier_still_saves_a_rescue_copy(self):
+        hub = self.root / "pass.kdbx"
+        write_kdbx4(hub, b"unsynced")
+        hub.chmod(0o600)
+        saved = []
+
+        class FakeManager:
+            def save(self, source, drive, *, host, expected_sha256):
+                if drive.identity.startswith("FULL"):
+                    raise RescueError("No space left on device")
+                saved.append(drive.identity)
+                return RescueResult(source, expected_sha256, drive.identity)
+
+        coordinator = RescueCoordinator(
+            replace(self.config, hub=hub),
+            self.runtime,
+            mounts_provider=lambda: [
+                Drive("BAD/SERIAL:uuid-0", self.root, "now"),
+                Drive("FULL:uuid-1", self.root, "now"),
+                Drive("USB:uuid-2", self.root, "now"),
+            ],
+            manager=FakeManager(),
+            environ={"DISPLAY": ":1"},
+            popen=Mock(side_effect=FileNotFoundError("notify-send")),
+        )
+        with patch("kp_sync.log.error") as logged:
+            self.assertTrue(coordinator.update())
+            coordinator.update()
+        self.assertEqual(saved, ["USB:uuid-2"])
+        # A drive that cannot take the copy is named, once.
+        messages = [call.args[0] for call in logged.call_args_list]
+        self.assertEqual(sum("No space left" in m for m in messages), 1)
+
+    def test_an_unusable_removable_drive_does_not_hide_the_others(self):
+        good = self.root / "good"
+        odd = self.root / "odd"
+        broken = self.root / "broken"
+        for path in (good, odd, broken):
+            path.mkdir()
+
+        def runner(argv, **kwargs):
+            if argv[0] == "lsblk":
+                devices = [
+                    {
+                        "rm": True,
+                        "ro": False,
+                        "serial": serial,
+                        "uuid": "1234-ABCD",
+                        "mountpoints": [str(path)],
+                    }
+                    for serial, path in (
+                        ("ODD/SERIAL", odd),
+                        ("BROKEN", broken),
+                        ("GOOD", good),
+                    )
+                ]
+                return subprocess.CompletedProcess(
+                    argv, 0, json.dumps({"blockdevices": devices}), ""
+                )
+            code = int(str(broken) in argv)
+            return subprocess.CompletedProcess(argv, code, "rw\n", "gone")
+
+        with patch("kp_sync.log.error"):
+            drives = removable_mounts(runner=runner)
+        self.assertEqual(
+            [(item.identity, item.mountpoint) for item in drives],
+            [("ODD%2FSERIAL:1234-ABCD", odd), ("GOOD:1234-ABCD", good)],
+        )
+
     def test_removable_mount_discovery_filters_ro_and_nonremovable(self):
         removable = self.root / "removable"
         readonly = self.root / "readonly"
@@ -1109,6 +1227,19 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(result.path.read_bytes(), hub.read_bytes())
         self.assertTrue(hub.is_file())
         self.assertNotEqual(result.path, hub)
+
+    def test_rescue_accepts_any_mode_and_host_name(self):
+        # The only copy: never refused for how an app wrote it.
+        hub = self.root / "pass.kdbx"
+        write_kdbx4(hub, b"unsynced")
+        hub.chmod(0o644)
+        mount = self.root / "usb"
+        mount.mkdir()
+        drive = Drive("USB:uuid-1", mount, "now")
+        manager = RescueManager(identity_resolver=lambda _: drive.identity)
+        result = manager.save(hub, drive, host="my laptop/1")
+        self.assertEqual(result.path.read_bytes(), hub.read_bytes())
+        self.assertIn("pass.rescue-my_laptop_1-", result.path.name)
 
     def test_rescue_refuses_unverified_database_and_preserves_source(self):
         hub = self.root / "not-a-database.kdbx"

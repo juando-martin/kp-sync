@@ -115,6 +115,18 @@ class RepairHistoryTest(unittest.TestCase):
             )
         self.assertEqual(self.snapshot(), before)
 
+    def test_the_decision_asking_for_the_repair_does_not_block_it(self):
+        store = PendingStore(self.run_dir)
+        store.save("history-bases:lost", "lost; run repair-history")
+        self.assertEqual(
+            repair_history(self.config, engine=self.engine)["blocked"], []
+        )
+        report = repair_history(
+            self.config, engine=self.engine, apply=True, writers_paused=True
+        )
+        self.assertEqual(report["removed"], [LOST])
+        self.assertEqual(store.load()["decisions"], {})
+
     def test_unavailable_history_blocks_apply(self):
         self.cloud.online = False
         with self.assertRaisesRegex(ValueError, "unavailable history"):

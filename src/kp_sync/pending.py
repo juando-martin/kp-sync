@@ -50,6 +50,11 @@ class PendingStore:
             not isinstance(payload, dict)
             or payload.get("schema_version") != 1
             or not isinstance(payload.get("decisions"), dict)
+            or any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("reason"), str)
+                for item in payload["decisions"].values()
+            )
         ):
             raise PendingError(
                 f"invalid pending decisions file: {self.pending_path}"
@@ -110,7 +115,7 @@ class PendingStore:
                 not isinstance(key, str)
                 or not isinstance(value, dict)
                 or any(
-                    not isinstance(k, str) or v not in {"hub", "other", "base"}
+                    not isinstance(k, str) or v not in ("hub", "other", "base")
                     for k, v in value.items()
                 )
             ):

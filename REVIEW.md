@@ -17,6 +17,13 @@ rules live in the chapters indexed by DESIGN; current work is in PLAN.
 - A graph is valid only as a whole: a rule that merges one field per
   record (earliest generation, union of parents) must restore the
   ordering between records, or every later load fails on all machines.
+- "Another copy" must mean one that survives logout: hub and session
+  records name files in this machine's runtime storage.
+- A last-resort path (rescue, shutdown offer) logs its own failures and
+  goes on; one bad drive or helper must not cancel it.
+- A decision that names a command must not block that command.
+- A hash that skips part of a file (the KDBX header) cannot prove that a
+  file is unchanged.
 - Expiry by age alone empties an idle history: always keep the last
   synchronization's records.
 - Session identity is disposable; a historical record is not proof that
@@ -144,6 +151,10 @@ nothing further there. Not yet reviewed in detail: the rest of
   `verify.py`, with their callers in `engine.py` read only as far as
   needed. Five findings, all fixed in `Review fixes: history merging,
   expiry, the current version and damaged copies`.
+- 2026-12-22, at `a78555f`: `kdbx.py`, `content.py`, `repair.py`,
+  `pending.py`, `lock.py`, `backups.py`, `daemon/rescue.py`. Findings
+  fixed in `Review fixes: rescue, encryption settings, repair and
+  backups`; nothing found in `lock.py`.
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

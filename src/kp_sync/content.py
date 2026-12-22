@@ -26,7 +26,8 @@ def content_hash(
     """Hash semantic database content while ignoring save-only metadata.
 
     pykeepass opens the database with supplied credentials. The digest
-    identifies equivalent re-saves; it is not a KDBX integrity hash.
+    identifies equivalent re-saves; it is not a KDBX integrity hash and
+    does not cover the header (see ``kdbx.encryption_settings``).
     """
     database = PyKeePass(
         str(path),

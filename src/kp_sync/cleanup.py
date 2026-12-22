@@ -19,9 +19,9 @@ from kp_sync.state import HistoryState
 _BASE = re.compile(r"[0-9a-f]{64}\.kdbx\Z")
 
 
-def _blockers(runtime: Path) -> list[str]:
+def _blockers(runtime: Path, *, ignore=frozenset()) -> list[str]:
     reasons = []
-    if PendingStore(runtime).load()["decisions"]:
+    if PendingStore(runtime).load()["decisions"].keys() - ignore:
         reasons.append("pending decisions")
     for name in (
         "inflight.json",
