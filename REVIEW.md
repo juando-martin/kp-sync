@@ -14,6 +14,11 @@ rules live in the chapters indexed by DESIGN; current work is in PLAN.
 - A remote metadata cache is safe only after a fresh checksum/size match;
   timestamps alone do not establish content identity. Reducing cloud
   round trips must not remove pre-write checks or download verification.
+- A graph is valid only as a whole: a rule that merges one field per
+  record (earliest generation, union of parents) must restore the
+  ordering between records, or every later load fails on all machines.
+- Expiry by age alone empties an idle history: always keep the last
+  synchronization's records.
 - Session identity is disposable; a historical record is not proof that
   a staged copy still exists. Retirement needs shared markers and reliable
   cleanup evidence, not local deletion or absence-based inference.
@@ -124,6 +129,21 @@ nothing further there. Not yet reviewed in detail: the rest of
 `completion.py`).
 
 `merge.py` was reviewed on 2026-12-01 (at 0.8.1).
+
+- **Plausible**, `engine.py` `_use_own_hub_version`: when another
+  machine shares this hub's identity (a cloned disk), the replaced
+  record keeps the other's generation, time and host. If a run saves it
+  without recording the hub again, merging a store that still holds the
+  original fails with "conflicting copy records with identical
+  tie-break" (that merge failure is confirmed, the saving run is not).
+  Likely fix: give the replacement this host and the current time.
+
+### Module reviews (whole modules, not diffs)
+
+- 2026-12-22, at `1c1087b`: `state.py`, `history.py`, `classify.py`,
+  `verify.py`, with their callers in `engine.py` read only as far as
+  needed. Five findings, all fixed in `Review fixes: history merging,
+  expiry, the current version and damaged copies`.
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

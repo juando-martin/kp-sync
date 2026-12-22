@@ -96,17 +96,7 @@ def verify_candidate(
 
     if password is not None:
         try:
-            from pykeepass import PyKeePass
-            from pykeepass.exceptions import CredentialsError
-
-            try:
-                candidate = PyKeePass(
-                    str(path),
-                    password=password,
-                    keyfile=str(key_file) if key_file is not None else None,
-                )
-            except CredentialsError as exc:
-                raise VerificationCredentialError(path) from exc
+            candidate = _open_database(path, password, key_file)
             root_uuid = root_group_uuid(candidate)
             if reference_path is not None:
                 reference_key = (
@@ -114,22 +104,15 @@ def verify_candidate(
                     if reference_password is not None
                     else key_file
                 )
-                try:
-                    reference = PyKeePass(
-                        str(reference_path),
-                        password=(
-                            reference_password
-                            if reference_password is not None
-                            else password
-                        ),
-                        keyfile=(
-                            str(reference_key)
-                            if reference_key is not None
-                            else None
-                        ),
-                    )
-                except CredentialsError as exc:
-                    raise VerificationCredentialError(reference_path) from exc
+                reference = _open_database(
+                    reference_path,
+                    (
+                        reference_password
+                        if reference_password is not None
+                        else password
+                    ),
+                    reference_key,
+                )
                 reference_root_uuid = root_group_uuid(reference)
                 reference_count = len(reference.entries)
                 candidate_count = len(candidate.entries)
@@ -163,6 +146,32 @@ def verify_candidate(
         if require_keepassxc:
             _verify_with_keepassxc(path, password, key_file)
     return Verification(info, tuple(pending), root_uuid, reference_root_uuid)
+
+
+def _open_database(
+    path: str | Path, password: str, key_file: str | Path | None
+):
+    """Open a database, reporting damage as a failed verification."""
+    from pykeepass import PyKeePass
+    from pykeepass.exceptions import CredentialsError
+
+    try:
+        return PyKeePass(
+            str(path),
+            password=password,
+            keyfile=str(key_file) if key_file is not None else None,
+        )
+    except CredentialsError as exc:
+        raise VerificationCredentialError(path) from exc
+    except OSError:
+        raise
+    except Exception as exc:
+        # Damage the structural check cannot see surfaces as checksum,
+        # parser or XML errors. Only the type: their text quotes bytes.
+        raise VerificationError(
+            f"{Path(path).name} cannot be read as a KeePass database "
+            f"({type(exc).__name__})"
+        ) from exc
 
 
 def root_group_uuid(database) -> str | None:

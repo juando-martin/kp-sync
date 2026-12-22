@@ -241,11 +241,19 @@ def _open_database(
 
 
 def _try_open(path: Path, password: str, key_file: Path | None) -> PyKeePass:
-    return PyKeePass(
-        str(path),
-        password=password,
-        keyfile=str(key_file) if key_file is not None else None,
-    )
+    try:
+        return PyKeePass(
+            str(path),
+            password=password,
+            keyfile=str(key_file) if key_file is not None else None,
+        )
+    except (CredentialsError, OSError):
+        raise
+    except Exception as exc:
+        # Checksum, parser or XML errors; their text can quote bytes.
+        raise MergeError(
+            f"database copy cannot be read ({type(exc).__name__})"
+        ) from exc
 
 
 def merge_unknown_copy(

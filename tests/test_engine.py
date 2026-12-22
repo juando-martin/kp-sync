@@ -192,6 +192,68 @@ class EngineTest(unittest.TestCase):
         state.save(self.run_dir / "state.json")
         return state, sha
 
+    def test_a_damaged_copy_is_reported_and_nothing_is_written(self):
+        create_database(str(self.hub_path), password="test-password")
+        good = self.hub_path.read_bytes()
+        state, sha = self._seed(good)
+        # With a content hash, optional hashing opens the copy first.
+        state.versions[sha] = replace(
+            state.versions[sha], content_hash="0" * 64
+        )
+        state.save(self.run_dir / "state.json")
+        damaged = bytearray(good)
+        damaged[-60] ^= 1  # inside a block: the structure stays valid
+        self.engine.credentials = StaticCredentials(None)
+        self.engine.config = replace(self.config, key_file=None)
+        self.copy_a.write_bytes(damaged)
+        with self.assertRaisesRegex(SyncError, "cannot be read"):
+            self.engine.sync()
+        # Changed on two sides: the merge meets it instead.
+        database = PyKeePass(str(self.hub_path), password="test-password")
+        database.add_entry(database.root_group, "New", "user", "secret")
+        database.save()
+        edited = self.hub_path.read_bytes()
+        result = self.engine.sync()
+        self.assertEqual(result.action, "pending")
+        self.assertIn("cannot be read", result.pending)
+        self.assertEqual(self.hub_path.read_bytes(), edited)
+        self.assertEqual(self.copy_a.read_bytes(), bytes(damaged))
+        self.assertEqual(self.copy_b.read_bytes(), good)
+
+    def test_keep_days_zero_keeps_the_committed_copies(self):
+        self.config = replace(
+            self.config, baseline=self.config.baseline | {"keep_days": 0}
+        )
+        self.engine.config = self.config
+        old = kdbx4_bytes(b"old content " * 20)
+        new = kdbx4_bytes(b"new content " * 20)
+        self._seed(old)
+        self.hub_path.write_bytes(new)
+        result = self.engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+        self.assertEqual(self.copy_a.read_bytes(), new)
+        state = HistoryState.load(self.run_dir / "state.json")
+        self.assertEqual(
+            set(state.copies), {self.engine.hub_identity, "file:a", "file:b"}
+        )
+        self.assertEqual(self.engine.sync().action, "unchanged")
+
+    def test_a_known_newer_copy_without_a_record_updates_the_others(self):
+        old = kdbx4_bytes(b"old content " * 20)
+        new = kdbx4_bytes(b"new content " * 20)
+        state, parent = self._seed(old)
+        self.hub_path.write_bytes(new)
+        sha, size = sha256_file(str(self.hub_path))
+        # The hub's record is another identity's (a changed machine-id).
+        state.commit(sha, (parent,), "test-host", ("hub:before",), size=size)
+        del state.copies[self.engine.hub_identity]
+        state.save(self.run_dir / "state.json")
+        result = self.engine.sync()
+        self.assertEqual(result.action, "committed", result.pending)
+        self.assertEqual(result.current, sha)
+        self.assertEqual(self.copy_a.read_bytes(), new)
+        self.assertEqual(self.hub_path.read_bytes(), new)
+
     def test_retirement_requires_cleanup_evidence_and_commits_locally(self):
         from kp_sync.sessions.records import SessionStore
 

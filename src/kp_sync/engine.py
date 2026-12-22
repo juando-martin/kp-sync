@@ -3502,6 +3502,10 @@ class SyncEngine:
                 )
             except CredentialsError:
                 continue
+            except Exception:
+                # An optional shortcut: verification and merges report
+                # a damaged copy.
+                continue
             if digest == version.content_hash:
                 result[observation.identity] = record.version
         return result

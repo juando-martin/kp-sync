@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from datetime import datetime, timezone
 
+from kp_sync.classify import CopyState, classify_all
 from kp_sync.history import (
     CopyRecord,
     Version,
@@ -12,6 +13,7 @@ from kp_sync.history import (
     is_ancestor,
     merge_base,
     prune_history,
+    validate_graph,
 )
 from kp_sync.state import HistoryState, StateError, merge_states
 
@@ -153,6 +155,101 @@ class HistoryTest(unittest.TestCase):
         )
         self.assertEqual(merged.copies["cloud"].host, "b")
         self.assertEqual(merged.generation, 6)
+
+    def test_a_merge_raises_generations_above_the_union_of_parents(
+        self,
+    ) -> None:
+        # Host a commits the bytes over an old version, host b over a
+        # newer one a does not know; a then commits a child.
+        root = version(1)
+        older = version(2, (root.sha,), generation=2)
+        newer = version(3, (older.sha,), generation=3)
+        at_a = version(4, (root.sha,), generation=2, host="a")
+        child = version(5, (at_a.sha,), generation=3, host="a")
+        at_b = version(4, (newer.sha,), generation=4, host="b")
+        a = HistoryState(3, {v.sha: v for v in (root, at_a, child)})
+        b = HistoryState(4, {v.sha: v for v in (root, older, newer, at_b)})
+        merged = merge_states((a, b))
+        self.assertEqual(merge_states((b, a)), merged)
+        self.assertEqual(merged.versions[at_a.sha].generation, 4)
+        self.assertEqual(merged.versions[child.sha].generation, 5)
+        self.assertTrue(is_ancestor(newer.sha, child.sha, merged.versions))
+        # Stable once a store holds the merged state.
+        self.assertEqual(merge_states((merged, a, b)), merged)
+
+    def test_a_merge_that_makes_a_cycle_is_refused(self) -> None:
+        a = HistoryState(
+            2,
+            {
+                v.sha: v
+                for v in (version(1), version(2, (sha(1),), generation=2))
+            },
+        )
+        b = HistoryState(
+            2,
+            {
+                v.sha: v
+                for v in (version(2), version(1, (sha(2),), generation=2))
+            },
+        )
+        with self.assertRaisesRegex(StateError, "cycle"):
+            merge_states((a, b))
+
+    def test_a_long_history_is_validated(self) -> None:
+        versions, parents = [], ()
+        for number in range(3000):
+            versions.append(version(number, parents, generation=number + 1))
+            parents = (versions[-1].sha,)
+        validate_graph({item.sha: item for item in reversed(versions)})
+
+    def test_pruning_keeps_the_last_synchronized_records(self) -> None:
+        state = HistoryState()
+        old = "2025-01-01T00:00:00+00:00"
+        state.commit(sha(1), (), "a", ("drive",), size=1, synced_at=old)
+        state.commit(
+            sha(2), (sha(1),), "a", ("hub", "cloud"), size=1, synced_at=old
+        )
+        # Nothing synchronized for longer than keep_days.
+        state.prune(now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+        self.assertEqual(set(state.copies), {"hub", "cloud"})
+        self.assertEqual(set(state.versions), {sha(2)})
+
+        state.commit(sha(3), (sha(2),), "a", ("hub",), size=1)
+        state.prune(keep_days=0)
+        self.assertEqual(set(state.copies), {"hub"})
+        self.assertEqual(set(state.versions), {sha(3)})
+
+    def test_the_current_version_is_one_a_copy_holds(self) -> None:
+        old = version(1)
+        new = version(2, (old.sha,), generation=2)
+        graph = {item.sha: item for item in (old, new)}
+        record = CopyRecord(old.sha, 1, old.time, "host")
+
+        def classify(fingerprints, copies):
+            current, classified = classify_all(
+                fingerprints, copies, graph, hub_identity="hub"
+            )
+            return current, {k: v.state for k, v in classified.items()}
+
+        # No record for the hub (a new identity), or an outdated one.
+        for copies in ({"drive": record}, {"drive": record, "hub": record}):
+            self.assertEqual(
+                classify({"hub": new.sha, "drive": old.sha}, copies),
+                (
+                    new.sha,
+                    {"hub": CopyState.UNCHANGED, "drive": CopyState.STALE},
+                ),
+            )
+        self.assertEqual(
+            classify({"hub": new.sha}, {}),
+            (new.sha, {"hub": CopyState.UNCHANGED}),
+        )
+        # A copy put back to an older version does not lower it.
+        newest = CopyRecord(new.sha, 2, new.time, "host")
+        self.assertEqual(
+            classify({"hub": old.sha}, {"hub": newest}),
+            (new.sha, {"hub": CopyState.STALE}),
+        )
 
     def test_same_bytes_committed_by_two_hosts_merge_deterministically(
         self,

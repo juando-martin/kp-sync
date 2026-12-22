@@ -12,7 +12,11 @@ from tests.fixtures import create_database
 
 from kp_sync.kdbx import KdbxError, inspect_kdbx
 from kp_sync.ui.fake import FakeUI
-from kp_sync.verify import verify_candidate
+from kp_sync.verify import (
+    VerificationCredentialError,
+    VerificationError,
+    verify_candidate,
+)
 from tests.fixtures import kdbx4_bytes
 
 
@@ -111,6 +115,41 @@ class KdbxTest(unittest.TestCase):
             self.assertNotIn("do-not-log-this", repr(args))
             self.assertEqual(kwargs["input"], "do-not-log-this\n")
             self.assertNotIn("env", kwargs)
+
+    def test_a_damaged_database_fails_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            good = root / "good.kdbx"
+            create_database(str(good), password="test-password")
+            # A flipped byte inside a block: the structure stays valid.
+            damaged = root / "damaged.kdbx"
+            content = bytearray(good.read_bytes())
+            content[-60] ^= 1
+            damaged.write_bytes(content)
+            self.assertTrue(verify_candidate(damaged).verified)
+            # KDBX 3 has no structure to check without the password.
+            truncated = root / "truncated.kdbx"
+            content = bytearray(good.read_bytes()[:200])
+            content[8:12] = bytes((1, 0, 3, 0))
+            truncated.write_bytes(content)
+            for candidate, reference in (
+                (damaged, None),
+                (truncated, None),
+                (good, damaged),
+            ):
+                with self.subTest(candidate=candidate, reference=reference):
+                    with self.assertRaises(VerificationError) as caught:
+                        verify_candidate(
+                            candidate,
+                            reference_path=reference,
+                            password="test-password",
+                        )
+                    self.assertNotIsInstance(
+                        caught.exception, VerificationCredentialError
+                    )
+                    self.assertIn(
+                        (reference or candidate).name, str(caught.exception)
+                    )
 
     def test_large_size_drop_needs_confirmation_even_after_password_check(
         self,

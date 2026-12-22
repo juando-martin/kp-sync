@@ -3,8 +3,9 @@
 """Model and query the immutable version DAG shared by copies."""
 
 import hashlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from graphlib import CycleError, TopologicalSorter
 from typing import Iterable
 
 
@@ -146,7 +147,10 @@ class CopyRecord:
 
 
 def validate_graph(versions: dict[str, Version]) -> None:
-    """Validate keys, parent links, generation order, and acyclicity."""
+    """Validate keys, parent links and generation order.
+
+    Generations that grow from parent to child also rule out cycles.
+    """
     for sha, version in versions.items():
         if sha != version.sha:
             raise HistoryError(
@@ -162,23 +166,44 @@ def validate_graph(versions: dict[str, Version]) -> None:
                     f"version {sha} has a parent with a newer generation"
                 )
 
-    visiting: set[str] = set()
-    visited: set[str] = set()
 
-    def visit(sha: str) -> None:
-        """Visit ancestors and detect cycles in the active traversal."""
-        if sha in visiting:
-            raise HistoryError(f"cycle in version history at {sha}")
-        if sha in visited:
-            return
-        visiting.add(sha)
-        for parent in versions[sha].parents:
-            visit(parent)
-        visiting.remove(sha)
-        visited.add(sha)
+def raise_generations(versions: dict[str, Version]) -> dict[str, Version]:
+    """Return the graph with every generation above its parents'.
 
-    for sha in versions:
-        visit(sha)
+    A union of parents can give a version, committed by two hosts, a
+    parent newer than its earliest record. Raising it, and then its
+    descendants, keeps generations usable as an ancestry order. Unknown
+    parents are left to :func:`validate_graph`.
+
+    Raises:
+        HistoryError: If the graph has a cycle.
+    """
+    try:
+        order = tuple(
+            TopologicalSorter(
+                {sha: version.parents for sha, version in versions.items()}
+            ).static_order()
+        )
+    except CycleError as exc:
+        raise HistoryError(
+            f"cycle in version history at {exc.args[1][0]}"
+        ) from exc
+    raised = dict(versions)
+    for sha in order:
+        version = raised.get(sha)
+        if version is None:
+            continue
+        needed = 1 + max(
+            (
+                raised[parent].generation
+                for parent in version.parents
+                if parent in raised
+            ),
+            default=-1,
+        )
+        if version.generation < needed:
+            raised[sha] = replace(version, generation=needed)
+    return raised
 
 
 def ancestors(
@@ -248,11 +273,13 @@ def current_version(
     versions: dict[str, Version], copies: dict[str, CopyRecord]
 ) -> str | None:
     """Choose the deterministic current head among recorded copies."""
-    candidates = {
-        record.version
-        for record in copies.values()
-        if record.version in versions
-    }
+    return newest_head(versions, (item.version for item in copies.values()))
+
+
+def newest_head(
+    versions: dict[str, Version], candidates: Iterable[str]
+) -> str | None:
+    """Return the head every host picks among ``candidates``, if any."""
     current_heads = heads(versions, candidates)
     if not current_heads:
         return None
@@ -273,18 +300,25 @@ def prune_history(
 ) -> tuple[dict[str, Version], dict[str, CopyRecord]]:
     """Drop expired copies and contract unneeded history.
 
-    Copy-held versions and merge bases remain pinned. Input mappings are
-    unchanged.
+    Copy-held versions and merge bases remain pinned. The records of the
+    last synchronization (the highest generation) never expire, so a
+    history is never emptied. Input mappings are unchanged.
     """
     if keep_days < 0:
         raise ValueError("keep_days must not be negative")
     moment = now or datetime.now(timezone.utc)
     cutoff = moment.timestamp() - keep_days * 86400
-    retained_copies = {
+    known = {
         key: record
         for key, record in copies.items()
-        if _timestamp_key(record.synced_at) >= cutoff
-        and record.version in versions
+        if record.version in versions
+    }
+    newest = max((record.generation for record in known.values()), default=0)
+    retained_copies = {
+        key: record
+        for key, record in known.items()
+        if record.generation == newest
+        or _timestamp_key(record.synced_at) >= cutoff
     }
     copy_versions = {record.version for record in retained_copies.values()}
     pinned = set(copy_versions)

@@ -18,6 +18,7 @@ from kp_sync.history import (
     _timestamp_key,
     copy_record_order,
     prune_history,
+    raise_generations,
     validate_graph,
 )
 from kp_sync.paths import atomic_write
@@ -940,7 +941,8 @@ def merge_states(states: Iterable[HistoryState]) -> HistoryState:
                 versions[sha] = version
                 continue
             # The ID is the file SHA-256. Keep the earliest metadata and
-            # union parents when hosts commit identical bytes.
+            # union parents when hosts commit identical bytes; the
+            # generations are raised above the union's parents below.
             if (
                 current.size and version.size and current.size != version.size
             ) or (
@@ -1015,6 +1017,7 @@ def merge_states(states: Iterable[HistoryState]) -> HistoryState:
     )
 
     try:
+        versions = raise_generations(versions)
         validate_graph(versions)
         if any(record.version not in versions for record in copies.values()):
             raise HistoryError("copy record references an unknown version")

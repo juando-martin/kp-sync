@@ -21,7 +21,10 @@ Rules:
   them: versions are a union (a version's file and hash never change once
   created; parents are unioned, see "Pruning"; two hosts committing the
   same bytes keep the earliest record's generation/time/host, and only
-  differing sizes or content hashes are an error), and
+  differing sizes or content hashes, or a cycle, are an error; that
+  version's generation, and then its descendants', is raised above the
+  united parents, since one host may have committed it over a version
+  the other did not know), and
   for each copy record keep the one with the highest record `generation`
   (taken from the history counter at the commit that wrote it; ties are
   broken by sync time, then host name, so all machines agree). Picking a
@@ -398,7 +401,9 @@ Rules:
   still recognised as `stale` even if every version in between was pruned.
   Copy records not updated for `keep_days` (default 180) are dropped,
   which lets their versions go; a pendrive unused for longer becomes `new`
-  when it returns. Pruning deletes (cloud: in batches) from the store that was written and
+  when it returns. The records of the last synchronization (those with
+  the highest generation) never expire: a history nobody used for
+  `keep_days`, or `keep_days = 0`, would otherwise be pruned to nothing. Pruning deletes (cloud: in batches) from the store that was written and
   from the runtime cache. Since another store may still hold a pruned
   version and the old edges, the parents of a version are merged across
   stores as a union (which keeps ancestry correct), and a version brought
@@ -694,7 +699,9 @@ that host too.
    - a merge result (written by pykeepass) is also opened with
      `keepassxc-cli` (`db-info`), the reader that matters, judged by its
      exit code (`-q` hides the error message).
-   A failed check aborts before any target is touched.
+   A failed check aborts before any target is touched. So does a copy
+   the password opens but whose content is damaged (a wrong block HMAC,
+   unreadable XML), here or in a merge, which cannot be seen without it.
 5. **Promote**: back up every target, then write the candidate to the hub
    and to every reachable endpoint. Before each write, re-check the target
    (`probe`, or hash of the file) against what was read in step 2; if it

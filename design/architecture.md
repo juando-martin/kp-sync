@@ -199,7 +199,8 @@ it is handled.
     database, a missing hub) as `installed` instead, and a restore the
     copies it wrote over as `rewritten`.
   The **current version** is computed from the versions held by reachable
-  copies: the **heads** are those that are not an ancestor of another one.
+  copies (those their records name and the known versions their bytes
+  are, so a copy without a record counts too): the **heads** are those that are not an ancestor of another one.
   With one head, it is the current version. With several (branches that
   never met), the one with the highest `generation` (then the latest
   time, then the host name, so every machine picks the same) is the

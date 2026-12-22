@@ -5,7 +5,7 @@
 from dataclasses import dataclass
 from enum import Enum
 
-from kp_sync.history import CopyRecord, Version, current_version, is_ancestor
+from kp_sync.history import CopyRecord, Version, is_ancestor, newest_head
 
 
 class CopyState(str, Enum):
@@ -81,13 +81,19 @@ def classify_all(
     hub_identity: str,
     hub_persistent: bool = False,
 ) -> tuple[str | None, dict[str, Classification]]:
-    """Find the current version and classify every observed copy."""
-    reachable_records = {
-        identity: copies[identity]
-        for identity, fingerprint in fingerprints.items()
-        if fingerprint is not None and identity in copies
-    }
-    current = current_version(versions, reachable_records)
+    """Find the current version and classify every observed copy.
+
+    The current version is the newest head among the versions reachable
+    copies are recorded at and the known versions they hold: a copy
+    without a record (a hub's new identity) can hold the newest one.
+    """
+    candidates = set()
+    for identity, fingerprint in fingerprints.items():
+        if fingerprint is not None:
+            candidates.add(fingerprint)
+            if identity in copies:
+                candidates.add(copies[identity].version)
+    current = newest_head(versions, candidates)
     results = {
         identity: classify_copy(
             identity,

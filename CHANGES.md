@@ -10,6 +10,18 @@ hold the details; design decisions live in the `design/` chapters.
 - A relay error raised on an intermediary with Python 3.11 or 3.12
   shows the relay program's source lines in its traceback again (only
   3.13 showed them).
+- `[baseline] keep_days = 0` no longer makes a synchronization fail
+  after it has written the copies, and retiring a session, copy or
+  drive after `keep_days` without a synchronization no longer empties
+  the history.
+- Two machines that recorded the same saved file over different versions
+  no longer make every later synchronization stop with "merged state is
+  invalid".
+- A copy that holds the newest version but has no record (a hub after
+  its path or `/etc/machine-id` changed) updates the others instead of
+  asking for the password to merge.
+- A damaged database copy is reported as such instead of stopping the
+  synchronization with an internal error.
 
 ## 0.15.0 (2026-12-15)
 
