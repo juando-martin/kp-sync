@@ -5,6 +5,7 @@
 import contextlib
 import io
 import json
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -391,6 +392,31 @@ class DriveRetireCommandTest(unittest.TestCase):
             with self.subTest(name=name):
                 found = resolve(self.config, name, runner=self.udevmon)
                 self.assertEqual(found.device, device)
+
+    def test_the_command_to_apply_can_be_pasted(self):
+        profile = self.home / ".config" / "kp-sync" / "beta.toml"
+        profile.write_text(profile.read_text().replace("Extra", "My Drive"))
+        config = load_config(profile="beta", environ=self.environ)
+        lines = []
+        status = retire(
+            config,
+            self.FakeEngine(),
+            "My Drive",
+            runner=self.udevmon,
+            out=lines.append,
+        )
+        self.assertEqual(status, 0)
+        command = lines[-1].partition("To apply: ")[2]
+        self.assertEqual(
+            shlex.split(command),
+            [
+                "kp-sync",
+                "drive-retire",
+                "My Drive",
+                "--confirm",
+                "SERIAL1:UUID-1",
+            ],
+        )
 
     def test_udevmon_missing_or_too_old(self):
         self.udevmon.installed = False

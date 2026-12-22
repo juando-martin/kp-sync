@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from kp_sync.gui.protocol import SIDES
+from kp_sync.gui.protocol import SIDES, timer_milliseconds
 from kp_sync.gui.style import icon
 
 MASK = "•" * 8
@@ -185,7 +185,7 @@ class ReviewDialog(QDialog):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self.reject)
         if timeout:
-            self.timer.start(int(timeout * 1000))
+            self.timer.start(timer_milliseconds(timeout))
 
     def shown_value(self, identifier: str, side: str) -> str:
         """The text the window shows for one value now."""

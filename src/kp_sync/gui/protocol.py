@@ -88,6 +88,11 @@ def conflict_rows(conflicts: object) -> list[dict[str, object]]:
     return rows
 
 
+def timer_milliseconds(timeout: float) -> int:
+    """A request's ``timeout`` for a Qt timer, which holds 24 days."""
+    return int(min(timeout * 1000, 2**31 - 1))
+
+
 def parse_request(text: str) -> dict[str, object]:
     """Parse and check one helper request.
 
@@ -99,18 +104,18 @@ def parse_request(text: str) -> dict[str, object]:
         raise RequestError("request too large")
     try:
         request = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (ValueError, RecursionError) as exc:
         raise RequestError("request is not JSON") from exc
     if not isinstance(request, dict):
         raise RequestError("request must be an object")
     operation = request.get("operation")
-    if operation not in OPERATIONS:
+    if not isinstance(operation, str) or operation not in OPERATIONS:
         raise RequestError("unknown operation")
     timeout = request.get("timeout")
     if timeout is not None and (
         isinstance(timeout, bool)
         or not isinstance(timeout, (int, float))
-        or timeout <= 0
+        or not timeout > 0  # NaN too
     ):
         raise RequestError("timeout must be a positive number")
     if operation == "review":

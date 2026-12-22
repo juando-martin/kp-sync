@@ -12,6 +12,7 @@ chapter (PLAN 32).
 
 from __future__ import annotations
 
+import shlex
 from typing import Callable
 
 
@@ -79,8 +80,16 @@ def retire(
             out("Nothing to retire.")
             return 0
         out(
-            f"Preview only. To apply: kp-sync retire-copy {copy} "
-            f"--confirm {report['identity']}"
+            "Preview only. To apply: "
+            + shlex.join(
+                [
+                    "kp-sync",
+                    "retire-copy",
+                    copy,
+                    "--confirm",
+                    report["identity"],
+                ]
+            )
         )
         return 0
     result = engine.retire_copy(copy, confirm=confirm)

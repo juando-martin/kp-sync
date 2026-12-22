@@ -179,7 +179,9 @@ class CommandsTest(Base):
         for runner in (slow, missing):
             with self.subTest(runner=runner.__name__):
                 with self.assertRaises(CommandError):
-                    commands.drive_setup(self.config, "/m", "k", runner=runner)
+                    commands.drive_setup_preview(
+                        self.config, "/m", "k", runner=runner
+                    )
 
     def test_the_real_command_refuses_and_changes_nothing(self):
         env = dict(os.environ)
@@ -3582,7 +3584,7 @@ class NewDatabaseCommandsTest(unittest.TestCase):
         saved = self.database(folder="kp-sync-new-work")
         ran = []
 
-        def run_kp_sync(*arguments):
+        def run_kp_sync(*arguments, timeout=commands.TIMEOUT):
             ran.append(arguments)
             return Outcome(0 if "fail" not in arguments else 1, "said")
 
@@ -3627,7 +3629,7 @@ class NewDatabaseCommandsTest(unittest.TestCase):
         saved = self.database()
         ran.clear()
 
-        def failing(*arguments):
+        def failing(*arguments, timeout=commands.TIMEOUT):
             ran.append(arguments)
             return Outcome(1, "ERROR: setup failed")
 

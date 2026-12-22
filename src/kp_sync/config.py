@@ -519,6 +519,7 @@ def load_config(
     environ: dict[str, str] | None = None,
     home: str | os.PathLike[str] | None = None,
     hostname: str | None = None,
+    contents: bytes | None = None,
 ) -> Config:
     """Load configuration from a file, profile, or defaults.
 
@@ -528,6 +529,8 @@ def load_config(
         environ: Environment mapping, including HOME.
         home: Optional home directory override for lookup.
         hostname: Optional override for the configured host name.
+        contents: Check these bytes as that file's contents, instead of
+            reading them (an edit not written yet).
 
     Returns:
         A frozen ``Config`` with expanded paths and normalized sections.
@@ -572,9 +575,9 @@ def load_config(
                 )
 
     try:
-        raw = (
-            tomllib.loads(source.read_text(encoding="utf-8")) if source else {}
-        )
+        if contents is None:
+            contents = source.read_bytes() if source else b""
+        raw = tomllib.loads(contents.decode("utf-8"))
     except (OSError, UnicodeError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"cannot read configuration: {exc}") from exc
     if not isinstance(raw, dict):

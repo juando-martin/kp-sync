@@ -51,24 +51,30 @@ class Task(QObject):
 
     ``running`` is cleared on the GUI thread just before ``done`` is
     delivered there, so nothing sees it cleared while the result is
-    still on its way (a new start, or a test waiting on it).
+    still on its way (a new start, or a test waiting on it). Started
+    again while running, only the last function's result is delivered:
+    the earlier one answers a question no longer asked.
     """
 
     done = Signal(object, object)
-    _finished = Signal(object, object)
+    _finished = Signal(object, object, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.running = False
+        self._current = None
         # Emitted by the worker thread: queued to this object's thread.
         self._finished.connect(self._finish)
 
-    def _finish(self, result, error) -> None:
+    def _finish(self, started, result, error) -> None:
+        if started is not self._current:
+            return
         self.running = False
         self.done.emit(result, error)
 
     def start(self, function) -> None:
         self.running = True
+        started = self._current = object()
 
         def work():
             result = error = None
@@ -78,7 +84,10 @@ class Task(QObject):
                 error = str(exc)
             except Exception as exc:  # shown, never fatal to the window
                 error = f"{type(exc).__name__}: {exc}"
-            self._finished.emit(result, error)
+            try:
+                self._finished.emit(started, result, error)
+            except RuntimeError:
+                pass  # its window is gone, and this object with it
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -2536,6 +2545,7 @@ class RelayUserDialog(QDialog):
         self.setWindowTitle(tr("Add a relay user"))
         self._generate = generate
         self.result_answer = None
+        self.generated = None
         layout = QVBoxLayout(self)
         layout.addWidget(
             _label(
@@ -2600,6 +2610,7 @@ class RelayUserDialog(QDialog):
         self.shown.setText(password)
         self.shown.setVisible(True)
         self.copy.setVisible(True)
+        self.generated = password
         self.message.setText(
             tr(
                 "Copy it now: it is shown only in this window and kp-sync "
@@ -2614,6 +2625,13 @@ class RelayUserDialog(QDialog):
 
     def update_buttons(self) -> None:
         typed = self.password.text()
+        if self.generated is not None and typed != self.generated:
+            # Typed over: what is shown would not be the password.
+            self.generated = None
+            self.shown.clear()
+            self.shown.setVisible(False)
+            self.copy.setVisible(False)
+            self.message.setText("")
         same = typed == self.repeat.text()
         ok = bool(self.name.text().strip()) and bool(typed) and same
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(ok)
@@ -2628,6 +2646,7 @@ class RelayUserDialog(QDialog):
     def done(self, result):
         # Nothing of the password stays in the widgets once closed.
         answer = self.answer()
+        self.generated = None
         super().done(result)
         self.result_answer = answer if result else None
         for field in (self.password, self.repeat, self.shown):
@@ -3258,7 +3277,7 @@ class Wizards:
                 db_path = None
             if row is None:
                 setup.add_relay(current, name, options, db_path)
-                return self._relay_entry()
+                return self._relay_entry(current)
             if name != row["name"]:
                 self._relay_stopped(current, row["name"])
             setup.edit_relay(
@@ -3269,7 +3288,7 @@ class Wizards:
                 new_name=name,
                 db_path=db_path,
             )
-            return self._relay_entry()
+            return self._relay_entry(current)
 
         return RelayDialog(
             row["name"] if row else "",
@@ -3308,16 +3327,25 @@ class Wizards:
             "with the desktop session.",
         }[(kind, bool(on))]
 
-    def _relay_entry(self) -> str | None:
+    def _relay_entry(self, before) -> str | None:
         """Keep the relays' login entry in step with the profile just
-        saved (PLAN 39); a sentence when it changed or failed."""
-        from kp_sync.desktop_entries import sync_relay_entry
+        saved (PLAN 39); a sentence when it changed or failed.
+
+        ``before`` is the profile before the change: an entry turned
+        off in the desktop's settings stays off, unless a relay was
+        now marked to start at login.
+        """
+        from kp_sync.desktop_entries import autostart_relays, sync_relay_entry
         from kp_sync.integration import InstallError
         from kp_sync.sessions.session import SessionError, kp_sync_executable
 
         try:
+            config = self.current_config()
             outcome = sync_relay_entry(
-                self.current_config(), executable=kp_sync_executable()
+                config,
+                executable=kp_sync_executable(),
+                keep_switches=len(autostart_relays(config))
+                <= len(autostart_relays(before)),
             )
         except (InstallError, SessionError, OSError) as exc:
             return (
@@ -3327,6 +3355,8 @@ class Wizards:
         return {
             "written": "Relays marked to start at login start with the "
             "desktop session.",
+            "off": "The desktop's settings keep the relays from starting "
+            "at login.",
             "removed": "No relay starts at login any more.",
         }.get(outcome)
 
@@ -3340,7 +3370,7 @@ class Wizards:
             f"Removed {row['name']}. Its certificate, key and users file "
             "are kept."
         )
-        entry = self._relay_entry()
+        entry = self._relay_entry(config)
         return f"{text} {entry}" if entry else text
 
     def allow_relay_host(self, row, peer: str) -> str:

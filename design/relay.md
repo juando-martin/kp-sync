@@ -174,7 +174,9 @@ by this.
   `~/.config/autostart`. The entry is per user and per profile,
   `kp-sync-relays-PROFILE.desktop` (`kp-sync-relays.desktop` for the
   default profile; `Hidden`/`NoDisplay` kept off so desktop settings
-  can switch it off), and runs `kp-sync [--profile P | --config PATH]
+  can switch it off; saving or removing a relay in the window leaves it
+  off unless a relay was just marked `autostart`, while `service install
+  relays` turns it on again), and runs `kp-sync [--profile P | --config PATH]
   relay autostart`. Naming and marking follow the window's entries
   ("Desktop entries and icon" in the GUI chapter). It is separate from PLAN 38's window entry, so
   either can exist alone.

@@ -80,7 +80,9 @@ def _edit(config, change, *, edit=None):
     from kp_sync.config_edit import edit_config
 
     try:
-        return (edit or edit_config)(config_path(config), change)
+        return (edit or edit_config)(
+            config_path(config), change, profile=config.profile
+        )
     except ConfigError as exc:
         raise SessionSetupError(str(exc)) from exc
 

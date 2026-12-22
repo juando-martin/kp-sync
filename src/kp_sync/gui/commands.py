@@ -23,6 +23,10 @@ from pathlib import Path
 
 #: Seconds a command may take (drive-setup waits for udevmon's attach).
 TIMEOUT = 600
+#: The time limit of commands that change something. Killed halfway they
+#: would leave it unfinished, or a change that took effect would be
+#: reported as failed.
+NO_LIMIT = None
 
 
 class CommandError(RuntimeError):
@@ -65,7 +69,7 @@ def run(
     config,
     *arguments: str,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    timeout: float = TIMEOUT,
+    timeout: float | None = TIMEOUT,
 ) -> Outcome:
     """Run one command and collect its output (stdout, then stderr).
 
@@ -79,6 +83,7 @@ def run(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=timeout,
             check=False,
         )
@@ -157,7 +162,13 @@ def drive_setup(
     if rclone:
         arguments.append("--rclone")
     return run(
-        config, *arguments, "--", str(mountpoint), name, **_runner(runner)
+        config,
+        *arguments,
+        "--",
+        str(mountpoint),
+        name,
+        timeout=NO_LIMIT,
+        **_runner(runner),
     )
 
 
@@ -184,7 +195,14 @@ def retire(
     arguments = ["drive-retire", "--confirm", identity]
     if keep_device:
         arguments.append("--keep-device")
-    return run(config, *arguments, "--", drive, **_runner(runner))
+    return run(
+        config,
+        *arguments,
+        "--",
+        drive,
+        timeout=NO_LIMIT,
+        **_runner(runner),
+    )
 
 
 def retire_copy_preview(config, identity: str, *, runner=None) -> dict:
@@ -312,7 +330,14 @@ def session_self_test(config, *, runner=None) -> dict:
 
 def end_session(config, session_id: str, *, runner=None) -> Outcome:
     """``end-session ID``: the session ends now and loses its key."""
-    return run(config, "end-session", "--", session_id, **_runner(runner))
+    return run(
+        config,
+        "end-session",
+        "--",
+        session_id,
+        timeout=NO_LIMIT,
+        **_runner(runner),
+    )
 
 
 def retire_session_preview(config, *, runner=None) -> dict:
@@ -335,6 +360,7 @@ def retire_session(config, identity: str, *, runner=None) -> Outcome:
         "retire-session",
         f"--identity={identity}",
         f"--confirm={identity}",
+        timeout=NO_LIMIT,
         **_runner(runner),
     )
 
@@ -422,7 +448,9 @@ def cleanup_apply(config, scope: str, *, runner=None) -> dict:
         arguments += ["--store", scope, "--confirm-writers-paused"]
     else:
         raise CommandError("cleanup requires an explicit scope")
-    outcome = run(config, *arguments, "--apply", **_runner(runner))
+    outcome = run(
+        config, *arguments, "--apply", timeout=NO_LIMIT, **_runner(runner)
+    )
     return _json(outcome, "cleanup", accept=(0, 1))
 
 
@@ -440,6 +468,7 @@ def repair_history_apply(config, *, runner=None) -> dict:
         "--json",
         "--apply",
         "--confirm-writers-paused",
+        timeout=NO_LIMIT,
         **_runner(runner),
     )
     return _json(outcome, "repair-history", accept=(0, 1))
@@ -539,7 +568,7 @@ class NewDatabase:
 def run_kp_sync(
     *arguments: str,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    timeout: float = TIMEOUT,
+    timeout: float | None = TIMEOUT,
 ) -> Outcome:
     """Run this installation's kp-sync with no profile chosen."""
 
@@ -568,6 +597,7 @@ def _rclone(
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=timeout,
             check=False,
         )
@@ -887,12 +917,19 @@ def join_database_apply(answers: NewDatabase) -> Outcome:
 def new_database_apply(answers, saved, *, cleanup=True) -> tuple[bool, str]:
     """Place it, ``setup --yes``, then ``history --record-database``."""
     lines = place_database(answers, Path(saved))
-    outcome = run_kp_sync(*answers.setup_arguments(dry_run=False))
+    # Both may wait for the password or an answer.
+    outcome = run_kp_sync(
+        *answers.setup_arguments(dry_run=False), timeout=NO_LIMIT
+    )
     lines.append(outcome.output)
     if not outcome.ok:
         return False, "\n".join(lines)
     recorded = run_kp_sync(
-        "--profile", answers.profile, "history", "--record-database"
+        "--profile",
+        answers.profile,
+        "history",
+        "--record-database",
+        timeout=NO_LIMIT,
     )
     lines.append(recorded.output)
     if cleanup and answers.hub is None and recorded.ok:
@@ -952,6 +989,7 @@ def daemon_state(config, run_directory, *, runner=subprocess.run) -> dict:
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=30,
                 check=False,
             )
@@ -1056,6 +1094,7 @@ def _journal(units, lines: int, runner) -> str:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=30,
             check=False,
         )

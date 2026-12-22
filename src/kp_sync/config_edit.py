@@ -13,13 +13,12 @@ change until it restarts (:mod:`kp_sync.daemon_restart`).
 
 import os
 import stat
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from kp_sync.config import Config, ConfigError, load_config
-from kp_sync.paths import atomic_write, ensure_run_dir
+from kp_sync.paths import atomic_write
 
 
 class ConfigEditError(ConfigError):
@@ -49,6 +48,7 @@ def edit_config(
     path: str | os.PathLike[str],
     change: Callable[[Any], None],
     *,
+    profile: str | None = None,
     environ: dict[str, str] | None = None,
     home: str | os.PathLike[str] | None = None,
 ) -> Config:
@@ -60,6 +60,8 @@ def edit_config(
         change: Called with the parsed ``tomlkit`` document; it edits
             the document in place. An exception it raises refuses the
             edit and propagates.
+        profile: The named profile ``path`` belongs to, if any: some
+            defaults (the hub's path) depend on it.
         environ: Environment for validation, as ``load_config`` takes.
         home: Home directory for validation, as ``load_config`` takes.
 
@@ -89,12 +91,15 @@ def edit_config(
     candidate = tomlkit.dumps(document).encode("utf-8")
 
     def validate(data: bytes) -> Config:
-        # Checked as a file, as load_config reads one, in runtime
-        # storage; never next to the real file.
-        with tempfile.TemporaryDirectory(dir=ensure_run_dir()) as private:
-            copy = Path(private) / target.name
-            copy.write_bytes(data)
-            return load_config(copy, environ=environ, home=home)
+        # As the profile it is: with the default profile's hub, one
+        # that no longer loads could be written.
+        return load_config(
+            None if profile else target,
+            profile=profile,
+            environ=environ,
+            home=home,
+            contents=data,
+        )
 
     loaded = validate(candidate)
     if candidate == original:

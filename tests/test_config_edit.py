@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from kp_sync.config import ConfigError
+from kp_sync.config import ConfigError, load_config
 from kp_sync.config_edit import ConfigEditError, edit_config, profile_path
 
 HAVE_TOMLKIT = importlib.util.find_spec("tomlkit") is not None
@@ -127,23 +127,50 @@ class EditConfigTest(unittest.TestCase):
         self.assertEqual(config.ui["gui"], "zenity")
         self.assertEqual(self.path.stat().st_ino, before)
 
-    def test_validation_copies_stay_in_runtime_storage(self):
-        seen = []
-
-        def record(path, **kwargs):
-            seen.append(Path(path))
-            self.assertTrue(Path(path).is_file())
-            return real(path, **kwargs)
-
-        from kp_sync import config_edit
-
-        real = config_edit.load_config
-        with patch.object(config_edit, "load_config", record):
+    def test_validation_writes_no_copy(self):
+        # A profile may name hosts and folders: checked in memory.
+        with patch("tempfile.mkdtemp", side_effect=AssertionError):
             edit_config(self.path, lambda d: d["ui"].__setitem__("gui", "qt"))
-        (copy,) = seen
-        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
-        self.assertTrue(copy.is_relative_to(runtime), copy)
-        self.assertFalse(copy.exists())
+        self.assertIn('"qt"', self.path.read_text())
+
+    def test_a_named_profile_is_checked_with_its_own_defaults(self):
+        folder = self.root / ".config" / "kp-sync"
+        folder.mkdir(parents=True)
+        path = folder / "work.toml"
+        run = self.root / "run"
+        environ = {"HOME": str(self.root), "XDG_RUNTIME_DIR": str(run)}
+
+        def endpoint_at(hub):
+            def change(document):
+                document["endpoints"] = [
+                    {"name": "disk", "type": "file", "path": str(hub)}
+                ]
+
+            return change
+
+        def edit(hub):
+            path.write_text("[ui]\n")
+            return edit_config(
+                path, endpoint_at(hub), profile="work", environ=environ
+            )
+
+        with self.assertRaisesRegex(ConfigError, "is the hub itself"):
+            edit(run / "work" / "pass.kdbx")
+        self.assertEqual(path.read_text(), "[ui]\n")
+        # The default profile's hub is another file for this one.
+        config = edit(run / "pass.kdbx")
+        self.assertEqual((config.profile, config.source), ("work", path))
+        self.assertEqual(config.hub, run / "work" / "pass.kdbx")
+
+    def test_line_endings_and_bad_bytes(self):
+        self.path.write_bytes(ORIGINAL.replace("\n", "\r\n").encode())
+        config = edit_config(
+            self.path, lambda d: d["ui"].__setitem__("gui", "qt")
+        )
+        self.assertEqual(config.host, "alpha")
+        self.path.write_bytes(b'host = "\xff"\n')
+        with self.assertRaisesRegex(ConfigError, "cannot read"):
+            load_config(self.path)
 
     def test_an_unparsable_file_is_refused(self):
         self.path.write_text("host = \n")

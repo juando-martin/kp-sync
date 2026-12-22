@@ -207,6 +207,12 @@ None open.
   and removed or replaced (design, "Key file"); a flood of failed logins
   also locks out valid users for its duration; whoever may connect can
   hold the 16 places for as long as the laptop's read timeout (30 s).
+- 2026-12-22, at `47553c1`: `gui/` except `app.py` (covered by the
+  reviews below), `desktop_entries.py`, `retire_copy.py`,
+  `config_edit.py`, `endpoints/base.py`. Findings fixed in `Review
+  fixes: the window's settings, limits and late results`; nothing found
+  in `endpoints/base.py`. Left as is: a process name containing a comma
+  is split by the applications form. This was the last group.
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

@@ -194,6 +194,22 @@ hold the details; design decisions live in the `design/` chapters.
   no partial file.
 - A damaged database copy is reported as such instead of stopping the
   synchronization with an internal error.
+- Settings, relays and sessions changed in the window are checked with
+  the profile's own hub path. An endpoint at that path was accepted, and
+  the profile then no longer loaded.
+- The window no longer stops a drive setup or retirement, a cleanup, a
+  history repair, the end of a session or the setup of a new database
+  after 10 minutes, for instance while it waited for the password.
+- Going back and changing the answers while a preview was still running
+  could show the earlier preview as the one for the new answers.
+- Saving a relay in the window no longer turns the relays' login entry
+  on again after you turned it off in the desktop's settings.
+- Questions appear in kp-sync's own windows also with a `dialog_timeout`
+  above 24 days; none did, and each was deferred.
+- An endpoint can be added in Settings to a profile that writes them as
+  `endpoints = [{...}]`.
+- The command shown by the previews of `retire-copy` and `drive-retire`
+  can be pasted as it is when a name has spaces.
 
 ## 0.15.0 (2026-12-15)
 

@@ -21,6 +21,7 @@ from kp_sync.gui.protocol import (
     MAX_REQUEST,
     RequestError,
     parse_request,
+    timer_milliseconds,
 )
 
 
@@ -66,7 +67,7 @@ def _forms():
             self.timer.timeout.connect(self.reject)
             timeout = request.get("timeout")
             if timeout:
-                self.timer.start(int(timeout * 1000))
+                self.timer.start(timer_milliseconds(timeout))
 
         def buttons(self, *pairs):
             box = QDialogButtonBox()
@@ -173,7 +174,7 @@ def _forms():
             self.timer.timeout.connect(self.reject)
             timeout = request.get("timeout")
             if timeout:
-                self.timer.start(int(timeout * 1000))
+                self.timer.start(timer_milliseconds(timeout))
 
         def accept(self):
             files = self.selectedFiles()

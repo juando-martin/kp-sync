@@ -210,7 +210,8 @@ connection-bound leases end with their clients by design.
 So the GUI writes a validated configuration with
 `config_edit.edit_config` (G2, done): the form's change is made on a
 `tomlkit` document, so comments and layout survive; the result is
-loaded by `load_config` from a copy in runtime storage; the file must
+checked by `load_config` in memory (`contents`), as the profile it is,
+so with that profile's own defaults (the hub's path); the file must
 be a regular file (a symbolic link is refused, not replaced) that has
 not changed since it was read (same bytes, same inode); then it is
 replaced with `paths.atomic_write`, keeping its mode. Any refusal,
@@ -347,6 +348,12 @@ applying dialog that cannot close. A successful result offers
 same profile and the newly installed code, unless another dialog is
 still applying a change; a failed result does not.
 No checksum is invented or fetched from a second source.
+
+The other commands that change something (drive setup and retirement,
+retiring a copy or session, ending a session, cleanup, history repair,
+setting up a new or existing database) have no time limit either:
+killed halfway they would leave the change unfinished, or be reported
+as failed after taking effect. Previews and reads keep theirs.
 
 ## Credentials
 

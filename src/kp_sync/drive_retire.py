@@ -15,6 +15,7 @@ in the history design chapter.
 from __future__ import annotations
 
 import re
+import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -297,8 +298,10 @@ def retire(
                 out(f"Blocked: {reason}.")
             return 1
         out(
-            f"Preview only. To apply: kp-sync drive-retire {drive} "
-            f"--confirm {identity}"
+            "Preview only. To apply: "
+            + shlex.join(
+                ["kp-sync", "drive-retire", drive, "--confirm", identity]
+            )
             + (" --keep-device" if keep_device else "")
             + (" --last-history-drive" if last_history_drive else "")
         )

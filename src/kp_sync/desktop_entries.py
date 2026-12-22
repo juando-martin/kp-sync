@@ -160,13 +160,21 @@ def sync_relay_entry(
     *,
     executable: str,
     paths: InstallPaths | None = None,
+    keep_switches: bool = False,
 ) -> str:
     """Write the relay entry while a relay has ``autostart``, else
     remove it.
 
+    Args:
+        config: The profile.
+        executable: The kp-sync the entry runs.
+        paths: Where entries are installed.
+        keep_switches: Leave an entry the desktop turned off so.
+
     Returns:
-        ``"written"``, ``"removed"`` or ``"absent"`` (none wanted, none
-        there).
+        ``"written"``, ``"off"`` (written, but still turned off by the
+        desktop's settings), ``"removed"`` or ``"absent"`` (none wanted,
+        none there).
 
     Raises:
         InstallError: An unsafe directory or a foreign file in the way.
@@ -175,9 +183,12 @@ def sync_relay_entry(
     _ensure_safe_directory(path.parent, create=False)
     present = _ours(path, config)
     if autostart_relays(config):
-        _write(path, render_relay_entry(config, executable))
+        rendered = render_relay_entry(config, executable)
+        if keep_switches:
+            rendered = _keep_switches(path, rendered)
+        _write(path, rendered)
         _install_icon(paths)
-        return "written"
+        return "off" if _turned_off(rendered) else "written"
     if present:
         path.unlink()
         _remove_icon_if_unused(paths)
@@ -322,6 +333,11 @@ def _keep_switches(path: Path, contents: str) -> str:
     return "\n".join([*lines[:mark], *kept, *lines[mark:]]) + "\n"
 
 
+def _turned_off(contents: str) -> bool:
+    lines = contents.splitlines()
+    return "Hidden=true" in lines or "X-GNOME-Autostart-enabled=false" in lines
+
+
 def _remove_icon_if_unused(paths: InstallPaths | None) -> None:
     paths = paths or default_install_paths()
     for directory in (paths.applications_dir, paths.autostart_dir):
@@ -332,7 +348,13 @@ def _remove_icon_if_unused(paths: InstallPaths | None) -> None:
             except InstallError:
                 continue
     target = icon_path(paths)
-    if os.path.lexists(target) and _ICON_MARK in _read_regular_file(target):
+    try:
+        ours = os.path.lexists(target) and _ICON_MARK in _read_regular_file(
+            target
+        )
+    except InstallError:
+        return  # not a file kp-sync wrote; the entry is removed anyway
+    if ours:
         target.unlink()
 
 

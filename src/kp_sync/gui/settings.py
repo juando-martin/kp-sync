@@ -211,7 +211,7 @@ def save_scalars(config, values: dict[str, dict[str, Any]]):
                         value = False  # the password alone opens it
                     target[setting.key] = value
 
-    return edit_config(path, change)
+    return edit_config(path, change, profile=config.profile)
 
 
 def _plain(item):
@@ -267,7 +267,13 @@ def save_record(
                 rows = tomlkit.aot()
                 document["endpoints"] = rows
             if original is None:
-                rows.append(tomlkit.item(value))
+                if isinstance(rows, tomlkit.items.Array):
+                    # endpoints = [{...}]: a table there is inline.
+                    entry = tomlkit.inline_table()
+                    entry.update(value)
+                    rows.append(entry)
+                else:
+                    rows.append(tomlkit.item(value))
                 return
             for index, entry in enumerate(rows):
                 if _plain(entry) == original:
@@ -326,7 +332,7 @@ def save_record(
         if not len(rows):
             parent.pop(key, None)
 
-    return edit_config(path, change)
+    return edit_config(path, change, profile=config.profile)
 
 
 def save_table(config, kind: str, rows):
@@ -359,7 +365,7 @@ def save_table(config, kind: str, rows):
             return
         raise SettingsError(f"unknown settings table {kind}")
 
-    return edit_config(path, change)
+    return edit_config(path, change, profile=config.profile)
 
 
 def after_change(config, run_directory=None, *, setup=None):
