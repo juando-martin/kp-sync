@@ -36,6 +36,15 @@ hold the details; design decisions live in the `design/` chapters.
   accepted.
 - kp-sync's windows and helper processes no longer import Python files
   that happen to be in the directory you start them from.
+- A relay or daemon killed in the middle of a request no longer makes
+  every later stop of the relay fail with "unfinished uploads": the next
+  start clears the leftover, keeping a complete database as a backup.
+- A clock that was set back during a KeePass save no longer blocks the
+  relay until the clock catches up.
+- A session's key expires at the right time when `TZ` differs from the
+  system's time zone, and not up to a minute early.
+- A profile named `default` no longer shares its cached password with
+  the configuration that has no profile (you are asked once more).
 - `doctor` and `service uninstall daemon` report a damaged unit file, and
   `doctor` a damaged kp-access file, instead of failing.
 - A remote host with a writable session (`kp-sync session -w`) could

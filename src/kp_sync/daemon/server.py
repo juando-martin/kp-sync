@@ -1547,9 +1547,13 @@ class Controller:
             raise AccessOperationError(
                 "refusing to remove unsafe staging directory"
             )
-        if any(path != database for path in staging.iterdir()):
+        unfinished = sorted(
+            path.name for path in staging.iterdir() if path != database
+        )
+        if unfinished:
             raise AccessOperationError(
-                "the relay has unfinished uploads; staged files were retained"
+                "the relay has unfinished uploads; staged files were "
+                f"retained in {staging}: {', '.join(unfinished)}"
             )
         if in_transit(self.directory, now=self.leases.clock()):
             raise AccessOperationError(

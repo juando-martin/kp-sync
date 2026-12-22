@@ -274,6 +274,43 @@ def discard_upload(config, run_directory, identifier: str) -> None:
     (staging / f".kp-sync-upload-{identifier}").unlink(missing_ok=True)
 
 
+def clear_abandoned(config, run_directory) -> list[str]:
+    """Clear files that a killed relay or daemon left in staging.
+
+    They belong to no request any more, and END would refuse for as long
+    as they are there. A complete database is kept as a backup first.
+    Call it only while no relay of the profile runs.
+
+    Returns:
+        The names of the removed files.
+    """
+    removed = []
+    with file_lock(
+        Path(run_directory) / ACCESS_LOCK_FILE,
+        config.sync["lock_timeout"],
+    ):
+        staging, database, _ = access_paths(config, run_directory)
+        for path in sorted(staging.iterdir()):
+            upload = path.name.startswith(".kp-sync-upload-")
+            if not upload and not path.name.startswith(
+                f".{database.name}.stage-"
+            ):
+                continue
+            _check_stage_file(path, must_exist=True)
+            if upload:
+                try:
+                    _inspect_database(path)
+                except AccessOperationError:
+                    pass  # cut short, or no database
+                else:
+                    _backup_existing(path, run_directory, config)
+            path.unlink()
+            removed.append(path.name)
+        if removed:
+            _fsync_directory(staging)
+    return removed
+
+
 def apply_file_operation(
     config,
     run_directory,
@@ -378,10 +415,11 @@ def in_transit(run_directory, *, now: float) -> bool:
         or set(payload) != {"version", "since"}
         or payload["version"] != 1
         or type(payload["since"]) not in {int, float}
-        or payload["since"] > now
     ):
         raise AccessOperationError("invalid in-transit marker")
-    if now - payload["since"] < ACCESS_TTL_SECONDS:
+    # A mark from the future means the clock was set back since: it is
+    # as old as any other once that exceeds the limit.
+    if abs(now - payload["since"]) < ACCESS_TTL_SECONDS:
         return True
     error_message = (
         "relay database upload did not complete within one minute; "
@@ -401,6 +439,7 @@ def _virtual_path(value: str) -> PurePosixPath:
         or "\0" in value
         or "\\" in value
         or "//" in value
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
     ):
         raise AccessOperationError("invalid access file path")
     path = PurePosixPath(value)
@@ -424,6 +463,10 @@ def _check_stage_file(path: Path, *, must_exist: bool) -> None:
                 f"staged file does not exist: {path.name}"
             ) from None
         return
+    except OSError as exc:  # such as a name that is too long
+        raise AccessOperationError(
+            f"cannot use staged path: {exc.strerror}"
+        ) from exc
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid():
         raise AccessOperationError(
             f"staged path is not a regular user-owned file: {path.name}"

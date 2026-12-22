@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Juan Domingo Martín
 """Safely render and update kp-sync-owned authorized_keys entries."""
 
+import math
 import os
 import re
 import stat
@@ -9,6 +10,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from kp_sync.lock import file_lock
 
@@ -36,14 +38,35 @@ def profile_tag(profile: str | None) -> str:
     return DEFAULT_PROFILE_TAG if profile is None else profile
 
 
+def _system_zone() -> ZoneInfo | None:
+    """The system's time zone, in which sshd reads an expiry-time.
+
+    This process may have another one in ``TZ``. ``None`` (the process's
+    own zone) when the system has no zone file.
+    """
+    try:
+        with open("/etc/localtime", "rb") as source:
+            return ZoneInfo.from_file(source)
+    except (OSError, ValueError):
+        return None
+
+
 def format_expiry(timestamp: float) -> str:
-    """Format Unix expiry as an OpenSSH expiry-time value."""
-    return datetime.fromtimestamp(timestamp).strftime("%Y%m%d%H%M")
+    """Format Unix expiry as an OpenSSH expiry-time value.
+
+    The value has minutes only: it is rounded up, so that a key is never
+    refused early. ``sftp-serve`` checks the exact time.
+    """
+    minute = math.ceil(timestamp / 60) * 60
+    return datetime.fromtimestamp(minute, _system_zone()).strftime(
+        "%Y%m%d%H%M"
+    )
 
 
 def parse_expiry(text: str) -> float:
     """Parse an OpenSSH expiry-time value into Unix seconds."""
-    return datetime.strptime(text, "%Y%m%d%H%M").timestamp()
+    parsed = datetime.strptime(text, "%Y%m%d%H%M")
+    return parsed.replace(tzinfo=_system_zone()).timestamp()
 
 
 @dataclass(frozen=True)
@@ -114,7 +137,8 @@ def forced_command(
         raise AuthorizedKeysError(
             "the forced command needs the absolute path of kp-sync"
         )
-    if any(ch.isspace() or ch in "\"\\'$`" for ch in executable):
+    # sshd runs the command through the user's shell.
+    if not re.fullmatch(r"[\w./+@%:,=-]+", executable):
         raise AuthorizedKeysError(
             f"unsupported character in kp-sync path: {executable!r}"
         )

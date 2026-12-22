@@ -193,6 +193,13 @@ None open.
   earlier `idle_sync_interval` or `hub` as modified (reinstall first);
   the progress window comes back after a question even if it was hidden;
   kdialog could not be tried (not installed).
+- 2026-12-22, at `b48627a`: `credentials.py`, `access_ops.py`,
+  `sessions/authkeys.py`, `sessions/sftp_serve.py`,
+  `remote_bootstrap.py`. Findings fixed in `Review fixes: access
+  operations, session keys and cached passwords`; nothing found in
+  `sftp_serve.py` or `remote_bootstrap.py`. Left as is: a writable
+  session or an authenticated relay user can fill the runtime
+  directory's memory.
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

@@ -27,6 +27,8 @@ from unittest import mock
 
 from kp_sync import log
 from kp_sync.access_ops import (
+    AccessOperationError,
+    create_upload,
     ACCESS_TTL_SECONDS,
     CLEANUP_PENDING,
     access_paths,
@@ -529,6 +531,16 @@ class ServeTest(ServeBase):
         self.assertTrue(self.log.seen("ssh channel failed: TypeError"))
         self.assertEqual(self.client.operations(), ["BEGIN", "END"])
 
+    def test_a_start_clears_what_a_killed_relay_left(self):
+        config = self.load()
+        run_dir = ensure_run_dir(None, xdg_runtime_dir=self.runtime)
+        create_upload(config, run_dir, b"cut short")
+        with mock.patch.object(service.Channel, "run", return_value=0):
+            self.start_relay(config)
+            self.assertTrue(self.log.seen("cleared 1 request"))
+            self.finish()
+        self.assertEqual(list(self.staging.iterdir()), [])
+
     def test_refusals_are_recorded_for_the_page(self):
         # PLAN 40: the channel's refusals land in the profile's runtime
         # directory, under the relay's name.
@@ -942,6 +954,27 @@ class RecoveryTest(Base):
         self.assertEqual(database.read_bytes(), payload)
         self.assertFalse((staging / "pass.kdbx.tmp").exists())
         self.assertFalse(service.recover_interrupted_save(config, client))
+
+    def test_a_killed_relays_upload_blocks_end_until_cleared(self):
+        config = self.load()
+        client = self.controller(config)
+        staging, database, _ = access_paths(config, client.directory)
+        (self.root / "hub.kdbx").write_bytes(kdbx4_bytes(b"hub"))
+        payload = kdbx4_bytes(b"cut request")
+        service.daemon_ops.perform(config, client, operation="BEGIN")
+        identifier = create_upload(config, client.directory, payload)
+        with self.assertRaisesRegex(AccessOperationError, identifier):
+            service.daemon_ops.perform(config, client, operation="END")
+        service.clear_abandoned(config, client.directory)
+        service.daemon_ops.perform(config, client, operation="END")
+        self.assertFalse(staging.exists())
+        self.assertIn(
+            payload,
+            [
+                item.read_bytes()
+                for item in (client.directory / "backups").iterdir()
+            ],
+        )
 
     def test_invalid_or_ambiguous_uploads_stop_the_start(self):
         config = self.load()

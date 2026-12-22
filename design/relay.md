@@ -145,7 +145,12 @@ stays free of network listeners and Qt.
    Then send `bye`, wait up to 10 s for ssh (then terminate it), **END**
    (only if BEGIN succeeded; its error is logged), remove `http.sock`,
    exit 0. A save cut between DELETE and MOVE is completed first (below);
-   other unfinished uploads are left to END, which retains them.
+   other unfinished uploads are left to END, which retains and names them.
+   Files of a request that a killed relay or daemon cut short
+   (`.kp-sync-upload-*`, the daemon's own staging temporaries) belong to
+   nobody and would make every END refuse: the next start clears them
+   under `access-op.lock`, before completing a cut save, and backs up an
+   upload that is a complete database.
 
 Unit properties: those of the named SSH services (`Type=exec`,
 `KillMode=mixed`, output to the journal), except `TimeoutStopSec` = 60 +

@@ -358,7 +358,8 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
   interactive credential request may ask to pair again. Locking
   KeePassXC does not revoke a separately cached manual password.
 - The password is cached in the kernel keyring through `keyctl`: a `user` key
-  named `kp-sync:PROFILE:password` (`default` for the unnamed profile) in the
+  named `kp-sync:PROFILE:password` (`default` for the unnamed profile,
+  `@default` for a profile with that name) in the
   user keyring, with a timeout (default 15 minutes, configurable). Profiles
   never share a key. The default profile adopts (and revokes) the
   `kp-sync:password` key of earlier versions once; named profiles never read

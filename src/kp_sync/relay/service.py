@@ -22,6 +22,7 @@ from kp_sync.access_ops import (
     CLEANUP_PENDING,
     AccessOperationError,
     access_paths,
+    clear_abandoned,
     in_transit,
 )
 from kp_sync.daemon.client import ClientError, DaemonRefused
@@ -312,8 +313,20 @@ def _run_locked(
             users.load(users_file)
         key = read_key_file(config)
         staging, _, _ = access_paths(config, run_dir)
+        abandoned = clear_abandoned(config, run_dir)
+        if abandoned:
+            log.info(
+                f"relay {name}: cleared {len(abandoned)} request(s) cut "
+                "short when the relay or the daemon was killed; complete "
+                "databases are in the backups"
+            )
         recover_interrupted_save(config, client, name)
-    except (RelayError, users.UsersError, AccessOperationError) as exc:
+    except (
+        RelayError,
+        users.UsersError,
+        AccessOperationError,
+        OSError,
+    ) as exc:
         log.error(f"relay {name}: {exc}")
         return 1
     if install_signals:

@@ -123,7 +123,12 @@ class CredentialProvider:
         return keyctl
 
     def _prefix(self) -> str:
-        return f"kp-sync:{self.config.profile or 'default'}:"
+        profile = self.config.profile
+        if profile == "default":
+            # Not the keys of the configuration without a profile; "@"
+            # cannot occur in a profile's name.
+            profile = "@default"
+        return f"kp-sync:{profile or 'default'}:"
 
     def _description(self, slot: str | None = None) -> bytes:
         if slot is None:
@@ -204,6 +209,13 @@ class CredentialProvider:
         if not password:
             raise ValueError("password must not be empty")
         try:
+            payload = password.encode("utf-8")
+        except UnicodeEncodeError:
+            # Without the original error, which holds the password.
+            raise CredentialError(
+                "the password holds characters that are not valid text"
+            ) from None
+        try:
             key_id = backend.search(KEY_SPEC_USER_KEYRING, description)
         except OSError as exc:
             if not _missing_key(exc):
@@ -213,7 +225,7 @@ class CredentialProvider:
             try:
                 key_id = backend.add_key(
                     description,
-                    password.encode("utf-8"),
+                    payload,
                     KEY_SPEC_USER_KEYRING,
                     b"user",
                 )
@@ -223,7 +235,7 @@ class CredentialProvider:
                 ) from add_exc
         else:
             try:
-                backend.update_key(key_id, password.encode("utf-8"))
+                backend.update_key(key_id, payload)
             except AttributeError:
                 raise CredentialError(
                     "keyring backend cannot update cached passwords"

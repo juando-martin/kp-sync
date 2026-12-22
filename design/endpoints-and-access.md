@@ -444,7 +444,9 @@
     whatever `sshd_config` allows; `from=` admits only connections
     arriving through the tunnel; `expiry-time` (default `session_key_ttl`
     = 24 h, rewritten an hour before expiry while the session lasts)
-    makes a leftover line useless even if nothing removes it. The line
+    makes a leftover line useless even if nothing removes it. It is
+    written in the system's time zone, as sshd reads it, whatever `TZ`
+    says, and rounded up to a minute; `sftp-serve` checks the exact time. The line
     holds only a public key; this is the one sanctioned write to
     permanent storage outside the exceptions in "Goals".
   - `authorized_keys` is edited copy-edit-move, never in place: take an
