@@ -21,10 +21,15 @@ _ALIAS = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
 
 
 def completion_dir(environ: Mapping[str, str] | None = None) -> Path:
-    """bash-completion's per-user directory, found as it finds it."""
+    """bash-completion's per-user directory, found as it finds it.
+
+    ``BASH_COMPLETION_USER_DIR`` can list several, separated by ``:``
+    (bash-completion 2.12); the first is used.
+    """
     env = os.environ if environ is None else environ
-    if env.get("BASH_COMPLETION_USER_DIR"):
-        base = Path(env["BASH_COMPLETION_USER_DIR"])
+    listed = env.get("BASH_COMPLETION_USER_DIR", "").strip(":")
+    if listed:
+        base = Path(listed.split(":", 1)[0])
     else:
         home = Path(env.get("HOME", "~")).expanduser()
         data = env.get("XDG_DATA_HOME") or str(home / ".local" / "share")

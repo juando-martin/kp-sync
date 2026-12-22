@@ -208,6 +208,12 @@ class TranslateTest(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertIsNone(translate(argv, ROOT))
 
+    def test_an_on_the_fly_remote_runs_as_a_command(self):
+        root = ":sftp,host=h:kp"
+        self.assertIsNone(
+            translate(["rclone", "deletefile", f"{root}/a.kdbx"], root)
+        )
+
 
 class FakeHTTP:
     """Scripted rc server keyed by method; records requests."""
@@ -305,7 +311,9 @@ class RcloneDaemonCallTest(unittest.TestCase):
             "e": (500, {"error": "googleapi: Error 403"}),
             "f": (200, ["not", "a", "dict"]),
         }
-        rcd = self.daemon(lambda method, params: responses[method])
+        rcd = self.daemon(
+            lambda method, params: responses.get(method, (200, {}))
+        )
         for method, missing in (
             ("a", True),
             ("b", True),
@@ -374,6 +382,37 @@ class RcloneDaemonCallTest(unittest.TestCase):
         with self.assertRaises(RcdTimeout):
             owner.call("operations/copyfile", {}, 2)
         self.assertEqual(self.http.requests[-1], ("kill", {}))
+
+    def test_a_lost_answer_never_leaves_the_job_writing(self):
+        # The server hangs or breaks off: the copy may still run in it.
+        def answer(broken):
+            def handler(method, params):
+                if method == broken:
+                    raise failure
+                return 200, {"jobid": 9} if method != "job/stop" else {}
+
+            return handler
+
+        for failure, kind in (
+            (TimeoutError("timed out"), RcdTimeout),
+            (ConnectionResetError(), RcdError),
+        ):
+            for broken in ("operations/copyfile", "job/status"):
+                with self.subTest(broken=broken, kind=kind.__name__):
+                    owner = self.daemon(answer(broken))
+                    owner.owner = True
+                    killed = []
+                    owner._terminate = lambda: killed.append(1)
+                    with self.assertRaises(kind):
+                        owner.call("operations/copyfile", {}, 10)
+                    self.assertEqual(killed, [1])
+
+    def test_a_refused_request_leaves_the_server_running(self):
+        owner = self.daemon(lambda method, params: (500, {"error": "no"}))
+        owner.owner = True
+        owner._terminate = lambda: self.fail("stopped")
+        with self.assertRaises(RcdError):
+            owner.call("operations/copyfile", {}, 10)
 
     def test_unreachable_before_request_and_lost_server_after_it(self):
         rcd = self.daemon(lambda method, params: (200, {"jobid": 1}))

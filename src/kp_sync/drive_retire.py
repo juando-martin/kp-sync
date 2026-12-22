@@ -112,14 +112,19 @@ def resolve(
             f"{drive!r} is ambiguous: " + ", ".join(sorted(candidates))
         )
     identity = candidates.pop()
-    device = next(
-        (
-            name
-            for name, info in devices.items()
-            if device_identity(info) == identity
-        ),
-        None,
+    matching = [
+        name
+        for name, info in devices.items()
+        if device_identity(info) == identity
+    ]
+    # Several may match: the one named, else one kp-sync can change.
+    matching.sort(
+        key=lambda name: (
+            name != drive,
+            devices[name].get("dropin") != udevmon.DROP_IN,
+        )
     )
+    device = matching[0] if matching else None
     return Resolved(
         identity,
         device,

@@ -26,6 +26,26 @@ hold the details; design decisions live in the `design/` chapters.
 - One damaged backup or cached base no longer makes `kp-sync history`
   and the window's History page fail: `history` lists it with its
   problem (`problem` in `history --json`).
+- `drive-setup` enables kp-sync's own udevmon action when it is
+  disabled (it counted as present, so the drive was never attached),
+  recognizes the default profile's existing actions instead of adding
+  them twice, and says what was saved when udevmon's trigger does not
+  answer.
+- `drive-retire` changes the udevmon device you name when several match
+  the drive, else the one in kp-sync's drop-in.
+- When the `rclone rcd` server breaks off or hangs during a transfer, it
+  is stopped, so no late write can follow. An on-the-fly remote
+  (`:sftp,host=...:`) uses rclone commands.
+- The cloud reach check no longer takes these for unreachable: SFTP, FTP
+  and WebDAV remotes using `ssh`, a proxy or a Unix socket, AWS regions
+  in China, and servers rclone reaches past a proxy (loopback, network
+  ranges in `NO_PROXY`) or through `RCLONE_HTTP_PROXY`.
+- A disabled cloud no longer appears in `status` as not reached, nor
+  delays the warning about changes that wait for the cloud.
+- `kp-sync setup` writes relative paths as absolute ones and refuses the
+  alias `kp-sync` at the start; ending its input (Ctrl-D) changes
+  nothing. Completion works with several directories in
+  `BASH_COMPLETION_USER_DIR`.
 - `status` with a daemon of another version, `sync --no-daemon` on a
   damaged database, `gui` and `end-session` without `XDG_RUNTIME_DIR`,
   and Ctrl-C (exit status 130) print a message, not a traceback.

@@ -177,6 +177,11 @@ nothing further there. Not yet reviewed in detail: the rest of
   `paths.py`, `tools/releases.py`. Findings fixed in `Review fixes:
   command line, history listing and the release tool`; nothing found in
   `log.py` or `paths.py`.
+- 2026-12-22, at `f5a7282`: `drive_retire.py`, `drive_setup.py`,
+  `rclone_rcd.py`, `reach.py`, `cloud_contact.py`, `setup_host.py`,
+  `udevmon.py`, `idle.py`, `completion.py`. Findings fixed in `Review
+  fixes: drive setup, the rcd transport and the cloud reach check`;
+  nothing found in `udevmon.py` or `idle.py`.
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import configparser
 import errno
+import ipaddress
 import os
 import selectors
 import socket
@@ -39,6 +40,9 @@ MAX_WRAPPER_DEPTH = 4
 # Only these keys are read from the rclone config; never tokens.
 _KEYS = ("type", "remote", "provider", "region", "endpoint", "url")
 _KEYS += ("host", "port")
+# Reached through these, the server itself need not answer here.
+_INDIRECT = ("ssh", "socks_proxy", "http_proxy", "unix_socket")
+_KEYS += _INDIRECT
 _ENCRYPTED = "# Encrypted rclone configuration File"
 _DEFAULT_PORTS = {"https": 443, "http": 80, "socks5": 1080, "socks5h": 1080}
 
@@ -189,6 +193,9 @@ def remote_target(
             }:
                 return None, f"onedrive region {settings['region']!r}"
             return Target(FIXED_SERVERS[kind], 443, "https"), ""
+        indirect = [key for key in _INDIRECT if settings.get(key)]
+        if indirect and kind in {"sftp", "ftp", "webdav"}:
+            return None, f"{kind} remote {name!r} uses {indirect[0]}"
         if kind in {"webdav"} and settings.get("url"):
             target = _url_target(settings["url"])
             return (target, "") if target else (None, "invalid webdav url")
@@ -198,7 +205,10 @@ def remote_target(
                 return (target, "") if target else (None, "invalid endpoint")
             if settings.get("provider", "AWS") in {"", "AWS"}:
                 region = settings.get("region") or "us-east-1"
-                return Target(f"s3.{region}.amazonaws.com", 443, "https"), ""
+                domain = "amazonaws.com"
+                if region.startswith("cn-"):
+                    domain += ".cn"
+                return Target(f"s3.{region}.{domain}", 443, "https"), ""
             return (
                 None,
                 f"s3 provider {settings['provider']!r} has no endpoint",
@@ -206,7 +216,7 @@ def remote_target(
         if kind in {"sftp", "ftp"} and settings.get("host"):
             default = 22 if kind == "sftp" else 21
             port = settings.get("port") or str(default)
-            if not port.isdigit():
+            if not port.isdecimal() or not 0 < int(port) < 65536:
                 return None, f"invalid {kind} port"
             return Target(settings["host"], int(port)), ""
         if kind in WRAPPERS:
@@ -219,13 +229,31 @@ def remote_target(
     return None, "too many nested wrapper remotes"
 
 
+def _address(text: str):
+    try:
+        return ipaddress.ip_address(text)
+    except ValueError:
+        return None
+
+
 def _no_proxy(host: str, environ) -> bool:
+    """Whether Go connects to ``host`` directly despite a proxy."""
+    address = _address(host)
+    if host.lower() == "localhost" or (address and address.is_loopback):
+        return True
     value = environ.get("NO_PROXY") or environ.get("no_proxy") or ""
     for entry in (part.strip().lower() for part in value.split(",")):
         if not entry:
             continue
         if entry == "*":
             return True
+        if address is not None and "/" in entry:
+            try:
+                if address in ipaddress.ip_network(entry, strict=False):
+                    return True
+            except ValueError:
+                pass
+            continue
         entry = entry.split(":", 1)[0] if entry.count(":") == 1 else entry
         bare = entry.lstrip(".")
         if host.lower() == bare or host.lower().endswith("." + bare):
@@ -239,7 +267,8 @@ def through_proxy(
     """The proxy rclone would use for ``target``, or ``target`` itself.
 
     rclone, like any Go program, honours ``HTTPS_PROXY``/``HTTP_PROXY``
-    (upper or lower case) and ``NO_PROXY`` for HTTP requests only.
+    (upper or lower case) and ``NO_PROXY`` for HTTP requests only. Its
+    own ``RCLONE_HTTP_PROXY`` replaces them and has no exceptions.
     """
     env = os.environ if environ is None else environ
     if target.scheme not in {"https", "http"}:
@@ -249,9 +278,11 @@ def through_proxy(
         if target.scheme == "https"
         else ("HTTP_PROXY", "http_proxy")
     )
-    proxy = next((env[name] for name in names if env.get(name)), "")
-    if not proxy or _no_proxy(target.host, env):
-        return target
+    proxy = env.get("RCLONE_HTTP_PROXY", "")
+    if not proxy:
+        proxy = next((env[name] for name in names if env.get(name)), "")
+        if not proxy or _no_proxy(target.host, env):
+            return target
     if "://" not in proxy:
         proxy = "http://" + proxy
     try:

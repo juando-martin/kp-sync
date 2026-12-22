@@ -26,11 +26,11 @@ WARNED = "cloud-warning.json"
 
 
 def cloud_identities(config) -> list[str]:
-    """Return the copy identities of the configured cloud endpoints."""
+    """Return the copy identities of the enabled cloud endpoints."""
     return [
         endpoint.identity or f"cloud:{endpoint.remote}"
         for endpoint in config.endpoints
-        if endpoint.type == "rclone" and endpoint.remote
+        if endpoint.type == "rclone" and endpoint.remote and endpoint.enabled
     ]
 
 

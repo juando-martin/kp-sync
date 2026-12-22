@@ -34,6 +34,13 @@ class CompletionTest(unittest.TestCase):
         status = install(environ=self.env, out=lines.append, **kwargs)
         return status, "\n".join(lines)
 
+    def test_the_first_of_several_user_directories_is_used(self):
+        # bash-completion 2.12 and later take a colon-separated list.
+        self.assertEqual(
+            completion_dir(self.env | {"BASH_COMPLETION_USER_DIR": ":/a:/b"}),
+            Path("/a/completions"),
+        )
+
     def test_directory_follows_bash_completion(self):
         self.assertEqual(completion_dir(self.env), self.dir)
         self.assertEqual(

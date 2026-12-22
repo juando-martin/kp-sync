@@ -15,17 +15,18 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
+from kp_sync.completion import alias_script
 from kp_sync.config import ConfigError, load_config
 from kp_sync.paths import ensure_private_directory
 
 _PROFILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 _FOLDER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
-_ALIAS = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*\Z")
 DEFAULT_KEY_FILE = "~/data/Personal/pass.keyx"
 
 
@@ -253,6 +254,16 @@ def parse_drive(spec: str) -> tuple[str, str]:
     return mount, name
 
 
+def _absolute(value: str | None) -> str | None:
+    """A path for the profile, which is read from other directories.
+
+    ``~`` is kept, since the configuration expands it.
+    """
+    if not value or value.startswith("~"):
+        return value
+    return os.path.abspath(value)
+
+
 def setup(
     host: str,
     *,
@@ -287,8 +298,18 @@ def setup(
     env = dict(os.environ if environ is None else environ)
     if not _PROFILE.fullmatch(host):
         raise SetupError(f"invalid profile name: {host!r}")
-    if alias is not None and not _ALIAS.fullmatch(alias):
-        raise SetupError(f"invalid alias name: {alias!r}")
+    if alias is not None:
+        try:
+            alias_script(alias)
+        except ValueError as exc:
+            raise SetupError(str(exc)) from exc
+
+    def answered(prompt: str) -> str:
+        try:
+            return ask(prompt)
+        except EOFError as exc:
+            raise SetupError("no answer; nothing was changed") from exc
+
     if hub is not None and runtime_hub:
         raise SetupError("give --hub or --runtime-hub, not both")
     if key_file is not None and no_key_file:
@@ -333,7 +354,7 @@ def setup(
             drive_dir=drive_dir,
             history_dir=history_dir,
             interactive=interactive,
-            ask=ask,
+            ask=answered,
         )
         check_answers(answers)
         text = profile_text(answers)
@@ -356,7 +377,7 @@ def setup(
     out(f"kp-sync setup {host} will:")
     for number, step in enumerate(planned, 1):
         command = (
-            "" if step.argv is None else f": kp-sync {' '.join(step.argv)}"
+            "" if step.argv is None else f": kp-sync {shlex.join(step.argv)}"
         )
         out(f"  {number}. {step.label}{command}")
     if text is not None:
@@ -376,7 +397,7 @@ def setup(
             raise SetupError(
                 "without a terminal, give --yes to confirm the plan above"
             )
-        if ask("Proceed? [y/N] ").strip().lower() not in {"y", "yes"}:
+        if answered("Proceed? [y/N] ").strip().lower() not in {"y", "yes"}:
             out("Nothing was changed.")
             return 1
     if run is None:
@@ -478,10 +499,10 @@ def _answers(
         remote = question("Cloud remote (rclone REMOTE:PATH)")
     return Answers(
         host=host,
-        hub=hub,
-        key_file=key_file,
+        hub=_absolute(hub),
+        key_file=_absolute(key_file),
         remote=remote,
-        rclone_config=rclone_config,
+        rclone_config=_absolute(rclone_config),
         drive_dir=drive_dir or "kp",
         history_dir=history_dir or "kp-sync",
     )

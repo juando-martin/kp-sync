@@ -104,6 +104,9 @@
       before. `doctor` reports (`udevmon:owner`) a drop-in that exists
       but is not marked, with the fix; `drive-retire` changes nothing
       about it.
+    - *Disabled entries.* A disabled device or action of the profile
+      counts as missing: `drive-setup` enables it (an action only when
+      it is in the drop-in; otherwise it says so).
     - *Program path.* New actions name kp-sync by the absolute path of the
       running program (`installed_executable()`, symlinks kept, as for
       the units), so no `[daemon] script_dir` is needed in the user's
@@ -286,8 +289,10 @@
     timeout the job is asked to stop (`job/stop`) and awaited for 5 s;
     if it is still running the daemon stops its `rcd` (another process
     sends `core/quit`), so no write can land after the run has moved on
-    to re-check the target. The call then fails like a timed-out
-    command. A failure after a request was sent raises exactly the
+    to re-check the target. The same is done when an answer is lost
+    (the server hangs, breaks off or answers unreadably), and the server
+    is stopped at once when that hides the job's number. The call then
+    fails like a timed-out command. A failure after a request was sent raises exactly the
     exceptions of a failed rclone command (`object not found` and
     `directory not found` count as missing, like exit statuses 3/4; an
     unknown method's 404 does not), so the existing retry and restart
@@ -335,17 +340,22 @@
     `api.dropboxapi.com:443`, `box` → `api.box.com:443`; `s3`, `webdav`,
     `sftp` and `ftp` take their host and port from `endpoint`, `url` or
     `host`/`port` (AWS `s3` without `endpoint`:
-    `s3.REGION.amazonaws.com:443`); wrappers (`crypt`, `alias`,
+    `s3.REGION.amazonaws.com:443`, `.com.cn` in China); wrappers (`crypt`, `alias`,
     `chunker`, `compress`, `hasher`) follow `remote`, at most four
     levels. A remote with several upstreams (`union`, `combine`), an
+    `sftp`, `ftp` or `webdav` remote with `ssh`, `socks_proxy`,
+    `http_proxy` or `unix_socket` set (its server need not answer here), an
     unknown type or an unreadable config has no target: step 2 is
     skipped (logged once per daemon) and the run behaves as today.
   - *Proxies.* rclone, like any Go program, honours only
     `HTTPS_PROXY`/`HTTP_PROXY` (either case) and `NO_PROXY`, and only
     for HTTP APIs (not `ALL_PROXY`, not SFTP/FTP). When the environment
     rclone runs with sets the matching variable and `NO_PROXY` (`*`, a
-    host or a domain suffix) does not exclude the target, step 2
-    connects to the proxy's host and port instead. An explicit
+    host, a domain suffix or an address range) does not exclude the
+    target, step 2 connects to the proxy's host and port instead.
+    Loopback targets never use it. `RCLONE_HTTP_PROXY` replaces these
+    variables and has no exceptions (all checked with rclone 1.75.2).
+    An explicit
     `reach_check` is used as given.
   - *Scope.* Once per run and endpoint, before its first call. The
     verdict holds for that run only (a restart in the run reuses it);

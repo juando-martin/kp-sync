@@ -378,6 +378,20 @@ class DriveRetireCommandTest(unittest.TestCase):
             resolved("_V-0:0:U-9")
         self.assertIsNone(resolved("SERIAL7:UUID-7").device)
 
+    def test_the_named_or_changeable_device_is_chosen(self):
+        self.udevmon.devices = [
+            udevmon_device("by-hand", "SERIAL1", "UUID-1", dropin=None),
+            udevmon_device("ours", "SERIAL1", "UUID-1"),
+        ]
+        for name, device in (
+            ("ours", "ours"),
+            ("by-hand", "by-hand"),
+            ("Extra", "ours"),
+        ):
+            with self.subTest(name=name):
+                found = resolve(self.config, name, runner=self.udevmon)
+                self.assertEqual(found.device, device)
+
     def test_udevmon_missing_or_too_old(self):
         self.udevmon.installed = False
         found = resolve(self.config, "Extra", runner=self.udevmon)

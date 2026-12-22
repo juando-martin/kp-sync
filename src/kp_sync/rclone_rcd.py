@@ -64,6 +64,16 @@ class RcdTimeout(RcdError):
     """An rcd job did not finish within the operation timeout."""
 
 
+class _RcdLost(RcdError):
+    """No usable answer came to a request that was sent."""
+
+    def as_timeout(self, method: str) -> RcdError:
+        """The error to report: a timeout when it was one."""
+        if isinstance(self.__cause__, TimeoutError):
+            return RcdTimeout(f"rcd {method} timed out")
+        return self
+
+
 class _UnixConnection(http.client.HTTPConnection):
     def __init__(self, path: str, timeout: float) -> None:
         super().__init__("localhost", timeout=timeout)
@@ -164,19 +174,19 @@ class RcloneDaemon:
                 response = connection.getresponse()
                 payload = response.read(MAX_RESPONSE_BYTES + 1)
             except (OSError, http.client.HTTPException) as exc:
-                raise RcdError(
+                raise _RcdLost(
                     f"rcd {method} failed ({type(exc).__name__})"
                 ) from exc
         finally:
             connection.close()
         if len(payload) > MAX_RESPONSE_BYTES:
-            raise RcdError(f"rcd {method} response is too large")
+            raise _RcdLost(f"rcd {method} response is too large")
         try:
             result = json.loads(payload or b"{}")
         except ValueError as exc:
-            raise RcdError(f"rcd {method} returned malformed JSON") from exc
+            raise _RcdLost(f"rcd {method} returned malformed JSON") from exc
         if not isinstance(result, dict):
-            raise RcdError(f"rcd {method} returned malformed JSON")
+            raise _RcdLost(f"rcd {method} returned malformed JSON")
         if response.status != 200:
             message = str(result.get("error", f"HTTP {response.status}"))
             raise RcdError(
@@ -352,6 +362,10 @@ class RcloneDaemon:
                 self._sleep(POLL_INTERVAL)
         except (RcdUnreachable, RcdError):
             pass
+        self._shut_down()
+
+    def _shut_down(self) -> None:
+        """Stop the server, whoever owns it: a job may still run."""
         info(f"{self.name}: rclone rcd job did not stop; stopping rcd")
         with self._guard:
             if self.owner:
@@ -372,13 +386,21 @@ class RcloneDaemon:
             RcdUnreachable: If the rcd could not be reached, so nothing
                 was requested.
             RcdError: If the request or job failed after it was sent.
-            RcdTimeout: If it did not finish within ``timeout``; the
-                job is asked to stop.
+            RcdTimeout: If it did not finish within ``timeout``.
+
+        A job whose end was not seen is stopped, with the server if
+        need be, before either is raised.
         """
         deadline = self._clock() + timeout
-        started = self._post(method, {**params, "_async": True}, timeout)
+        try:
+            started = self._post(method, {**params, "_async": True}, timeout)
+        except _RcdLost as exc:
+            # The job may run, under a number we were not told.
+            self._shut_down()
+            raise exc.as_timeout(method) from exc
         jobid = started.get("jobid")
         if type(jobid) is not int:
+            self._shut_down()
             raise RcdError(f"rcd {method} returned no job id")
         while True:
             remaining = deadline - self._clock()
@@ -392,6 +414,11 @@ class RcloneDaemon:
             except RcdUnreachable as exc:
                 # The job was requested; its outcome is unknown.
                 raise RcdError(f"rcd {method} lost its server") from exc
+            except RcdError as exc:
+                self._abandon(jobid)
+                if isinstance(exc, _RcdLost):
+                    raise exc.as_timeout(method) from exc
+                raise
             if status.get("finished"):
                 if not status.get("success"):
                     message = str(status.get("error") or "job failed")
@@ -407,6 +434,8 @@ class RcloneDaemon:
 
 def _split_remote(path: str, root: str) -> tuple[str, str] | None:
     """Split ``REMOTE:dir/file`` into its directory fs and a name."""
+    if root.startswith(":"):
+        return None  # an on-the-fly remote: its name holds a colon
     name = root.split(":", 1)[0] + ":"
     if not path.startswith(name):
         return None

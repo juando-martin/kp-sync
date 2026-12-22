@@ -193,6 +193,54 @@ class TargetTest(unittest.TestCase):
         )
         self.assertEqual(rclone_config_path("/y.conf", env), Path("/y.conf"))
 
+    def written(self, body, environ=None):
+        path = self.root / "one.conf"
+        path.write_text("[x]\n" + body, encoding="utf-8")
+        target, why = remote_target("x:a", path, environ or {})
+        self.assertNotEqual(target is None, why == "")
+        return None if target is None else through_proxy(target, environ or {})
+
+    def test_a_server_reached_another_way_is_not_judged(self):
+        for body in (
+            "type = sftp\nhost = h\nssh = ssh -J hop h\n",
+            "type = sftp\nhost = h\nsocks_proxy = localhost:1080\n",
+            "type = ftp\nhost = h\nhttp_proxy = http://p:3128\n",
+            "type = webdav\nurl = http://h/\nunix_socket = /run/x\n",
+            "type = sftp\nhost = h\nport = \u00b2\n",
+            "type = sftp\nhost = h\nport = 99999\n",
+        ):
+            with self.subTest(body=body):
+                self.assertIsNone(self.written(body))
+
+    def test_aws_in_china_has_its_own_domain(self):
+        self.assertEqual(
+            str(self.written("type = s3\nregion = cn-north-1\n")),
+            "s3.cn-north-1.amazonaws.com.cn:443",
+        )
+
+    def test_proxy_exceptions_as_go_reads_them(self):
+        proxy = {"HTTPS_PROXY": "http://proxy:3128"}
+        for host, environ, expected in (
+            ("localhost", proxy, "localhost:443"),
+            ("127.0.0.2", proxy, "127.0.0.2:443"),
+            ("10.1.2.3", proxy, "proxy:3128"),
+            (
+                "10.1.2.3",
+                proxy | {"NO_PROXY": "192.168.0.0/16, 10.0.0.0/8"},
+                "10.1.2.3:443",
+            ),
+            ("h.example", proxy | {"NO_PROXY": "10.0.0.0/8"}, "proxy:3128"),
+            # rclone's own option wins, and has no exceptions.
+            (
+                "localhost",
+                proxy | {"RCLONE_HTTP_PROXY": "http://own:8", "NO_PROXY": "*"},
+                "own:8",
+            ),
+        ):
+            with self.subTest(host=host, environ=environ):
+                body = f"type = webdav\nurl = https://{host}/\n"
+                self.assertEqual(str(self.written(body, environ)), expected)
+
     def test_proxies_as_go_reads_them(self):
         api = Target("www.googleapis.com", 443, "https")
         plain = Target("minio.lan", 9000, "http")

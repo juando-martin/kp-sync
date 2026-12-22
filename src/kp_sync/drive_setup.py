@@ -52,7 +52,11 @@ def _profile_args(config) -> list[str]:
 
 
 def selects_profile(run, config) -> bool:
-    """Whether a udevmon ``run`` is this profile's ``drive-sync``."""
+    """Whether a udevmon ``run`` is this profile's ``drive-sync``.
+
+    The default profile's may name ``config.toml`` or no profile.
+    """
+    from kp_sync.desktop_entries import _is_default_source
     from kp_sync.integration import _kp_sync_target
 
     if not isinstance(run, list) or not all(isinstance(w, str) for w in run):
@@ -63,9 +67,14 @@ def selects_profile(run, config) -> bool:
     kind, value = target
     if config.profile:
         return kind == "profile" and value == config.profile
-    if config.source is not None:
-        return kind == "config" and Path(value).expanduser() == config.source
-    return kind == "default"
+    default = config.source is None or _is_default_source(config)
+    if kind == "default":
+        return default
+    return (
+        kind == "config"
+        and config.source is not None
+        and Path(value).expanduser().resolve() == config.source.resolve()
+    )
 
 
 def _key_drive_tag(actions: list[dict], config) -> str:
@@ -257,6 +266,21 @@ def plan(
         if selects_profile(action.get("run"), config)
     ]
     for action in profile_actions:
+        if action.get("enabled") is False:
+            # As good as missing: the drive would never be attached.
+            if action.get("dropin") == udevmon.DROP_IN:
+                steps.append(["actions", "enable", action["name"]])
+                lines.append(
+                    f"udevmon: action {action['name']!r} is disabled; "
+                    "enable it."
+                )
+            else:
+                lines.append(
+                    f"udevmon: action {action.get('name')!r} ("
+                    f"{action.get('file')}) is disabled; it is not in "
+                    "kp-sync's drop-in, so it is left as it is: enable it "
+                    "for the drive to be attached."
+                )
         found = action.get("program")
         if found and _same_program(found, program):
             continue
@@ -482,7 +506,10 @@ def setup(
             out(tool.apply(planned.steps))
         except udevmon.UdevmonError as exc:
             raise DriveSetupError(str(exc)) from exc
-    problem = udevmon.trigger_problem(tool.trigger(planned.device))
+    try:
+        problem = udevmon.trigger_problem(tool.trigger(planned.device))
+    except udevmon.UdevmonError as exc:
+        problem = str(exc)
     if problem is not None:
         raise DriveSetupError(
             f"udevmon could not attach the drive: {problem}. "

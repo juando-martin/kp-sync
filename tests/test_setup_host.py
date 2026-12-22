@@ -25,11 +25,11 @@ class SetupHostTest(unittest.TestCase):
         }
         self.profile = self.home / ".config" / "kp-sync" / "beta.toml"
         self.ran = []
-        self.fail = None
+        self.failing = None
 
     def run_command(self, argv):
         self.ran.append(argv)
-        return 1 if self.fail and self.fail in argv else 0
+        return 1 if self.failing and self.failing in argv else 0
 
     def setup(self, **options):
         lines = []
@@ -141,7 +141,7 @@ class SetupHostTest(unittest.TestCase):
         self.assertNotIn("write ~/.config", text)
 
     def test_a_failing_step_stops_and_says_what_remains(self):
-        self.fail = "sync"
+        self.failing = "sync"
         status, text = self.full()
         self.assertEqual(status, 1)
         self.assertEqual(self.ran[-1][-2:], ["sync", "--dry-run"])
@@ -149,7 +149,7 @@ class SetupHostTest(unittest.TestCase):
         self.assertIn("Not done yet: run the first sync", text)
         self.assertIn("run kp-sync setup beta again", text)
         # Running again keeps the profile and repeats the steps.
-        self.fail = None
+        self.failing = None
         self.ran.clear()
         status, text = self.full()
         self.assertEqual(status, 0)
@@ -199,6 +199,41 @@ class SetupHostTest(unittest.TestCase):
         self.assertFalse(self.profile.exists())
         self.assertEqual(self.ran, [])
 
+    def test_ending_the_input_changes_nothing(self):
+        def closed(prompt):
+            raise EOFError
+
+        with self.assertRaisesRegex(SetupError, "no answer"):
+            self.setup(interactive=True, ask=closed)
+        with self.assertRaisesRegex(SetupError, "no answer"):
+            self.setup(
+                runtime_hub=True,
+                no_key_file=True,
+                remote="D:kp",
+                interactive=True,
+                ask=closed,
+            )
+        self.assertFalse(self.profile.exists())
+        self.assertEqual(self.ran, [])
+
+    def test_relative_paths_are_written_absolute(self):
+        # The daemon reads the profile from another directory.
+        _, text = self.setup(
+            hub="data/pass.kdbx",
+            key_file="pass.keyx",
+            remote="D:kp",
+            rclone_config="~/rclone.conf",
+            dry_run=True,
+        )
+        here = Path.cwd()
+        self.assertIn(f'hub = "{here}/data/pass.kdbx"', text)
+        self.assertIn(f'key_file = "{here}/pass.keyx"', text)
+        self.assertIn('rclone_config = "~/rclone.conf"', text)
+
+    def test_the_plan_quotes_its_commands(self):
+        _, text = self.full(dry_run=True, drives=["/media/MY KEY=key"])
+        self.assertIn("drive-setup '/media/MY KEY' key", text)
+
     def test_refusals_change_nothing(self):
         cases = [
             (dict(key_file="k", remote="Drive:kp"), "without a terminal"),
@@ -222,6 +257,7 @@ class SetupHostTest(unittest.TestCase):
             ),
             (dict(drives=["no-equals"]), "MOUNT=NAME"),
             (dict(alias="bad alias"), "alias"),
+            (dict(alias="kp-sync"), "alias"),
             (dict(hub="/h.txt", key_file="k", remote="D:kp"), ".kdbx"),
         ]
         for options, message in cases:

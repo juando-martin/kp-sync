@@ -10,6 +10,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from kp_sync import cloud_contact
@@ -45,6 +46,18 @@ class CloudContactTest(unittest.TestCase):
         stored = cloud_contact.load(self.run)
         self.assertEqual(stored["cloud:b"], then.isoformat())
         self.assertIn("cloud:a", stored)
+
+    def test_a_disabled_cloud_is_not_waited_for(self):
+        cloud = EndpointConfig(name="a", type="rclone", remote="A:kp")
+        config = SimpleNamespace(
+            endpoints=(
+                cloud,
+                replace(cloud, name="b", remote="B:kp", enabled=False),
+            )
+        )
+        self.assertEqual(
+            cloud_contact.cloud_identities(config), ["cloud:A:kp"]
+        )
 
     def test_describes_contact_falling_back_to_the_copy_record(self):
         self.assertIn(

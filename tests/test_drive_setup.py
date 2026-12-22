@@ -2,9 +2,12 @@
 # Copyright (C) 2026 Juan Domingo Martín
 """Tests for kp-sync drive-setup (udevmon and lsblk are faked)."""
 
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from kp_sync.config import load_config
 import json
@@ -205,6 +208,74 @@ class DriveSetupTest(unittest.TestCase):
         status, lines = self.run_setup(config)
         self.assertEqual(self.steps(), [])
         self.assertIn("udevmon: nothing to change.", lines)
+
+    def present(self, *, up=None, down=None, **options):
+        """The drive and both actions exist already."""
+        self.udevmon.devices = [device("old-key", "SERIAL1", "UUID-1")]
+        self.udevmon.actions = [
+            action(
+                "keepass-attach",
+                up or drive_sync("beta", "up", "secondary", PROGRAM),
+                **options,
+            ),
+            action(
+                "keepass-detach",
+                down or drive_sync("beta", "down", "secondary", PROGRAM),
+                on=("unmounted",),
+            ),
+        ]
+
+    def test_a_disabled_action_is_enabled(self):
+        # It counted as present, so the drive was never attached.
+        self.present()
+        self.udevmon.actions[0]["enabled"] = False
+        _, lines = self.run_setup(self.config())
+        self.assertEqual(
+            self.steps(), [["actions", "enable", "keepass-attach"]]
+        )
+        self.assertTrue(any("disabled; enable it" in x for x in lines))
+        self.udevmon.applied.clear()
+        self.present(dropin=None)
+        self.udevmon.actions[0]["enabled"] = False
+        _, lines = self.run_setup(self.config())
+        self.assertEqual(self.steps(), [], "not kp-sync's to change")
+        self.assertTrue(any("is disabled" in line for line in lines))
+
+    def test_the_default_profiles_own_actions_are_recognized(self):
+        self.config(name="config")
+        source = self.home / ".config" / "kp-sync" / "config.toml"
+        with patch.dict(os.environ, {"HOME": str(self.home)}):
+            config = load_config(environ=self.environ)
+            self.assertEqual(config.source, source)
+            for selection in ([], ["--config", str(source)]):
+                with self.subTest(selection=selection):
+                    self.udevmon.applied.clear()
+                    self.present(
+                        **{
+                            event: [PROGRAM, *selection, "drive-sync", event]
+                            + ["--mode", "secondary"]
+                            for event in ("up", "down")
+                        }
+                    )
+                    self.run_setup(config)
+                    self.assertEqual(self.steps(), [])
+
+    def test_a_trigger_without_an_answer_says_what_was_saved(self):
+        def runner(argv, **kwargs):
+            if argv[1:2] == ["trigger"]:
+                raise subprocess.TimeoutExpired(argv, 180)
+            return self.udevmon(argv, **kwargs)
+
+        with self.assertRaisesRegex(DriveSetupError, "configuration is saved"):
+            setup(
+                self.config(),
+                self.mount,
+                "key-daily",
+                runner=runner,
+                identify=lambda mount: self.lsblk,
+                out=lambda line: None,
+                executable=PROGRAM,
+            )
 
     def test_known_drive_gets_missing_tags_and_is_enabled(self):
         self.udevmon.devices = [
