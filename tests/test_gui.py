@@ -32,7 +32,7 @@ from kp_sync.gui.protocol import (  # noqa: E402
 HAVE_QT = importlib.util.find_spec("PySide6") is not None
 SOURCE = str(Path(kp_sync.__file__).resolve().parents[1])
 SECRET = "s3cret-Value-Only-On-Pipes"
-HELPER = [sys.executable, "-m", "kp_sync", "gui-dialog"]
+HELPER = [sys.executable, "-P", "-m", "kp_sync", "gui-dialog"]
 
 CONFLICTS = [
     {

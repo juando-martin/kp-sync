@@ -85,7 +85,9 @@ it is handled.
   `require_encrypted = true` (default for persistent hubs) `kp-sync`
   refuses to run if that file is not on encrypted storage: a
   dm-crypt/LUKS device (checked with `lsblk`) or a ZFS dataset with native
-  encryption and its key loaded (`zfs get encryption,keystatus`).
+  encryption and its key loaded (`zfs get encryption,keystatus`). Every
+  device below a volume must be encrypted, and a hub that does not exist
+  yet is judged by its nearest existing folder.
 - **Endpoint**: any other location holding a copy. The engine knows only the
   generic endpoint interface (`fetch`, `store`, `probe`, `available`,
   `readonly`, `identity`); the number and kind of endpoints is entirely up to

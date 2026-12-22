@@ -507,6 +507,8 @@ class RescueCoordinator:
             timeout -= self.clock() - started
             if timeout <= 0:
                 return None
+        from kp_sync.ui.gui import zenity_text
+
         try:
             result = logged(subprocess.run, hide_text=True)(
                 [
@@ -515,7 +517,7 @@ class RescueCoordinator:
                     "--timeout",
                     str(max(1, int(timeout))),
                     "--text",
-                    message,
+                    zenity_text(message),
                 ],
                 capture_output=True,
                 text=True,

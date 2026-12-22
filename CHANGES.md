@@ -12,9 +12,32 @@ hold the details; design decisions live in the `design/` chapters.
   at logout. Until now any writable removable drive received a rescue
   copy unasked. The click is acted on at once, also for a drive inserted
   within `rescue_wait` seconds, instead of at the next synchronization.
+- A profile with a relative `hub`, `key_file`, `rclone_config` or
+  endpoint `path` is refused: each process took it from its own
+  directory. Write the absolute path, or start it with `~`.
+- `cache_timeout`, `dialog_timeout`, `session_key_ttl`,
+  `access_lease_ttl` and `idle_sync_interval` must be at least 1.
+  `cache_timeout = 0` kept the password in the keyring until logout.
+- Two enabled endpoints with one `identity`, an `identity` starting with
+  `hub:` or `session:`, and an endpoint at the hub's own path are
+  configuration errors.
 
 ### Fixed
 
+- zenity windows show their text when it contains `&` or `<` (an entry's
+  title, a remote's name); the question came without it. The password
+  window says which copy it asks about, and a zenity that cannot open
+  the display defers the question instead of answering "No".
+- The hub's path unit works for a hub path with a space or a backslash.
+  Run `kp-sync post-install` or `service install daemon` to rewrite it.
+- A persistent hub that does not exist yet can be created on an
+  encrypted disk; it was reported as impossible to verify. A hub or swap
+  volume that is only partly on an encrypted device is no longer
+  accepted.
+- kp-sync's windows and helper processes no longer import Python files
+  that happen to be in the directory you start them from.
+- `doctor` and `service uninstall daemon` report a damaged unit file, and
+  `doctor` a damaged kp-access file, instead of failing.
 - A remote host with a writable session (`kp-sync session -w`) could
   replace the session's database with a symbolic link, and kp-sync then
   read and wrote the local file it named. The link is refused now, and

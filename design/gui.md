@@ -107,7 +107,8 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
 - `kp-sync gui-dialog` (hidden from help) is a short helper the daemon,
   or an in-process command, runs for **one** question, as it runs zenity
   today: one JSON request on stdin, one JSON answer on stdout, exit. It
-  is started as `[sys.executable, "-m", "kp_sync", "gui-dialog"]`, so it
+  is started as `[sys.executable, "-P", "-m", "kp_sync",
+  "gui-dialog"]` (`-P`: nothing is imported from the current directory), so it
   is the same installation as its caller, and it reads no profile,
   configuration, keyring or socket. The daemon process never imports
   Qt; a crash of the helper is a failed dialog, never a failed daemon.
@@ -504,7 +505,7 @@ page's divider positions with its size.
 ## Wizards
 
 A wizard runs kp-sync's own commands as a terminal user would
-(`gui/commands.py`): `[sys.executable, "-m", "kp_sync"]`, this profile's
+(`gui/commands.py`): `[sys.executable, "-P", "-m", "kp_sync"]`, this profile's
 `--profile` or `--config` (as udevmon's actions name it), the command,
 then `--` before the positional arguments, standard input closed, no
 password involved. The commands keep their locks, checks and refusals,

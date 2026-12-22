@@ -111,6 +111,12 @@ storage.
 .B false
 means the database has no key file: its password alone opens it, and
 nothing asks for, checks or stages a key file.
+.PP
+.BR hub ", " key_file
+and an endpoint's
+.BR path " and " rclone_config
+must be absolute or start with
+.BR ~ .
 .SH ENDPOINTS
 Each
 .B [[endpoints]]
@@ -205,7 +211,10 @@ for a fixed file,
 for rclone,
 .BI command: NAME
 for a command endpoint. Machines that share a copy under different
-endpoint names must use the same identity. Ignored for runtime drives,
+endpoint names must use the same identity; enabled endpoints of one
+profile must have different ones, not starting with
+.BR hub: " or " session: .
+Ignored for runtime drives,
 whose identity is always the drive's
 .IR SERIAL:FS_UUID .
 .SS "file endpoints"
@@ -558,7 +567,7 @@ so a background synchronization does not interrupt the user unexpectedly.
 .TP
 .BR dialog_timeout " (integer, default 600)"
 Seconds to wait for an answer before taking the safe answer (defer,
-overwrite nothing).
+overwrite nothing). At least 1.
 .TP
 .BR notify " (boolean, default true)"
 Show desktop notifications (copy updated, endpoint unavailable, reopen
@@ -585,7 +594,7 @@ others.
 Seconds the main password stays cached in the kernel keyring as
 .BR kp-sync:PROFILE:password .
 .B kp-sync forget
-removes it earlier.
+removes it earlier. At least 1.
 .SS [credentials.keepassxc]
 .TP
 .BR url " (string)"
@@ -647,7 +656,7 @@ download regardless.
 .BR access_lease_ttl " (integer, default 3600)"
 Seconds a relay's access lease (BEGIN..END) keeps the daemon running without any
 operation. Expiry only lets the daemon exit; the staged copy stays until
-END and the next operation takes the lease again.
+END and the next operation takes the lease again. At least 1.
 .TP
 .BR hub_path_unit " (boolean, default true)"
 Install and enable a systemd path unit that starts the daemon when the hub
@@ -663,7 +672,7 @@ offline use. Normally off for a runtime hub, which usually does not exist
 while nothing uses it.
 .TP
 .BR idle_sync_interval " (integer, default 3600)"
-Seconds between idle synchronizations.
+Seconds between idle synchronizations. At least 1.
 .TP
 .BR rescue_wait " (integer, default 60)"
 At shutdown, when the runtime hub holds content that exists on no other
@@ -822,7 +831,7 @@ Lifetime of a session's SSH key: the
 .B expiry-time
 written on its
 .I authorized_keys
-line. The key is removed earlier when the session ends.
+line. The key is removed earlier when the session ends. At least 1.
 .SS [ssh_sessions.NAME]
 A named session managed with
 .BR "kp-sync service start|stop|status ssh-session NAME" .

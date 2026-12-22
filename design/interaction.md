@@ -140,6 +140,10 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
     cancel). A choice string must match an option exactly. Exit status 1
     also means cancel; other non-zero statuses are errors.
     Passwords are read only from the dialog's stdout pipe, never from argv.
+    zenity's `--text` is markup, so prompts are quoted for it, and its
+    password window is `--entry --hide-text`, because `--password` shows
+    no prompt. A dialog that cannot open the display is an error, not
+    the answer "No".
     The delayed progress dialog is zenity's with `zenity` (and with `qt`
     without PySide6), the Qt helper's with `qt`, and not shown with the
     others (see the GUI chapter). Conflict review is the Qt review

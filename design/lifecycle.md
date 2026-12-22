@@ -176,7 +176,9 @@ command is a short client that sends it a request over a Unix socket.
   (default true) a systemd path unit (`kp-sync-hub.path`,
   `PathChanged=` on the hub file itself, not its directory, which in
   `$XDG_RUNTIME_DIR` or `~/data/` changes all the time; systemd also
-  watches the parent for renames, so rename-saves are caught) starts it
+  watches the parent for renames, so rename-saves are caught; the path
+  is written as it is, with only `%` doubled, because systemd undoes no
+  escapes there) starts it
   when the hub is saved by a program it did not know
   about; that save is synced, as a foreign change if a sync had rewritten
   the hub while that program might have had it open. With `idle_sync`, a

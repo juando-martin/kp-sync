@@ -23,6 +23,9 @@ mistake. Keys:
   `key_file = false` for a database opened with its password alone,
   PLAN 26: nothing asks for, checks, stages or offers a key file then,
   and a copy whose own key file differs is still handled as below).
+  `hub`, `key_file` and an endpoint's `path` and `rclone_config` are
+  absolute or start with `~`; a relative one is refused, since each
+  process would take it from its own directory.
 - `[[endpoints]]`: a list, one table per endpoint: `name`, `type` (`file`,
   `rclone`, `command`), type-specific keys (`path` or `source = "runtime"`
   and `identity` for `file`, at most one enabled `source = "runtime"`
@@ -34,7 +37,9 @@ mistake. Keys:
   `probe_is_content_hash` for `command`), and the common `enabled`, `readonly`, `optional`,
   `on_unavailable`, `timeout`, `foreign_writers` (default true for
   `rclone` and for read-write sessions, false otherwise: other programs
-  may write this copy, so its changes get the "Foreign changes" check). Commands are argument lists with
+  may write this copy, so its changes get the "Foreign changes" check).
+  Enabled endpoints have different identities (given or default), none
+  starting with `hub:` or `session:`, and none is the hub's own path. Commands are argument lists with
   `{file}` / `{remote}` placeholders, never shell strings.
   `probe_is_content_hash` (default false, requires `probe`) declares
   that the `command` probe prints a content hash of the copy. A custom
@@ -101,7 +106,10 @@ mistake. Keys:
   because it narrows the server's file-operation scope. A legacy root-level
   path such as `/pass.kdbx` is also supported: `kp-sync` independently
   restricts operations to that exact database name and its temporary siblings.
-- `[credentials]`: `cache_timeout` (default 15 min).
+- `[credentials]`: `cache_timeout` (default 15 min; at least 1 s, since
+  the kernel takes 0 as "never expires"). `dialog_timeout`,
+  `session_key_ttl`, `access_lease_ttl` and `idle_sync_interval` are at
+  least 1 s too.
 - `[credentials.keepassxc]`: required `url` opts into browser-protocol
   password retrieval from an unlocked KeePassXC database. The URL is a
   local lookup identifier, never fetched. No enable flag or password is

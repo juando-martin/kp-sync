@@ -14,6 +14,7 @@ import threading
 from contextlib import contextmanager
 
 from kp_sync.log import error, logged
+from kp_sync.ui.gui import zenity_text
 
 TEXT = (
     "Synchronizing KeePass copies\n"
@@ -78,7 +79,7 @@ class SyncProgress:
             "--cancel-label=Hide",
             "--title=KeePass synchronization",
             "--width=420",
-            f"--text={text}",
+            f"--text={zenity_text(text)}",
         ], None
 
     def _show(self):

@@ -252,7 +252,55 @@ def _validate_types(
 def _expand_path(value: Any, name: str) -> Path:
     if not isinstance(value, str) or not value:
         raise ConfigError(f"{name} must be a non-empty path")
-    return Path(value).expanduser()
+    if any(unicodedata.category(char) == "Cc" for char in value):
+        raise ConfigError(f"{name} contains a control character")
+    try:
+        path = Path(value).expanduser()
+    except RuntimeError as exc:
+        raise ConfigError(f"{name}: {exc}") from exc
+    if not path.is_absolute():
+        # Each process would take it from its own directory: a client in
+        # a shell and its daemon would use different files.
+        raise ConfigError(f"{name} must be absolute or start with ~: {value}")
+    return path
+
+
+def _copy_identity(item: "EndpointConfig") -> str | None:
+    """The history's name for an endpoint's copy; None for drives."""
+    if item.source == "runtime":
+        return None
+    if item.identity:
+        return item.identity
+    if item.type == "rclone":
+        return f"cloud:{item.remote}"
+    return f"{item.type}:{item.name}"
+
+
+def _validate_copies(endpoints, hub: Path) -> None:
+    """Refuse endpoints the history or the hub cannot tell apart."""
+    seen: dict[str, str] = {}
+    for item in endpoints:
+        if not item.enabled:
+            continue
+        identity = _copy_identity(item)
+        if identity is None:
+            continue
+        if identity.startswith(("hub:", "session:")):
+            raise ConfigError(
+                f"endpoint {item.name}: identity {identity!r} is reserved "
+                "for hubs and sessions"
+            )
+        if identity in seen:
+            # One history record cannot describe two copies; the engine
+            # would refuse them later, at every sync.
+            raise ConfigError(
+                f"endpoints {seen[identity]} and {item.name} are the same "
+                f"copy, {identity!r}: give each its own identity or "
+                "remove one"
+            )
+        seen[identity] = item.name
+        if item.path is not None and item.path == hub:
+            raise ConfigError(f"endpoint {item.name} is the hub itself: {hub}")
 
 
 def _command(
@@ -797,10 +845,8 @@ def load_config(
     for name, values in sections.items():
         _validate_types(values, name, validations[name])
         defaults[name].update(values)
-        if defaults[name].get("idle_sync") is None:
-            defaults[name]["idle_sync"] = bool(
-                raw.get("hub_persistent", False)
-            )
+    if defaults["daemon"]["idle_sync"] is None:
+        defaults["daemon"]["idle_sync"] = raw.get("hub_persistent", False)
     _validate_values(sections, defaults)
     if "stores" in sections["baseline"]:
         problems = baseline_store_problems(
@@ -830,6 +876,8 @@ def load_config(
         raise ConfigError(
             "XDG_RUNTIME_DIR is not set and no hub path was configured"
         )
+
+    _validate_copies(endpoints, hub)
 
     persistent = raw.get("hub_persistent", False)
     require_encrypted = raw.get("require_encrypted", persistent)
@@ -969,27 +1017,32 @@ def _validate_values(
             "ui.gui must be a backend name or a non-empty array of strings"
         )
     for section, key in (
-        ("backups", "keep"),
         ("verify", "min_entry_drop"),
         ("baseline", "keep_days"),
         ("sync", "max_restarts"),
-        ("credentials", "cache_timeout"),
-        ("ui", "dialog_timeout"),
         ("daemon", "idle_exit"),
         ("daemon", "prestart_timeout"),
         ("sync", "lock_timeout"),
         ("daemon", "poll_interval"),
-        ("daemon", "access_lease_ttl"),
-        ("daemon", "idle_sync_interval"),
         ("daemon", "rescue_wait"),
         ("daemon", "cloud_warning_hours"),
-        ("sessions", "session_key_ttl"),
         ("daemon", "debounce"),
     ):
         if values[section][key] < 0:
             raise ConfigError(f"{section}.{key} must not be negative")
-    if values["backups"]["keep"] < 1:
-        raise ConfigError("backups.keep must be at least 1")
+    for section, key in (
+        ("backups", "keep"),
+        # The kernel takes 0 as "never expires".
+        ("credentials", "cache_timeout"),
+        # 0 would defer every question at once, expire a key or lease
+        # before its use, or run the timer without pause.
+        ("ui", "dialog_timeout"),
+        ("sessions", "session_key_ttl"),
+        ("daemon", "access_lease_ttl"),
+        ("daemon", "idle_sync_interval"),
+    ):
+        if values[section][key] < 1:
+            raise ConfigError(f"{section}.{key} must be at least 1")
     if not 1 <= values["sessions"]["tunnel_port"] <= 65535:
         raise ConfigError("sessions.tunnel_port must be between 1 and 65535")
     ratio = values["verify"]["max_entry_drop"]
@@ -1035,10 +1088,15 @@ def require_encrypted_hub(
     Accept a dm-crypt/LUKS-backed filesystem (``lsblk`` shows a
     ``crypt`` device below it) or a ZFS dataset with native encryption
     whose key is loaded. Use ``findmnt``, ``lsblk`` and ``zfs`` via
-    ``runner``. Raise ``ConfigError`` if encryption cannot be
+    ``runner``. A hub that does not exist yet is judged by its nearest
+    existing parent. Raise ``ConfigError`` if encryption cannot be
     confirmed.
     """
     try:
+        # findmnt fails for a path that does not exist.
+        target = hub.resolve()
+        while not target.exists() and target != target.parent:
+            target = target.parent
         mounted = logged(runner)(
             [
                 "findmnt",
@@ -1047,29 +1105,27 @@ def require_encrypted_hub(
                 "--output",
                 "FSTYPE,SOURCE",
                 "--target",
-                str(hub),
+                str(target),
             ],
             capture_output=True,
             text=True,
             check=True,
         ).stdout.strip()
         fstype, _, source = mounted.partition(" ")
+        # A bind mount or subvolume adds "[/directory]".
+        source = _unescape_raw(source.split("[", 1)[0])
         if fstype == "zfs":
             _require_encrypted_zfs(hub, source, runner)
             return
-        source = source.split("[", 1)[0]
         result = logged(runner)(
-            ["lsblk", "--json", "--inverse", "--output", "TYPE", source],
+            ["lsblk", "--json", "--inverse", "--output", "NAME,TYPE", source],
             capture_output=True,
             text=True,
             check=True,
         )
         import json
 
-        devices = json.loads(result.stdout)
-        if any(
-            device.get("type") == "crypt" for device in _walk_lsblk(devices)
-        ):
+        if encrypted_devices(json.loads(result.stdout)):
             return
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise ConfigError(
@@ -1115,13 +1171,45 @@ def _require_encrypted_zfs(hub: Path, dataset: str, runner) -> None:
     )
 
 
-def _walk_lsblk(data: Any):
-    if not isinstance(data, dict):
-        return
-    for device in data.get("blockdevices", []):
-        if isinstance(device, dict):
-            yield device
-            yield from _walk_lsblk(device)
+def _unescape_raw(value: str) -> str:
+    """Undo the ``\\xNN`` escapes of ``findmnt --raw``."""
+    return os.fsdecode(
+        re.sub(
+            rb"\\x([0-9a-fA-F]{2})",
+            lambda match: bytes([int(match[1], 16)]),
+            os.fsencode(value),
+        )
+    )
+
+
+def encrypted_devices(data: Any) -> bool:
+    """Whether everything below a device is on dm-crypt.
+
+    Args:
+        data: ``lsblk --json --inverse --output NAME,TYPE`` for one
+            device: the tree of the devices it is made of. All of them
+            must be, or contain only, ``crypt`` devices: a volume that
+            also uses a plain disk is not encrypted.
+    """
+
+    def encrypted(device: Any) -> bool:
+        if not isinstance(device, dict):
+            return False
+        if device.get("type") == "crypt":
+            return True
+        below = device.get("children")
+        return (
+            isinstance(below, list)
+            and bool(below)
+            and all(encrypted(item) for item in below)
+        )
+
+    devices = data.get("blockdevices") if isinstance(data, dict) else None
+    return (
+        isinstance(devices, list)
+        and bool(devices)
+        and all(encrypted(item) for item in devices)
+    )
 
 
 def validate_hub_encryption(config: Config) -> None:

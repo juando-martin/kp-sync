@@ -61,7 +61,15 @@ class CommandsTest(Base):
     def test_this_installation_with_the_profile(self):
         self.assertEqual(
             commands.argv(self.config, "drive-setup"),
-            [sys.executable, "-m", "kp_sync", "--profile", "t", "drive-setup"],
+            [
+                sys.executable,
+                "-P",
+                "-m",
+                "kp_sync",
+                "--profile",
+                "t",
+                "drive-setup",
+            ],
         )
 
     def test_nothing_reaches_standard_input(self):

@@ -47,7 +47,7 @@ class ClientStartTest(Base):
         calls = self.start(Path("/checkout"))
         self.assertEqual([kind for kind, _argv in calls], ["popen"])
         argv = calls[0][1]
-        self.assertEqual(argv[:3], [sys.executable, "-m", "kp_sync"])
+        self.assertEqual(argv[:4], [sys.executable, "-P", "-m", "kp_sync"])
         self.assertEqual(argv[-2:], ["daemon", "--foreground"])
 
     def refuse(self, root, stdout, *, raises=None):

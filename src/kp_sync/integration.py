@@ -25,6 +25,7 @@ from kp_sync.config import (
     ConfigError,
     baseline_store_problems,
     load_config,
+    encrypted_devices,
     require_encrypted_hub,
 )
 from kp_sync.daemon.systemd import SystemdError, SystemdUser
@@ -264,13 +265,13 @@ def integration_check(
         problems.append(f"[access_owners] is ignored: {migrate}")
     access = config_home / "kp-access" / "config.ini"
     if access.is_file():
-        parser = configparser.ConfigParser()
+        parser = configparser.ConfigParser(interpolation=None)
         command = None
         try:
             parser.read(access, encoding="utf-8")
             if parser.has_section("owner"):
                 command = parser.get("owner", "file-op-cmd", fallback=None)
-        except (OSError, configparser.Error) as exc:
+        except (OSError, UnicodeDecodeError, configparser.Error) as exc:
             problems.append(f"cannot read {access}: {exc}")
         try:
             argv = shlex.split(command) if command else []
@@ -691,6 +692,14 @@ def install_units(
     return tuple(outputs)
 
 
+def _exec_words(command: str, path: Path) -> list[str]:
+    """Split an installed file's command line."""
+    try:
+        return shlex.split(command)
+    except ValueError as exc:
+        raise InstallError(f"invalid command line in {path}: {exc}") from exc
+
+
 def uninstall_files(
     config: Config,
     *,
@@ -743,7 +752,7 @@ def uninstall_files(
                 None,
             )
             if actual_exec is not None:
-                words = shlex.split(actual_exec)
+                words = _exec_words(actual_exec, path)
                 if not words or Path(words[0]).name != "kp-sync":
                     raise InstallError(f"invalid executable in {path}")
                 expected_exec = next(
@@ -955,7 +964,7 @@ def doctor(
             ),
             "",
         )
-        words = shlex.split(exec_start)
+        words = _exec_words(exec_start, expected_files["daemon service"])
         problem = (
             unit_executable_problem(words[0])
             if words
@@ -1481,12 +1490,9 @@ def _sync_service(exec_start: str) -> str:
 def _systemd_path(value: str) -> str:
     if "\n" in value or "\r" in value or "\x00" in value:
         raise ValueError("hub path contains a control character")
-    return (
-        value.replace("%", "%%")
-        .replace("\\", "\\\\")
-        .replace(" ", "\\x20")
-        .replace("\t", "\\x09")
-    )
+    # systemd takes the rest of the line as the path: it expands only
+    # specifiers there, and does not undo quotes or escapes.
+    return value.replace("%", "%%")
 
 
 def _create_missing(path: Path, *, mode: int) -> None:
@@ -1620,7 +1626,10 @@ def _read_regular_file(path: Path) -> str:
             raise InstallError(f"unsafe file permissions or owner: {path}")
         with os.fdopen(descriptor, encoding="utf-8") as source:
             descriptor = -1
-            return source.read()
+            try:
+                return source.read()
+            except UnicodeDecodeError as exc:
+                raise InstallError(f"{path} is not UTF-8 text") from exc
     finally:
         if descriptor >= 0:
             os.close(descriptor)
@@ -1899,16 +1908,20 @@ def _swap_encryption(runner: Callable) -> tuple[bool, str]:
         try:
             result = _run(
                 runner,
-                ["lsblk", "--json", "--inverse", "--output", "TYPE", device],
+                [
+                    "lsblk",
+                    "--json",
+                    "--inverse",
+                    "--output",
+                    "NAME,TYPE",
+                    device,
+                ],
                 timeout=5,
             )
             if result.returncode:
                 unprotected.append(device)
                 continue
-            payload = json.loads(result.stdout)
-            if not any(
-                item.get("type") == "crypt" for item in _walk_devices(payload)
-            ):
+            if not encrypted_devices(json.loads(result.stdout)):
                 unprotected.append(device)
         except (OSError, subprocess.SubprocessError, ValueError, TypeError):
             unprotected.append(device)
@@ -1921,15 +1934,6 @@ def _swap_encryption(runner: Callable) -> tuple[bool, str]:
         if not devices
         else "all active swap is encrypted or zram"
     )
-
-
-def _walk_devices(payload):
-    if not isinstance(payload, dict):
-        return
-    for item in payload.get("blockdevices", []):
-        if isinstance(item, dict):
-            yield item
-            yield from _walk_devices(item)
 
 
 def _host_identity_check(config: Config, directory: Path) -> Check:

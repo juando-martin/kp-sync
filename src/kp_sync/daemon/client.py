@@ -300,7 +300,8 @@ class Client:
         self._start_private()
 
     def _start_private(self):
-        argv = [sys.executable, "-m", "kp_sync"]
+        # -P: "-m" alone would import from the current directory first.
+        argv = [sys.executable, "-P", "-m", "kp_sync"]
         if self.config.profile:
             argv += ["--profile", self.config.profile]
         elif self.config.source:

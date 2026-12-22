@@ -26,7 +26,8 @@ GRACE = 5
 
 def helper_command() -> list[str]:
     """The helper's argument vector (no secret ever goes here)."""
-    return [sys.executable, "-m", "kp_sync", "gui-dialog"]
+    # -P: "-m" alone would import from the current directory first.
+    return [sys.executable, "-P", "-m", "kp_sync", "gui-dialog"]
 
 
 class QtUI(CustomCommandUI):

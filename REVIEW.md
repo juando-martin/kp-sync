@@ -187,6 +187,12 @@ None open.
   requests (a drive's `attach`, a launch) wait with them; a relay GET
   refused for an incomplete pre-sync is served when asked again, since
   the first one took the lease.
+- 2026-12-22, at `159c29d`: `integration.py`, `config.py`, `ui/`. Findings
+  fixed in `Review fixes: configuration, installed units and dialogs`.
+  Left as is: `service uninstall daemon` refuses units written with an
+  earlier `idle_sync_interval` or `hub` as modified (reinstall first);
+  the progress window comes back after a question even if it was hidden;
+  kdialog could not be tried (not installed).
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

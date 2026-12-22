@@ -34,13 +34,13 @@ SCALARS: dict[str, tuple[Setting, ...]] = {
         Setting("gui", "text_or_json", "Dialog backend"),
         Setting("ask_first", "bool", "Ask before choosing a safe fallback"),
         Setting(
-            "dialog_timeout", "int", "Dialog timeout (seconds)", minimum=0
+            "dialog_timeout", "int", "Dialog timeout (seconds)", minimum=1
         ),
         Setting("notify", "bool", "Desktop notifications"),
         Setting("progress", "bool", "Progress window"),
     ),
     "credentials": (
-        Setting("cache_timeout", "int", "Password cache (seconds)", minimum=0),
+        Setting("cache_timeout", "int", "Password cache (seconds)", minimum=1),
     ),
     "daemon": (
         Setting("debounce", "float", "Save debounce (seconds)", minimum=0),
@@ -52,14 +52,14 @@ SCALARS: dict[str, tuple[Setting, ...]] = {
             "Prestart timeout (seconds)",
             minimum=0,
         ),
-        Setting("access_lease_ttl", "int", "Access lease TTL", minimum=0),
+        Setting("access_lease_ttl", "int", "Access lease TTL", minimum=1),
         Setting("hub_path_unit", "bool", "Watch the hub path"),
         Setting("idle_sync", "bool", "Periodic idle sync"),
         Setting(
             "idle_sync_interval",
             "int",
             "Idle sync interval (seconds)",
-            minimum=0,
+            minimum=1,
         ),
         Setting("rescue_wait", "int", "Shutdown rescue wait", minimum=0),
         Setting(
@@ -122,7 +122,7 @@ SCALARS: dict[str, tuple[Setting, ...]] = {
             "Default access",
             ("ro", "rw"),
         ),
-        Setting("session_key_ttl", "int", "Session key TTL", minimum=0),
+        Setting("session_key_ttl", "int", "Session key TTL", minimum=1),
     ),
 }
 

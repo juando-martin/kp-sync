@@ -354,7 +354,7 @@ class ConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "config.toml"
             path.write_text(
-                'hub = "hub.kdbx"\n'
+                'hub = "/hub.kdbx"\n'
                 '[baseline]\nstores = ["cloud", "pendrive"]\n'
                 '[[endpoints]]\nname = "cloud"\ntype = "rclone"\n'
                 'remote = "Drive:"\n',
@@ -373,10 +373,10 @@ class ConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "config.toml"
             path.write_text(
-                'hub = "hub.kdbx"\n'
+                'hub = "/hub.kdbx"\n'
                 '[baseline]\nstores = ["backup"]\n'
                 '[[endpoints]]\nname = "backup"\ntype = "file"\n'
-                'path = "copy.kdbx"\n',
+                'path = "/copy.kdbx"\n',
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(
@@ -385,7 +385,7 @@ class ConfigTest(unittest.TestCase):
                 load_config(path, environ={"HOME": name})
 
             path.write_text(
-                'hub = "hub.kdbx"\n[baseline]\nstores = []\n',
+                'hub = "/hub.kdbx"\n[baseline]\nstores = []\n',
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ConfigError, "the list is empty"):

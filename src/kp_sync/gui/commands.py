@@ -51,7 +51,14 @@ def profile_args(config) -> list[str]:
 
 def argv(config, *arguments: str) -> list[str]:
     """This installation's kp-sync, the profile and ``arguments``."""
-    return [sys.executable, "-m", "kp_sync", *profile_args(config), *arguments]
+    return [
+        sys.executable,
+        "-P",
+        "-m",
+        "kp_sync",
+        *profile_args(config),
+        *arguments,
+    ]
 
 
 def run(
@@ -1176,4 +1183,4 @@ def argv_for_profile(profile: str | None, *arguments: str) -> list[str]:
     """This installation's kp-sync for a selected profile (None: the
     default one)."""
     selected = [] if profile is None else ["--profile", profile]
-    return [sys.executable, "-m", "kp_sync", *selected, *arguments]
+    return [sys.executable, "-P", "-m", "kp_sync", *selected, *arguments]

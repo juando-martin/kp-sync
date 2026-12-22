@@ -3,6 +3,7 @@
 """Zenity, kdialog, and custom-command interaction backends."""
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -42,6 +43,20 @@ class _QtReviewMixin:
         return QtUI(timeout=self.timeout).review(conflicts)
 
 
+def zenity_text(text: str) -> str:
+    """Quote text for zenity's ``--text``, which reads Pango markup.
+
+    Unquoted, a ``&`` or ``<`` leaves the window without its text. A
+    backslash starts an escape sequence there.
+    """
+    return (
+        text.replace("\\", "\\\\")
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
 def _run_dialog(
     argv: list[str],
     *,
@@ -52,7 +67,7 @@ def _run_dialog(
     # its request on stdin, so its own arguments are safe to show.
     dialog = Path(argv[0]).name in ("zenity", "kdialog")
     try:
-        return logged(subprocess.run, hide_text=dialog)(
+        result = logged(subprocess.run, hide_text=dialog)(
             argv,
             input=input_text,
             capture_output=True,
@@ -62,10 +77,19 @@ def _run_dialog(
         )
     except subprocess.TimeoutExpired:
         return None
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
+        # Without the exception's text, which can quote an answer.
         raise UIUnavailable(
             f"GUI dialog failed: {exc.__class__.__name__}"
-        ) from exc
+        ) from None
+    if (
+        dialog
+        and result.returncode == 1
+        and re.search(r"open display", result.stderr or "", re.IGNORECASE)
+    ):
+        # GTK's status for "no display" is also zenity's for "No".
+        raise UIUnavailable("GUI dialog failed: cannot open the display")
+    return result
 
 
 class ZenityUI(_QtReviewMixin, UI):
@@ -77,7 +101,8 @@ class ZenityUI(_QtReviewMixin, UI):
 
     def confirm(self, prompt: str, *, default: bool = False) -> bool | None:
         result = _run_dialog(
-            ["zenity", "--question", "--text", prompt], timeout=self.timeout
+            ["zenity", "--question", "--text", zenity_text(prompt)],
+            timeout=self.timeout,
         )
         if result is None:
             return None
@@ -91,7 +116,8 @@ class ZenityUI(_QtReviewMixin, UI):
 
     def warn(self, message: str) -> None:
         _run_dialog(
-            ["zenity", "--warning", "--text", message], timeout=self.timeout
+            ["zenity", "--warning", "--text", zenity_text(message)],
+            timeout=self.timeout,
         )
 
     def choose(self, prompt: str, options: Iterable[str]) -> str | None:
@@ -100,7 +126,7 @@ class ZenityUI(_QtReviewMixin, UI):
                 "zenity",
                 "--list",
                 "--text",
-                prompt,
+                zenity_text(prompt),
                 "--column",
                 "Choice",
                 *options,
@@ -117,8 +143,20 @@ class ZenityUI(_QtReviewMixin, UI):
         return output or None
 
     def password(self, prompt: str, *, slot: str | None = None) -> str | None:
+        # --password ignores --text, hiding which copy is asked about.
+        # An entry's text is no markup, but "_" marks a shortcut in it.
+        text = prompt.replace("\\", "\\\\").replace("_", "__")
         result = _run_dialog(
-            ["zenity", "--password", "--text", prompt], timeout=self.timeout
+            [
+                "zenity",
+                "--entry",
+                "--hide-text",
+                "--title",
+                "KeePass sync",
+                "--text",
+                text,
+            ],
+            timeout=self.timeout,
         )
         if result is None or result.returncode in {1, 5}:
             return None
