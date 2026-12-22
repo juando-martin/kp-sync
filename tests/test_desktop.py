@@ -650,7 +650,7 @@ class DesktopTest(unittest.TestCase):
         PendingStore(self.runtime).save("merge", "needs review")
         self.assertFalse(hub_is_safe_to_remove(config, self.runtime))
 
-    def test_rescue_update_notifies_once_and_saves_each_other_removable_drive(
+    def test_rescue_saves_to_each_other_drive_only_once_confirmed(
         self,
     ):
         hub = self.root / "pass.kdbx"
@@ -690,11 +690,17 @@ class DesktopTest(unittest.TestCase):
             manager=manager,
             environ={},
         )
-        self.assertTrue(coordinator.update())
+        for _ in range(2):
+            self.assertTrue(coordinator.update())
+            coordinator.poll()
         self.assertTrue(coordinator.rescue_needed)
+        self.assertFalse(coordinator.rescued)
+        self.assertEqual(manager.calls, [])
+        self.assertEqual(len(notifications), 1)
+        self.assertIn("Save to pendrive", notifications[0][0])
+        notifications[0][1]()  # the user's click
         self.assertTrue(coordinator.rescued)
         self.assertEqual(len(manager.calls), 2)
-        self.assertEqual(len(notifications), 1)
         coordinator.update()
         self.assertEqual(len(manager.calls), 2)
         self.assertEqual(len(notifications), 1)
@@ -792,7 +798,7 @@ class DesktopTest(unittest.TestCase):
             self.assertFalse(saved)
             self.assertIn("--action=save=Save to pendrive", argv_seen[0])
             available.append(Drive("USB:uuid-action", mount, "now"))
-            coordinator._poll_notification()
+            coordinator.poll()
             self.assertEqual(saved, ["USB:uuid-action"])
         finally:
             coordinator.close()
@@ -835,9 +841,13 @@ class DesktopTest(unittest.TestCase):
             environ={},
         )
         coordinator.update()
+        coordinator.save_to_pendrives()
         self.assertEqual([identity for identity, _ in saved], ["B:uuid-b"])
         hub.write_bytes(b"second")
         coordinator.update()
+        # The earlier answer was used; new content is a new offer.
+        self.assertEqual(len(saved), 1)
+        coordinator.save_to_pendrives()
         self.assertEqual(len(notifications), 2)
         self.assertEqual(len(saved), 2)
         self.assertNotEqual(saved[0][1], saved[1][1])
@@ -888,6 +898,88 @@ class DesktopTest(unittest.TestCase):
         )
         self.assertFalse(no_display.stop(timeout=1))
 
+    def test_a_confirmed_rescue_waits_a_bounded_time_for_a_drive(self):
+        hub = self.root / "pass.kdbx"
+        write_kdbx4(hub, b"unsynced")
+        hub.chmod(0o600)
+        now = [0.0]
+        drives, saved, offers = [], [], []
+
+        class FakeManager:
+            def save(self, source, drive, *, host, expected_sha256):
+                saved.append(drive.identity)
+                return RescueResult(source, expected_sha256, drive.identity)
+
+        coordinator = RescueCoordinator(
+            replace(
+                self.config,
+                hub=hub,
+                daemon={**self.config.daemon, "rescue_wait": 10},
+            ),
+            self.runtime,
+            clock=lambda: now[0],
+            mounts_provider=lambda: drives,
+            notifier=lambda message, action: offers.append(action),
+            manager=FakeManager(),
+            environ={},
+        )
+        coordinator.update()
+        offers[0]()
+        now[0] = 5
+        coordinator.poll()
+        drives.append(Drive("USB:uuid-1", self.root, "now"))
+        now[0] = 9
+        coordinator.poll()
+        self.assertEqual(saved, ["USB:uuid-1"])
+
+        # Not in time: a drive inserted later needs a new answer.
+        drives.clear()
+        write_kdbx4(hub, b"more unsynced edits")
+        coordinator.update()
+        offers[1]()
+        now[0] = 20
+        with patch("kp_sync.log.error"):
+            coordinator.poll()
+        drives.append(Drive("LATER:uuid-2", self.root, "now"))
+        now[0] = 30
+        coordinator.update()
+        coordinator.poll()
+        self.assertEqual(saved, ["USB:uuid-1"])
+        self.assertEqual(len(offers), 3)
+
+    def test_new_content_is_offered_after_an_open_notification(self):
+        hub = self.root / "pass.kdbx"
+        write_kdbx4(hub, b"first")
+        hub.chmod(0o600)
+        shown = []
+
+        class Open:
+            returncode = 0
+            stdout = stderr = None
+            closed = False
+
+            def poll(self):
+                return 0 if self.closed else None
+
+        def popen(*args, **kwargs):
+            shown.append(Open())
+            return shown[-1]
+
+        coordinator = RescueCoordinator(
+            replace(self.config, hub=hub),
+            self.runtime,
+            mounts_provider=lambda: self.fail("nothing was confirmed"),
+            environ={"DISPLAY": ":1"},
+            popen=popen,
+        )
+        coordinator.update()
+        write_kdbx4(hub, b"second")
+        coordinator.update()
+        self.assertEqual(len(shown), 1)
+        shown[0].closed = True
+        coordinator.update()
+        self.assertEqual(len(shown), 2)
+
     def test_a_killed_notification_never_stops_the_shutdown_rescue(self):
         # systemd ends every process of the stopping unit, so the
         # waiting notify-send fails just before the question.
@@ -919,7 +1011,7 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(len(prompts), 1)
         self.assertIn("notification failed", logged.call_args.args[0])
 
-    def test_a_missing_notifier_still_saves_a_rescue_copy(self):
+    def test_a_full_or_odd_drive_does_not_stop_a_confirmed_rescue(self):
         hub = self.root / "pass.kdbx"
         write_kdbx4(hub, b"unsynced")
         hub.chmod(0o600)
@@ -946,7 +1038,8 @@ class DesktopTest(unittest.TestCase):
         )
         with patch("kp_sync.log.error") as logged:
             self.assertTrue(coordinator.update())
-            coordinator.update()
+            for _ in range(2):
+                coordinator.save_to_pendrives()
         self.assertEqual(saved, ["USB:uuid-2"])
         # A drive that cannot take the copy is named, once.
         messages = [call.args[0] for call in logged.call_args_list]

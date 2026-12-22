@@ -5,6 +5,14 @@ hold the details; design decisions live in the `design/` chapters.
 
 ## Unreleased
 
+### Changed
+
+- An unsynced database is saved to a removable drive only after you
+  choose **Save to pendrive** in the notification, or accept the question
+  at logout. Until now any writable removable drive received a rescue
+  copy unasked. The click is acted on at once, also for a drive inserted
+  within `rescue_wait` seconds, instead of at the next synchronization.
+
 ### Fixed
 
 - A relay error raised on an intermediary with Python 3.11 or 3.12

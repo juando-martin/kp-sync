@@ -229,6 +229,9 @@ class RescueCoordinator:
         self._rescued: dict[str, set[str]] = {}
         self._notification_process: Any | None = None
         self._reported: set[str] = set()
+        # Until when a confirmed offer may save, and its next attempt.
+        self._confirmed_until: float | None = None
+        self._next_attempt = 0.0
 
     @property
     def rescue_needed(self) -> bool:
@@ -241,15 +244,53 @@ class RescueCoordinator:
         return bool(self._hub_digest and self._rescued.get(self._hub_digest))
 
     def update(self) -> bool:
-        """Check commit evidence and attempt rescue on eligible drives.
+        """Check commit evidence and offer a rescue copy if needed.
 
         Returns:
             Whether the hub currently needs a rescue copy.
 
         Notes:
-            May notify and save a verified copy to a removable drive.
+            Notifies once per content. Nothing is written to a drive
+            until the user confirms the offer (see :meth:`poll`).
         """
+        self.poll()
+        if not self._check():
+            return False
+        digest = self._hub_digest
+        if digest not in self._notified_digests:
+            hub = Path(self.config.hub)
+            if history_is_newer(self.runtime):
+                # This release cannot tell whether the hub is synced;
+                # the rescue stays, but the fix is an upgrade (PLAN 41).
+                message = (
+                    f"The history was written by a newer kp-sync, so this "
+                    f"one cannot check whether {hub.name} is synced: upgrade "
+                    "kp-sync on this machine. Until then, insert a writable "
+                    'removable drive and choose "Save to pendrive" for a '
+                    "rescue copy."
+                )
+            else:
+                message = (
+                    f"{hub.name} is not synced to another copy. Insert a "
+                    'writable removable drive and choose "Save to pendrive" '
+                    "for a rescue copy."
+                )
+            # False: an earlier offer is still shown; offer this later.
+            if self.notifier(message, self.save_to_pendrives) is not False:
+                self._notified_digests.add(digest)
+        return True
+
+    def poll(self) -> None:
+        """Act on the user's answer to the offer; cheap without one."""
         self._poll_notification()
+        if (
+            self._confirmed_until is not None
+            and self.clock() >= self._next_attempt
+        ):
+            self._save_confirmed()
+
+    def _check(self) -> bool:
+        """Refresh whether the hub as it is now needs a rescue copy."""
         hub = Path(self.config.hub)
         if self.config.hub_persistent or hub.is_symlink() or not hub.is_file():
             self._needed = False
@@ -259,45 +300,48 @@ class RescueCoordinator:
         unsafe = not hub_is_safe_to_remove(self.config, self.runtime)
         self._needed = unsafe
         self._hub_digest = digest if unsafe else None
-        if not unsafe:
-            return False
-        if digest not in self._notified_digests:
-            self._notified_digests.add(digest)
-            if history_is_newer(self.runtime):
-                # This release cannot tell whether the hub is synced;
-                # the rescue stays, but the fix is an upgrade (PLAN 41).
-                message = (
-                    f"The history was written by a newer kp-sync, so this "
-                    f"one cannot check whether {hub.name} is synced: upgrade "
-                    "kp-sync on this machine. Until then, insert a writable "
-                    "removable drive to save a rescue copy."
-                )
-            else:
-                message = (
-                    f"{hub.name} is not synced to another copy. Insert a "
-                    "writable removable drive to save a rescue copy."
-                )
-            self.notifier(message, self.save_to_pendrives)
-        self._save_to_available_drives(digest)
-        return True
+        return unsafe
 
     def save_to_pendrives(self) -> tuple[RescueResult, ...]:
-        """Save the current unsynced hub to eligible unused drives.
+        """Save the unsynced hub, as the user has just confirmed.
+
+        Writes to the eligible drives present. Without one, the answer
+        holds for ``rescue_wait`` seconds, so a drive can still be
+        inserted; then the offer may be shown again.
 
         Returns:
             Successfully verified rescue copies.
         """
-        if not self._needed or self._hub_digest is None:
-            return ()
-        return self._save_to_available_drives(self._hub_digest)
+        self._confirmed_until = self.clock() + max(
+            0, int(self.config.daemon.get("rescue_wait", 60))
+        )
+        return self._save_confirmed()
+
+    def _save_confirmed(self) -> tuple[RescueResult, ...]:
+        self._next_attempt = self.clock() + 1
+        results: tuple[RescueResult, ...] = ()
+        if self._check():
+            results = self._save_to_available_drives(self._hub_digest)
+            if not results:
+                if self.clock() < self._confirmed_until:
+                    return ()
+                log.error("no rescue copy saved: no usable removable drive")
+                self._notified_digests.discard(self._hub_digest)
+        self._confirmed_until = None
+        return results
 
     def _save_to_available_drives(
         self, digest: str
     ) -> tuple[RescueResult, ...]:
         saved_identities = self._rescued.setdefault(digest, set())
-        attached = _attached_drive_identities(self.runtime)
         results: list[RescueResult] = []
-        for drive in self.mounts_provider():
+        try:
+            attached = _attached_drive_identities(self.runtime)
+            drives = self.mounts_provider()
+        except RescueError as exc:
+            self._report(str(exc))
+            return ()
+        for drive in drives:
             try:
                 identity = _validate_identity(drive.identity)
                 if identity in attached or identity in saved_identities:
@@ -309,15 +353,17 @@ class RescueCoordinator:
                     expected_sha256=digest,
                 )
             except (RescueError, DriveError) as exc:
-                # Retried at the next check, but reported once.
-                message = f"no rescue copy on {drive.identity}: {exc}"
-                if message not in self._reported:
-                    self._reported.add(message)
-                    log.error(message)
+                self._report(f"no rescue copy on {drive.identity}: {exc}")
                 continue
             saved_identities.add(identity)
             results.append(result)
         return tuple(results)
+
+    def _report(self, message: str) -> None:
+        """Log a problem once: saving is retried every second."""
+        if message not in self._reported:
+            self._reported.add(message)
+            log.error(message)
 
     def stop(self, timeout: float | None = None) -> bool:
         """Offer bounded shutdown rescue when a display is available.
@@ -331,7 +377,6 @@ class RescueCoordinator:
         Notes:
             May prompt and wait for a drive within the shutdown budget.
         """
-        self._poll_notification()
         self.update()
         if not self._needed or self.rescued or not self._has_display():
             return self.rescued
@@ -351,7 +396,9 @@ class RescueCoordinator:
         if answer is not True:
             return False
         while self.clock() < deadline:
-            self.update()
+            if not self._check():
+                return False
+            self._save_to_available_drives(self._hub_digest)
             if self.rescued:
                 return True
             remaining = deadline - self.clock()
@@ -369,12 +416,13 @@ class RescueCoordinator:
         self,
         message: str,
         action: Callable[[], tuple[RescueResult, ...]],
-    ) -> None:
+    ) -> bool | None:
+        """Show the offer; ``False`` while an earlier one is shown."""
         if not self._has_display():
-            return
+            return None
         if self._notification_process is not None:
             if self._notification_process.poll() is None:
-                return
+                return False
             self._poll_notification()
         try:
             self._notification_process = logged(self.popen, hide_text=True)(
@@ -391,12 +439,13 @@ class RescueCoordinator:
                 env=self.environ,
             )
         except OSError as exc:
-            # The copy to an attached drive must still be tried.
+            # Never the run's failure; the shutdown question remains.
             log.error(f"cannot show rescue notification: {exc}")
-            return
+            return None
         if self._notification_process.stdout is not None:
             os.set_blocking(self._notification_process.stdout.fileno(), False)
         self._notification_action = action
+        return None
 
     def _poll_notification(self) -> None:
         process = self._notification_process

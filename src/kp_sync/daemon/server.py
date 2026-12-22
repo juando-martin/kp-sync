@@ -2103,6 +2103,14 @@ class Controller:
                         self.apps.hub_opened()
 
         self._tick_step("hub-watch", watch_hub)
+        if self.rescue is not None:
+
+            def answer_rescue():
+                with self.guard:
+                    self.rescue.poll()
+
+            # A click must not wait for the next synchronization.
+            self._tick_step("rescue", answer_rescue, circuit_breaker=False)
         self._tick_step("credentials", self._watch_credentials)
         pending = None
 

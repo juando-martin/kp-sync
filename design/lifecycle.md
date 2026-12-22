@@ -233,19 +233,24 @@ command is a short client that sends it a request over a Unix socket.
   logout wipes it. As soon as a save cannot be promoted to any other copy,
   the daemon notifies "pass.kdbx is not synced anywhere else: insert a
   pendrive to save it" (with a *Save to pendrive* action), and `status`
-  shows it. Any KEYDRIVE drive attached then is synced normally. Another
-  writable removable drive mounted while the warning is active receives a
-  rescue file `pass.rescue-HOST-TIME.kdbx` (encrypted like any copy; the
-  key file is never written next to it). At stop, if the hub is still the
+  shows it. Any KEYDRIVE drive attached then is synced normally. Other
+  removable drives are written only after the user confirms, with that
+  action or in the question at stop (owner, 2026-12-22: a borrowed stick
+  must not receive the database unasked, and kp-sync never deletes a
+  rescue file). The answer is acted on at once, not at the next sync: the
+  writable removable drives mounted then, or the first ones mounted
+  within `rescue_wait`, each receive a rescue file
+  `pass.rescue-HOST-TIME.kdbx` (encrypted like any copy; the key file is
+  never written next to it). At stop, if the hub is still the
   only copy of its content and a display is available, the same offer is
   shown as a dialog (Qt with the Qt dialogs, else zenity; see the GUI
   chapter) that waits up to `rescue_wait` (default 60 s, within
   `TimeoutStopSec`) for a drive. The check follows every run, failed ones
   too. A session's staged copy is no other copy: it is in the same
   runtime storage. A notification, drive or listing that fails is logged
-  and never stops the offer, the other drives or the run. A rescue file is brought back with
-  `kp-sync restore --merge --file`, or by attaching the drive. Nothing is
-  written to the machine's own disk.
+  and never stops the offer, the other drives or the run. A rescue file
+  is brought back with `kp-sync restore --merge --file`, or by attaching
+  the drive. Nothing is written to the machine's own disk.
 - **Crash**: the service has `Restart=on-failure`; named leases and
   pending decisions are reloaded from the run dir. Clients holding a
   connection-bound lease (a `kp-sync session` client, a waiting client)

@@ -2717,6 +2717,13 @@ class DaemonTest(unittest.TestCase):
             controller.sync({"ui": "none", "dry_run": True})
         controller.rescue.update.assert_called_once()
 
+    def test_every_tick_reads_the_answer_to_the_rescue_offer(self):
+        controller = self.controller()
+        controller.rescue = Mock()
+        controller.tick()
+        controller.rescue.poll.assert_called_once()
+        controller.rescue.update.assert_not_called()
+
     def test_a_rescue_error_never_fails_a_finished_sync(self):
         controller = self.controller()
         controller.rescue = Mock()
