@@ -15,6 +15,22 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- After you close an application that kp-sync started, its final sync
+  starts within seconds. It could wait for the next poll (15 minutes by
+  default, never with polling off).
+- KeePassXC with automatic reload turned off could undo newer changes: 30
+  seconds after an update, its own check of the file was taken for a
+  reload, and a later save of its old copy was no longer checked.
+- An unusual process name, an odd line in KeePassXC's settings or a used
+  up inotify limit no longer keeps the daemon from running.
+- An ssh session is no longer closed when the daemon cannot be reached,
+  and its client no longer waits for ever for one that never starts.
+- `discover = false` also ignores a KeePassXC that another profile starts
+  while the daemon runs.
+- `kp-sync run` works without `wmctrl` while KeePassXC is running, and
+  passes file names containing `$` unchanged.
+- A failed shutdown inhibitor (no logind) is reported, not started again
+  on every check.
 - A relay error raised on an intermediary with Python 3.11 or 3.12
   shows the relay program's source lines in its traceback again (only
   3.13 showed them).

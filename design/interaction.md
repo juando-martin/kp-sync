@@ -34,7 +34,8 @@
   to the running instance and exits. If its unit is already active, the
   wrapper does not start it again: when started by the user (not from udev,
   so focus is not stolen), it raises the window with `wmctrl` by WM_CLASS
-  (X11/XWayland) or, if no managed window is listed, forwards the configured
+  (X11/XWayland) or, if no managed window is listed or `wmctrl` is
+  missing, forwards the configured
   hub path to KeePassXC's single-instance handler. Explicit file arguments
   are passed to the running instance, and the existing lease continues.
 - **Applications started another way** (a terminal, another launcher):
@@ -48,6 +49,10 @@
     open files are no help, since KeePassXC and KeePass read the database
     and close it) when the daemon starts and at every poll, and are then
     followed with a pidfd.
+  An application the daemon started is followed through its unit's main
+  process, also with a pidfd: systemd sends its unit signals only while
+  some program has subscribed, so they are no more than a bonus. A
+  D-Bus monitor that had to be restarted causes a new discovery.
   This works once the daemon is running (any request, a drive, or a hub
   save through the path unit).
   Neither the D-Bus name nor the process tells which database is open
@@ -74,17 +79,22 @@
     merge them. No notice is needed. In a readable settings file an absent
     reload key means enabled, matching KeePassXC's default (verified in
     [2.6.6 Config.cpp](https://github.com/keepassxreboot/keepassxc/blob/2.6.6/src/core/Config.cpp));
-    a missing settings file remains unverified.
+    a missing or unreadable settings file remains unverified (treated
+    as off) and never keeps the daemon from starting.
   - An application with `reloads = false` (legacy KeePass, or KeePassXC
     with the option off) keeps the old content in memory. The user is
     notified ("pass.kdbx was updated from the cloud; reopen it in KeePass
     before editing"). Until the application has reopened the file (an
     inotify `IN_OPEN` on the hub after the update, not caused by the
     daemon itself, while that application is the only one tracked; or the
-    user's *I reopened it* action on the notification) or exited, its
+    user's *I reopened it* action on the notification) or has exited and
+    a later run left the hub fully synchronized, its
     saves are treated as
     **foreign changes** (see the sync algorithm), so saving its old
     in-memory copy cannot revert the update or bring deleted entries back.
+    An `IN_OPEN` by KeePassXC proves nothing and is ignored: it reads the
+    file every 30 seconds to compare its checksum, also with the option
+    off (`FileWatcher`, 2.6.6 and 2.7.10), so only its exit counts.
 - **Hub saves**: the daemon watches the hub's directory (KeePassXC saves by
   rename, which breaks a watch on the file), waits `debounce`, and runs
   the full `sync`, so a concurrent cloud edit is merged rather than

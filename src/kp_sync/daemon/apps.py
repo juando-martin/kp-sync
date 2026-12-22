@@ -171,7 +171,12 @@ def scan_processes(proc_root: Path, names: Sequence[str]) -> set[int]:
         try:
             if entry.stat().st_uid != os.getuid():
                 continue
-            comm = (entry / "comm").read_text(encoding="utf-8").strip()
+            # The kernel cuts names at 15 bytes, even mid-character.
+            comm = (
+                (entry / "comm")
+                .read_text(encoding="utf-8", errors="replace")
+                .strip()
+            )
             raw = (entry / "cmdline").read_bytes()
         except (FileNotFoundError, ProcessLookupError):
             # It exited before or while its files were read.
@@ -276,6 +281,7 @@ class AppManager:
         self._pidfd_fallback: set[int] = set()
         self._stale_apps: set[str] = set()
         self._active_units: set[str] = set()
+        self._unit_pids: dict[str, int] = {}
         self._started_units: set[str] = set()
         self.refresh(force=True)
 
@@ -311,16 +317,16 @@ class AppManager:
 
         home = Path(self.environment.get("HOME", str(Path.home())))
         settings = keepassxc_settings_path(home, self.environment)
-        parser = configparser.ConfigParser(interpolation=None)
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
         try:
-            with settings.open(encoding="utf-8") as source:
+            with settings.open(encoding="utf-8", errors="replace") as source:
                 parser.read_file(source)
         except FileNotFoundError:
             return False
         except (OSError, configparser.Error) as exc:
-            raise AppError(
-                f"cannot read KeePassXC reload setting at {settings}: {exc}"
-            ) from exc
+            # Unverified, as without the file; no reason not to start.
+            error(f"cannot read KeePassXC reload setting at {settings}: {exc}")
+            return False
         for section in parser.sections():
             for option in (
                 "AutoReloadOnChange",
@@ -332,11 +338,12 @@ class AppManager:
                         return parser.getboolean(
                             section, option, fallback=False
                         )
-                    except ValueError as exc:
-                        raise AppError(
+                    except ValueError:
+                        error(
                             "invalid KeePassXC external-reload setting in "
                             f"{settings}"
-                        ) from exc
+                        )
+                        return False
         return True
 
     @property
@@ -351,7 +358,8 @@ class AppManager:
     def _dbus_changed(
         self, name: str, old_owner: str, new_owner: str, pid: int | None
     ) -> None:
-        if name == KEEPASSXC_NAME:
+        # With discover off, count only what this profile started.
+        if name == KEEPASSXC_NAME and self.specs["keepassxc"].discover:
             if new_owner and pid:
                 self._dbus_pids[name] = pid
                 self._dbus_owner_active = True
@@ -371,12 +379,14 @@ class AppManager:
         due = (
             force
             or self._last_discovery is None
+            or getattr(self.dbus, "missed_signals", False)
             or (
                 self._rescan_interval > 0
                 and now - self._last_discovery >= self._rescan_interval
             )
         )
         if due:
+            self.dbus.missed_signals = False
             discovered = self.dbus.discover()
             if not self.specs["keepassxc"].discover:
                 # Count only the KeePassXC this profile started.
@@ -412,6 +422,7 @@ class AppManager:
                 else "kp-sync-app-"
             )
             self._active_units = set(self.systemd.active_units(prefix))
+        self._follow_units()
         self._drop_exited_pidfds()
         self._known_pids = {
             name: set(pids) for name, pids in self._process_pids.items()
@@ -419,6 +430,10 @@ class AppManager:
         for app_name in self.specs:
             if self._unit(app_name) in self._active_units:
                 self._known_pids[app_name].add(-1)
+                if self._unit(app_name) in self._unit_pids:
+                    self._known_pids[app_name].add(
+                        self._unit_pids[self._unit(app_name)]
+                    )
         keepassxc_pid = self._dbus_pids.get(KEEPASSXC_NAME)
         if keepassxc_pid is not None:
             self._known_pids["keepassxc"].add(keepassxc_pid)
@@ -429,6 +444,26 @@ class AppManager:
         return {
             f"app:{name}" for name, pids in self._known_pids.items() if pids
         }
+
+    def _follow_units(self) -> None:
+        """Know the main process of each active application unit.
+
+        A unit ends with it. systemd's own unit signals cannot be relied
+        on: it sends them only while some program has subscribed.
+        """
+        for unit in set(self._unit_pids) - self._active_units:
+            del self._unit_pids[unit]
+        for unit in {self._unit(name) for name in self.specs}:
+            if unit in self._active_units and unit not in self._unit_pids:
+                pid = self.systemd.main_pid(unit)
+                if pid is not None:
+                    self._unit_pids[unit] = pid
+
+    def _unit_ended(self, pid: int) -> None:
+        for unit, main in list(self._unit_pids.items()):
+            if main == pid:
+                del self._unit_pids[unit]
+                self._active_units.discard(unit)
 
     def _drop_exited_pidfds(self) -> None:
         if not self._pidfds:
@@ -446,6 +481,7 @@ class AppManager:
         ]
         for pid in exited:
             os.close(self._pidfds.pop(pid))
+            self._unit_ended(pid)
             for pids in self._process_pids.values():
                 pids.discard(pid)
 
@@ -466,6 +502,7 @@ class AppManager:
                 self._pidfds[pid] = os.pidfd_open(pid, 0)
             except OSError as exc:
                 if exc.errno == errno.ESRCH:
+                    self._unit_ended(pid)  # seen at the next refresh
                     continue
                 if exc.errno in {
                     errno.ENOSYS,
@@ -582,11 +619,10 @@ class AppManager:
                 timeout=5,
                 check=False,
             )
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise AppError(
-                f"cannot raise the KeePassXC window: {exc}"
-            ) from exc
-        if result.returncode:
+            listed = result.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            listed = False  # not installed, or no answer
+        if not listed:
             self._forward(self.specs[name].command, (str(self.config.hub),))
         return True
 
@@ -627,10 +663,21 @@ class AppManager:
                 "to avoid overwriting newer changes."
             )
 
+    def hub_synced(self) -> None:
+        """Forget exited applications, whose last save is synced."""
+        self._stale_apps = {
+            name for name in self._stale_apps if self._known_pids.get(name)
+        }
+
     def hub_opened(
         self, pid: int | None = None, *, app_name: str | None = None
     ) -> bool:
-        """Record user reopens after updates, excluding daemon opens."""
+        """Record user reopens after updates, excluding daemon opens.
+
+        An open by KeePassXC proves nothing: it reads the file every 30
+        seconds only to compare its checksum, also when it will not
+        reload it. Its saves stay foreign until it has exited.
+        """
         if app_name is None and pid is not None:
             candidates = [
                 name
@@ -650,7 +697,7 @@ class AppManager:
             ]
             if len(active_stale) == 1 and active_all == active_stale:
                 app_name = active_stale[0]
-        if app_name not in self._stale_apps:
+        if app_name not in self._stale_apps or app_name == "keepassxc":
             return False
         active = [name for name, pids in self._known_pids.items() if pids]
         if len(active) != 1 or active[0] != app_name:

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
+import contextlib
 import os
 import signal
 import shutil
@@ -8,12 +9,14 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from kp_sync.daemon.client import DaemonUnavailable
 from kp_sync.endpoints.session import SessionEndpoint
 from kp_sync.paths import run_dir
 from kp_sync.sessions.authkeys import (
@@ -564,6 +567,9 @@ class SessionStartupTest(unittest.TestCase):
                 def connect(self):
                     return FakeConnection()
 
+                def watching(self, connection):
+                    return contextlib.nullcontext(threading.Event())
+
                 def request(self, command, **kwargs):
                     calls.append((command, kwargs))
                     return {"action": "unchanged"}
@@ -579,8 +585,14 @@ class SessionStartupTest(unittest.TestCase):
 
                 def __init__(self):
                     self.terminated = False
+                    self.polls = 0
 
                 def wait(self, timeout=None):
+                    # The daemon stays away for two polls: the ssh
+                    # session goes on.
+                    self.polls += 1
+                    if self.polls <= 2:
+                        raise subprocess.TimeoutExpired("ssh", timeout)
                     signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
                     return -signal.SIGTERM
 
@@ -622,6 +634,11 @@ class SessionStartupTest(unittest.TestCase):
 
             with (
                 patch(
+                    "kp_sync.daemon.client.LeaseConnection.ensure",
+                    side_effect=DaemonUnavailable("no daemon"),
+                ) as ensure,
+                patch("kp_sync.sessions.session.error") as reported,
+                patch(
                     "kp_sync.sessions.session.SessionManager",
                     SafeSessionManager,
                 ),
@@ -649,6 +666,8 @@ class SessionStartupTest(unittest.TestCase):
                 )
 
             self.assertEqual(result, 0)
+            self.assertEqual(ensure.call_count, 2)
+            reported.assert_called_once()
             self.assertEqual(observed_stage, [b"current hub snapshot"])
             self.assertEqual(
                 managed_ssh_options,

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
 import contextlib
+import errno
+import hashlib
 import io
 import json
 import os
@@ -1412,8 +1414,6 @@ class DaemonTest(unittest.TestCase):
         controller.apps.start.assert_called_once()
 
     def test_stale_cloud_notifies_once_per_period_when_hub_changed(self):
-        import hashlib
-
         from kp_sync import cloud_contact
         from kp_sync.state import HistoryState
 
@@ -1754,6 +1754,9 @@ class DaemonTest(unittest.TestCase):
         }
         client = Mock()
         client.connect.side_effect = [previous, restarted]
+        client.watching.return_value = contextlib.nullcontext(
+            threading.Event()
+        )
         lease = LeaseConnection(client, "session:test")
         self.addCleanup(lease.close)
         self.assertEqual(lease.renew(), {"action": "unchanged"})
@@ -1769,9 +1772,57 @@ class DaemonTest(unittest.TestCase):
             }
         )
 
-    def test_down_displacement_preserves_save_between_check_and_removal(self):
-        import hashlib
+    def test_a_refused_lease_is_not_taken_as_held(self):
+        refused = Mock()
+        refused.receive.return_value = {"type": "error", "message": "no"}
+        client = Client(self.config)
+        lease = LeaseConnection(client, "session:test")
+        with patch.object(client, "connect", return_value=refused):
+            with self.assertRaisesRegex(ClientError, "no"):
+                lease.renew()
+        refused.close.assert_called_once()
+        self.assertFalse(lease.alive())
 
+    def test_a_lease_does_not_wait_for_a_daemon_that_never_starts(self):
+        ours, held = socket.socketpair()
+        self.addCleanup(held.close)
+        client = Client(
+            self.config, daemon_gone=lambda: True, watch_interval=0.01
+        )
+        lease = LeaseConnection(client, "session:test")
+        errors = []
+
+        def renew():
+            try:
+                lease.renew()
+            except ClientError as exc:
+                errors.append(str(exc))
+
+        with patch.object(client, "connect", return_value=Connection(ours)):
+            thread = threading.Thread(target=renew, daemon=True)
+            thread.start()
+            thread.join(3)
+        self.assertFalse(thread.is_alive())
+        self.assertIn("did not start", errors[0])
+
+    def test_a_used_up_inotify_limit_leaves_the_watch_to_the_hash(self):
+        hub = self.root / "watched.kdbx"
+        hub.write_bytes(b"x")
+        watch = HubWatch(hub)
+        self.addCleanup(watch.close)
+        limit = OSError(errno.ENOSPC, "No space left on device")
+        with (
+            patch.object(watch, "_watch", side_effect=limit),
+            patch("kp_sync.log.error") as reported,
+        ):
+            self.assertEqual(watch.read(), (False, False))
+            self.assertEqual(watch.read(), (False, False))
+        reported.assert_called_once()
+        watch.read()
+        hub.write_bytes(b"y")
+        self.assertTrue(watch.read()[0])
+
+    def test_down_displacement_preserves_save_between_check_and_removal(self):
         controller = self.controller()
         hub = self.config.hub
         hub.write_bytes(b"known synchronized bytes")
@@ -1781,7 +1832,6 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(hub.read_bytes(), b"new unsynchronized save")
 
     def test_down_preserves_both_versions_when_writer_recreates_hub(self):
-        import hashlib
         from kp_sync.endpoints.file import _rename_noreplace
 
         controller = self.controller()
@@ -2322,8 +2372,6 @@ class DaemonTest(unittest.TestCase):
         self.assertGreaterEqual(len(self.calls), 1)
 
     def test_failed_run_does_not_retrigger_for_the_same_hub(self):
-        import hashlib
-
         def fail():
             # The run wrote the hub (atomically, by rename), then failed
             # before committing.
@@ -2351,8 +2399,6 @@ class DaemonTest(unittest.TestCase):
         self.assertIsNotNone(controller.triggers.due)
 
     def test_save_after_engine_commit_is_not_mistaken_for_own_write(self):
-        import hashlib
-
         committed_hash = hashlib.sha256(
             b"committed synthetic data"
         ).hexdigest()
@@ -2376,7 +2422,6 @@ class DaemonTest(unittest.TestCase):
     def test_hub_and_session_self_writes_do_not_queue_visible_rerun(
         self,
     ):
-        import hashlib
         from tests.test_sessions import record
 
         rec = record(mode="rw")
@@ -2416,7 +2461,6 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
     def test_session_save_after_engine_commit_still_triggers_followup(self):
-        import hashlib
         from tests.test_sessions import record
 
         rec = record(mode="rw")
@@ -2717,6 +2761,23 @@ class DaemonTest(unittest.TestCase):
             controller.sync({"ui": "none", "dry_run": True})
         controller.rescue.update.assert_called_once()
 
+    def test_only_a_fully_synced_hub_clears_exited_applications(self):
+        hub = self.config.hub
+        hub.write_bytes(b"content")
+        digest = hashlib.sha256(b"content").hexdigest()
+        for action, current, cleared in (
+            ("unchanged", digest, True),
+            ("committed", "0" * 64, False),  # saved again meanwhile
+            ("pending", digest, False),
+        ):
+            with self.subTest(action=action, current=current):
+                controller = self.controller(
+                    lambda: SyncResult(current, action, {})
+                )
+                controller.apps = Mock(foreign_writers=False)
+                controller.queue_sync().result(5)
+                self.assertEqual(controller.apps.hub_synced.called, cleared)
+
     def test_every_tick_reads_the_answer_to_the_rescue_offer(self):
         controller = self.controller()
         controller.rescue = Mock()
@@ -2785,8 +2846,6 @@ class DaemonTest(unittest.TestCase):
         self.assertIn("app:keepassxc", controller.leases.leases)
 
         def late_sync():
-            import hashlib
-
             data = b"late synchronized synthetic hub"
             self.config.hub.write_bytes(data)
             return SyncResult(

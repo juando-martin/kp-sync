@@ -786,6 +786,14 @@ class Controller:
                         if before != after and self.apps is not None:
                             with self.app_gate:
                                 self.apps.hub_updated()
+                        if (
+                            self.apps is not None
+                            and after is not None
+                            and after == self.last_written
+                            and outcome.action in {"committed", "unchanged"}
+                        ):
+                            with self.app_gate:
+                                self.apps.hub_synced()
                         self._update_rescue()
                         self.watch.read()
                         self.has_reachable_copy = after is not None or any(

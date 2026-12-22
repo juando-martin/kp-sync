@@ -1188,8 +1188,8 @@ def doctor(
 
     ini_path = keepassxc_settings_path(root, environ)
     try:
-        ini = configparser.ConfigParser(interpolation=None)
-        with ini_path.open(encoding="utf-8") as source:
+        ini = configparser.ConfigParser(interpolation=None, strict=False)
+        with ini_path.open(encoding="utf-8", errors="replace") as source:
             ini.read_file(source)
         reloads = _keepassxc_reload_enabled(ini)
         checks.append(
@@ -1206,7 +1206,7 @@ def doctor(
                 ),
             )
         )
-    except (OSError, configparser.Error) as exc:
+    except (OSError, ValueError, configparser.Error) as exc:
         checks.append(
             Check(
                 "keepassxc-reload",

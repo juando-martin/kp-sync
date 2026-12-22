@@ -14,9 +14,14 @@ from unittest.mock import Mock, patch
 
 from kp_sync.host_identity import hub_identity
 from kp_sync.config import load_config
-from kp_sync.daemon.apps import AppManager, NotificationError, notify_user
-from kp_sync.daemon.dbus import DBusMonitor, KEEPASSXC_NAME
-from kp_sync.daemon.inhibit import LogindInhibitor
+from kp_sync.daemon.apps import (
+    AppManager,
+    NotificationError,
+    notify_user,
+    scan_processes,
+)
+from kp_sync.daemon.dbus import DBusError, DBusMonitor, KEEPASSXC_NAME
+from kp_sync.daemon.inhibit import InhibitError, LogindInhibitor
 from kp_sync.daemon.rescue import (
     RescueCoordinator,
     RescueError,
@@ -39,6 +44,7 @@ class FakeSystemd:
         self.starts = []
         self.stops = []
         self.discovery_calls = 0
+        self.main_pids = {}
 
     def active_units(self, prefix):
         self.discovery_calls += 1
@@ -46,6 +52,9 @@ class FakeSystemd:
 
     def is_active(self, unit):
         return unit in self.active
+
+    def main_pid(self, unit):
+        return self.main_pids.get(unit)
 
     def start_transient(self, unit, command, *, environment=None):
         self.starts.append((unit, tuple(command), dict(environment or {})))
@@ -385,6 +394,119 @@ class DesktopTest(unittest.TestCase):
         self.assertTrue(manager.hub_opened())
         self.assertFalse(manager.foreign_writers)
         manager.close()
+
+    def app_manager(self, systemd, dbus=None, **kwargs):
+        kwargs.setdefault("proc_root", self.root)
+        kwargs.setdefault("environment", {"HOME": str(self.root)})
+        kwargs.setdefault("notifier", lambda message: True)
+        manager = AppManager(
+            kwargs.pop("config", self.config),
+            systemd,
+            dbus or FakeDBus(),
+            **kwargs,
+        )
+        self.addCleanup(manager.close)
+        return manager
+
+    def test_keepassxc_reading_the_hub_is_not_a_reopen(self):
+        # KeePassXC reads the whole file every 30 s for its change
+        # check, also with its automatic reload off.
+        systemd = FakeSystemd({app_unit_name(None, "keepassxc")})
+        manager = self.app_manager(systemd)
+        self.assertFalse(manager.specs["keepassxc"].reloads)
+        manager.hub_updated()
+        self.assertFalse(manager.hub_opened())
+        self.assertTrue(manager.foreign_writers)
+
+    def test_an_exited_application_is_foreign_until_its_save_is_synced(self):
+        unit = app_unit_name(None, "keepassxc")
+        systemd = FakeSystemd({unit})
+        manager = self.app_manager(systemd)
+        manager.hub_updated()
+        manager.hub_synced()
+        self.assertTrue(manager.foreign_writers)
+        systemd.active.discard(unit)
+        manager.refresh(force=True)
+        self.assertTrue(manager.foreign_writers)
+        manager.hub_synced()
+        self.assertFalse(manager.foreign_writers)
+
+    def test_an_exited_unit_ends_its_lease_without_a_rescan(self):
+        # systemd sends its unit signals only while some program has
+        # subscribed, so the unit's main process is followed.
+        unit = app_unit_name(None, "keepassxc")
+        process = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        systemd = FakeSystemd({unit})
+        systemd.main_pids[unit] = process.pid
+        manager = self.app_manager(systemd, clock=lambda: 0.0)
+        self.assertEqual(manager.refresh(), {"app:keepassxc"})
+        process.kill()
+        process.wait()
+        self.assertEqual(manager.refresh(), set())
+        self.assertEqual(systemd.discovery_calls, 1)
+
+    def test_a_monitor_gap_forces_a_new_discovery(self):
+        dbus = FakeDBus()
+        manager = self.app_manager(FakeSystemd(), dbus, clock=lambda: 0.0)
+        dbus.owners[KEEPASSXC_NAME] = os.getpid()
+        self.assertEqual(manager.refresh(), set())
+        dbus.missed_signals = True
+        self.assertEqual(manager.refresh(), {"app:keepassxc"})
+
+    def test_discover_false_ignores_the_owner_signal(self):
+        dbus = FakeDBus()
+        manager = self.app_manager(
+            FakeSystemd(),
+            dbus,
+            config=replace(
+                self.config, apps={"keepassxc": {"discover": False}}
+            ),
+        )
+        dbus.on_change(KEEPASSXC_NAME, "", ":1.5", None)
+        self.assertEqual(manager.refresh(), set())
+
+    def test_odd_process_names_do_not_stop_discovery(self):
+        proc = self.root / "proc"
+        for pid, comm in ((11, "gestión-de-contra".encode()[:4]), (12, b"x")):
+            (proc / str(pid)).mkdir(parents=True)
+            (proc / str(pid) / "comm").write_bytes(comm + b"\n")
+            (proc / str(pid) / "cmdline").write_bytes(b"keepassxc\0")
+        (proc / "11" / "comm").write_bytes(b"contrase\xc3\n")
+        self.assertEqual(scan_processes(proc, ["keepassxc"]), {11, 12})
+
+    def test_an_odd_keepassxc_settings_file_only_leaves_it_unverified(self):
+        ini = self.root / ".config/keepassxc/keepassxc.ini"
+        ini.parent.mkdir(parents=True)
+        for content, reloads in (
+            (b"[GUI]\nKey=1\nkey=2\n", True),
+            (b"[GUI]\nName=\xf1\n", True),
+            (b"AutoReloadOnChange=true\n", False),
+            (b"[General]\nAutoReloadOnChange=maybe\n", False),
+        ):
+            with self.subTest(content=content), patch("kp_sync.log.error"):
+                ini.write_bytes(content)
+                manager = self.app_manager(FakeSystemd())
+                self.assertEqual(manager.specs["keepassxc"].reloads, reloads)
+                self.assertEqual(bool(manager.reload_warnings), not reloads)
+
+    def test_a_missing_wmctrl_forwards_to_the_running_instance(self):
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv[0])
+            if argv[0] == "wmctrl":
+                raise FileNotFoundError("wmctrl")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        manager = self.app_manager(
+            FakeSystemd({app_unit_name(None, "keepassxc")}),
+            runner=runner,
+            environment={"HOME": str(self.root), "DISPLAY": ":2"},
+        )
+        self.assertTrue(manager.start("keepassxc", interactive=True).raised)
+        self.assertEqual(calls, ["wmctrl", "keepassxc"])
 
     def test_app_notifications_respect_ui_notify_setting(self):
         notifications = []
@@ -1194,6 +1316,60 @@ class DesktopTest(unittest.TestCase):
         monitor = DBusMonitor(runner=lambda *args, **kwargs: next(outputs))
         self.assertEqual(monitor.owner_pid(KEEPASSXC_NAME), 1234)
 
+    def test_an_owner_leaving_during_the_query_is_no_error(self):
+        # As the real busctl words it, not with the D-Bus error name.
+        gone = subprocess.CompletedProcess(
+            [], 1, "", "Call failed: Could not get owner of name: no such name"
+        )
+        has = subprocess.CompletedProcess([], 0, "b true\n", "")
+        none = subprocess.CompletedProcess([], 0, "b false\n", "")
+        owner = subprocess.CompletedProcess([], 0, 's ":1.27"\n', "")
+        for replies in ((has, gone, none), (has, owner, gone, none)):
+            outputs = iter(replies)
+            monitor = DBusMonitor(runner=lambda *a, **k: next(outputs))
+            self.assertIsNone(monitor.owner_pid(KEEPASSXC_NAME))
+        outputs = iter((has, gone, has))
+        monitor = DBusMonitor(runner=lambda *a, **k: next(outputs))
+        with self.assertRaises(DBusError):
+            monitor.owner_pid(KEEPASSXC_NAME)
+
+    def test_a_restarted_monitor_reports_missed_signals(self):
+        def popen(*args, **kwargs):
+            return subprocess.Popen(
+                ["sleep", "60"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
+
+        monitor = DBusMonitor(popen=popen)
+        self.addCleanup(monitor.stop)
+        monitor.start()
+        self.assertFalse(monitor.missed_signals)
+        monitor._process.kill()
+        monitor._process.wait()
+        monitor.start()
+        self.assertTrue(monitor.missed_signals)
+
+    def test_application_arguments_reach_it_unexpanded(self):
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        SystemdUser(runner=runner, environment={}).start_transient(
+            "kp-sync-app-x.service", ("viewer", "/a/${HOME}/$$.kdbx")
+        )
+        self.assertEqual(calls[0][-2:], ["viewer", "/a/$${HOME}/$$$$.kdbx"])
+
+    def test_the_main_process_of_a_unit(self):
+        for output, pid in (("4321\n", 4321), ("0\n", None), ("", None)):
+            systemd = SystemdUser(
+                runner=lambda argv, **kwargs: subprocess.CompletedProcess(
+                    argv, 0, output, ""
+                ),
+                environment={},
+            )
+            self.assertEqual(systemd.main_pid("a.service"), pid)
+
     def test_name_owner_changed_signal_emits_pid_and_owner(self):
         read_fd, write_fd = os.pipe()
         systemd_read_fd, systemd_write_fd = os.pipe()
@@ -1267,6 +1443,32 @@ class DesktopTest(unittest.TestCase):
         inhibitor.update(False)
         self.assertFalse(inhibitor.acquired)
         inhibitor.close()
+
+    def test_a_dying_inhibitor_is_reported_and_retried_later(self):
+        now = [0.0]
+        started = []
+
+        def popen(argv, **kwargs):
+            started.append(
+                subprocess.Popen(
+                    ["sh", "-c", "echo no logind >&2; exit 1"], **kwargs
+                )
+            )
+            return started[-1]
+
+        inhibitor = LogindInhibitor(popen=popen, clock=lambda: now[0])
+        self.addCleanup(inhibitor.close)
+        with patch.object(subprocess.Popen, "poll", return_value=None):
+            inhibitor.update(True)
+        started[0].wait()
+        with self.assertRaisesRegex(InhibitError, "no logind"):
+            inhibitor.update(True)
+        inhibitor.update(True)
+        self.assertEqual(len(started), 1)
+        now[0] = 61
+        with patch.object(subprocess.Popen, "poll", return_value=None):
+            inhibitor.update(True)
+        self.assertEqual(len(started), 2)
 
     def test_inhibitor_forces_release_after_bounded_wait(self):
         class Process:

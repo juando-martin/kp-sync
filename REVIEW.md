@@ -99,6 +99,11 @@ rules live in the chapters indexed by DESIGN; current work is in PLAN.
   on the GUI thread (a `Task`'s `done` to a bound method). A GUI
   command never gets a kill timeout when killing it would leave a half
   done change (upgrade, setup, restore).
+- Check what an outside program really does before relying on it, with
+  its source or a synthetic live probe: systemd sends unit signals only
+  while someone has subscribed, KeePassXC reads its file every 30
+  seconds, and `busctl` does not print the D-Bus error name. The fakes
+  had confirmed all three assumptions.
 - Mutation-test affected safety checks. Keep deployment authorization
   distinct from code/test completion.
 
@@ -154,7 +159,13 @@ nothing further there. Not yet reviewed in detail: the rest of
 - 2026-12-22, at `a78555f`: `kdbx.py`, `content.py`, `repair.py`,
   `pending.py`, `lock.py`, `backups.py`, `daemon/rescue.py`. Findings
   fixed in `Review fixes: rescue, encryption settings, repair and
-  backups`; nothing found in `lock.py`.
+  backups`; nothing found in `lock.py`. The owner then decided that a
+  rescue copy needs confirmation (`Rescue: write to a removable drive
+  only once the user confirms`).
+- 2026-12-22, at `829f631`: `daemon/` `apps.py`, `client.py`, `dbus.py`,
+  `protocol.py`, `systemd.py`, `triggers.py`, `leases.py`, `inhibit.py`.
+  Findings fixed in `Review fixes: following applications, leases and
+  the daemon's helpers`; nothing found in `protocol.py` or `leases.py`.
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

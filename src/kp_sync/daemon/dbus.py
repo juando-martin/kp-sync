@@ -71,6 +71,9 @@ class DBusMonitor:
         self._systemd_buffer = ""
         self.owner_events = 0
         self.systemd_events = 0
+        # Set when a monitor had to be restarted; the reader clears it
+        # and looks for the owners again.
+        self.missed_signals = False
 
     def _busctl(self, *args: str) -> subprocess.CompletedProcess:
         try:
@@ -100,6 +103,15 @@ class DBusMonitor:
         """
         if not self.has_owner(name):
             return None
+        try:
+            return self._resolve_pid(name)
+        except DBusError:
+            # It may have left between the two queries.
+            if self.has_owner(name):
+                raise
+            return None
+
+    def _resolve_pid(self, name: str) -> int:
         owner = self._busctl(
             "call",
             "org.freedesktop.DBus",
@@ -178,56 +190,58 @@ class DBusMonitor:
     def start(self) -> None:
         """Start or restart the D-Bus and systemd signal monitors."""
         if self._process is None or self._process.poll() is not None:
-            try:
-                self._process = logged(self._popen)(
-                    [
-                        "gdbus",
-                        "monitor",
-                        "--session",
-                        "--dest",
-                        "org.freedesktop.DBus",
-                        "--object-path",
-                        "/org/freedesktop/DBus",
-                    ],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    bufsize=1,
-                    env=self.environment,
-                )
-            except OSError as exc:
-                raise DBusError(
-                    f"cannot start D-Bus signal monitor: {exc}"
-                ) from exc
-            if self._process.stdout is not None:
-                os.set_blocking(self._process.stdout.fileno(), False)
+            if self._process is not None:
+                # Changes since it exited were not seen.
+                self.missed_signals = True
+                self._buffer = ""
+                self._close_streams(self._process)
+            self._process = self._monitor(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "cannot start D-Bus signal monitor",
+            )
         if (
             self._systemd_process is None
             or self._systemd_process.poll() is not None
         ):
-            try:
-                self._systemd_process = logged(self._popen)(
-                    [
-                        "gdbus",
-                        "monitor",
-                        "--session",
-                        "--dest",
-                        "org.freedesktop.systemd1",
-                        "--object-path",
-                        "/org/freedesktop/systemd1",
-                    ],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    bufsize=1,
-                    env=self.environment,
-                )
-            except OSError as exc:
-                raise DBusError(
-                    f"cannot monitor systemd unit changes: {exc}"
-                ) from exc
-            if self._systemd_process.stdout is not None:
-                os.set_blocking(self._systemd_process.stdout.fileno(), False)
+            if self._systemd_process is not None:
+                self._systemd_buffer = ""
+                self._close_streams(self._systemd_process)
+            self._systemd_process = self._monitor(
+                "org.freedesktop.systemd1",
+                "/org/freedesktop/systemd1",
+                "cannot monitor systemd unit changes",
+            )
+
+    def _monitor(self, destination: str, path: str, failure: str) -> Any:
+        try:
+            process = logged(self._popen)(
+                [
+                    "gdbus",
+                    "monitor",
+                    "--session",
+                    "--dest",
+                    destination,
+                    "--object-path",
+                    path,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+                env=self.environment,
+            )
+        except OSError as exc:
+            raise DBusError(f"{failure}: {exc}") from exc
+        if process.stdout is not None:
+            os.set_blocking(process.stdout.fileno(), False)
+        return process
+
+    @staticmethod
+    def _close_streams(process: Any) -> None:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
 
     def stop(self) -> None:
         """Stop monitor subprocesses and close their streams."""
@@ -246,9 +260,7 @@ class DBusMonitor:
                         process.kill()
                         process.wait(timeout=3)
             finally:
-                for stream in (process.stdout, process.stderr):
-                    if stream is not None:
-                        stream.close()
+                self._close_streams(process)
         self._buffer = ""
         self._systemd_buffer = ""
 

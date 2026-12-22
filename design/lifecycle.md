@@ -90,6 +90,8 @@ command is a short client that sends it a request over a Unix socket.
   - pending decisions, while there is a display to ask on.
   Connection-bound leases (sshfs sessions, waiting clients) end when the
   client's connection closes, so a crashed client cannot pin the daemon.
+  A session client that cannot take its lease again (the daemon does not
+  start) reports it once and keeps trying; it never ends the ssh session.
   Named leases (drives, the relay's access) are kept in `leases.json` and survive
   a daemon restart. Application leases need no client: on start the
   daemon looks for active `kp-sync-app-*` units and for the KeePassXC
@@ -274,7 +276,10 @@ command is a short client that sends it a request over a Unix socket.
   hub watch or inhibitor update) back off exponentially up to
   `poll_interval` (60 s when polling is disabled) and preserve the last known
   leases; after five consecutive failures of one step, the daemon exits so
-  systemd can restart it. A malformed
+  systemd can restart it. Two conditions a restart cannot cure are not
+  such failures: without a free inotify watch (a per-user limit) hub
+  saves are found by the hub's hash, and an inhibitor that exits by
+  itself (no logind) is reported and tried again after a minute. A malformed
   `pending.json` is different: keep the daemon serving status and other
   requests, hold a pending lease, notify the user, and refuse sync requests
   until the file is repaired. Never overwrite or discard corrupt pending

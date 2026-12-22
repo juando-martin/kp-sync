@@ -5,10 +5,14 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from kp_sync.log import logged
+
+#: Seconds before replacing an inhibitor that exited by itself.
+RETRY = 60
 
 
 class InhibitError(RuntimeError):
@@ -27,6 +31,7 @@ class LogindInhibitor:
         timeout: float = 5,
         release_timeout: float = 3,
         command: Sequence[str] = ("systemd-inhibit",),
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Configure the inhibitor subprocess and bounded timeouts.
 
@@ -35,6 +40,7 @@ class LogindInhibitor:
             timeout: Maximum startup wait in seconds, capped at 30.
             release_timeout: Per-signal wait, capped at 10 seconds.
             command: Executable and fixed arguments for systemd-inhibit.
+            clock: Monotonic clock for the retry after an early exit.
 
         Raises:
             ValueError: If either timeout is not positive.
@@ -45,6 +51,8 @@ class LogindInhibitor:
         self.timeout = min(timeout, 30)
         self.release_timeout = min(release_timeout, 10)
         self.command = tuple(command)
+        self._clock = clock
+        self._retry_at = 0.0
         self._process: Any | None = None
 
     @property
@@ -119,9 +127,29 @@ class LogindInhibitor:
             ) from exc
 
     def update(self, active: bool) -> None:
-        """Acquire while active work exists, otherwise release."""
+        """Acquire while active work exists, otherwise release.
+
+        Raises:
+            InhibitError: If it cannot be acquired, or once when the
+                held one exited by itself (no logind, say); a new one is
+                tried after ``RETRY`` seconds.
+        """
+        process = self._process
+        if active and process is not None and process.poll() is not None:
+            self._process = None
+            self._retry_at = self._clock() + RETRY
+            detail = ""
+            if process.stderr is not None:
+                with process.stderr:
+                    detail = process.stderr.read().decode("utf-8", "replace")
+            raise InhibitError(
+                "shutdown and sleep are not delayed for a sync: "
+                "systemd-inhibit exited: "
+                f"{detail.strip() or process.returncode}"
+            )
         if active:
-            self.acquire()
+            if self._clock() >= self._retry_at:
+                self.acquire()
         else:
             self.release()
 

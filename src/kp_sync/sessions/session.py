@@ -772,12 +772,21 @@ def run_session(
             for sig in (signal.SIGTERM, signal.SIGHUP):
                 old_handlers[sig] = signal.signal(sig, stop)
             began = time.monotonic()
+            unleased = False
             while True:
                 try:
                     returncode = proc.wait(timeout=POLL)
                     break
                 except subprocess.TimeoutExpired:
-                    lease.ensure()
+                    try:
+                        lease.ensure()
+                        unleased = False
+                    except (RuntimeError, OSError, ValueError) as exc:
+                        # Never the end of the user's ssh session: the
+                        # post-sync asks the daemon again.
+                        if not unleased:
+                            unleased = True
+                            error(f"session lease lost, retrying: {exc}")
                     record = manager.renew(record)
             if returncode == 255 and time.monotonic() - began < 10:
                 error(

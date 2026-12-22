@@ -3,10 +3,13 @@
 """Debounced sync scheduling and filesystem notifications."""
 
 import ctypes
+import errno
 import os
 import struct
 import time
 from pathlib import Path
+
+from kp_sync import log
 
 
 class Triggers:
@@ -123,6 +126,7 @@ class HubWatch:
         self.hub = Path(hub)
         self.fd = None
         self.watched = None
+        self.limited = False
         self.libc = ctypes.CDLL(None, use_errno=True)
 
     def _watch(self):
@@ -163,8 +167,22 @@ class HubWatch:
 
         Raises:
             OSError: If inotify initialization or reading fails.
+
+        Notes:
+            Without a free inotify watch (a per-user limit that other
+            programs can use up) it reports no events; the daemon then
+            finds a save by the hub's hash, and no reopen.
         """
-        self._watch()
+        try:
+            self._watch()
+            self.limited = False
+        except OSError as exc:
+            if exc.errno not in {errno.ENOSPC, errno.EMFILE}:
+                raise
+            if not self.limited:
+                self.limited = True
+                log.error(f"hub saves are found by polling: {exc}")
+            return False, False
         saved, opened = False, False
         if self.fd is None:
             return saved, opened

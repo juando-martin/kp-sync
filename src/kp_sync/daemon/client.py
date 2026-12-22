@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Juan Domingo Martín
 """Daemon socket client, connection-bound leases and event streams."""
 
+import contextlib
 import os
 import select
 import socket
@@ -195,6 +196,32 @@ class Client:
                 except OSError:
                     pass
                 return
+
+    @contextlib.contextmanager
+    def watching(self, connection):
+        """Close ``connection`` if no daemon is there to answer.
+
+        Yields:
+            An event set when that happened.
+        """
+        stop, gave_up = threading.Event(), threading.Event()
+        threading.Thread(
+            target=self._watch,
+            args=(connection, stop, gave_up),
+            name="kp-sync-client-watch",
+            daemon=True,
+        ).start()
+        try:
+            yield gave_up
+        finally:
+            stop.set()
+
+    def not_started(self) -> ClientError:
+        """The error for a connection ``watching`` closed."""
+        return ClientError(
+            "the daemon did not start; see journalctl "
+            f"--user -u {self._service()}"
+        )
 
     def _units(self) -> list[str]:
         """The installed release's systemd units for this profile."""
@@ -445,53 +472,45 @@ class Client:
             **fields,
         }
         connection = self.connect(activate=activate)
-        stop = threading.Event()
-        gave_up = threading.Event()
-        watch = threading.Thread(
-            target=self._watch,
-            args=(connection, stop, gave_up),
-            name="kp-sync-client-watch",
-            daemon=True,
-        )
-        watch.start()
         try:
-            connection.send(message)
-            while True:
-                try:
-                    reply = connection.receive()
-                except (EOFError, OSError):
-                    if gave_up.is_set():
-                        raise ClientError(
-                            "the daemon did not start; see journalctl "
-                            f"--user -u {self._service()}"
-                        ) from None
-                    raise
-                if reply.get("type") == "question":
-                    if not wait or selected_ui != "tty":
-                        raise ProtocolError("unexpected terminal UI request")
-                    answer = self._answer(reply)
-                    connection.send(
-                        {
-                            "type": "ui-reply",
-                            "id": reply["id"],
-                            "answer": answer,
-                        }
-                    )
-                elif reply.get("type") == "log":
-                    line = reply.get("message")
-                    if not fields.get("debug") or not isinstance(line, str):
-                        raise ProtocolError("unexpected daemon log line")
-                    (forward or log.forwarded)(line)
-                elif reply.get("type") == "error":
-                    raise DaemonRefused(
-                        reply.get("message", "daemon request failed")
-                    )
-                elif reply.get("type") in {"result", "accepted"}:
-                    return reply.get("result", {"action": "accepted"})
-                else:
-                    raise ProtocolError("unexpected daemon reply")
+            with self.watching(connection) as gave_up:
+                connection.send(message)
+                while True:
+                    try:
+                        reply = connection.receive()
+                    except (EOFError, OSError):
+                        if gave_up.is_set():
+                            raise self.not_started() from None
+                        raise
+                    if reply.get("type") == "question":
+                        if not wait or selected_ui != "tty":
+                            raise ProtocolError(
+                                "unexpected terminal UI request"
+                            )
+                        answer = self._answer(reply)
+                        connection.send(
+                            {
+                                "type": "ui-reply",
+                                "id": reply["id"],
+                                "answer": answer,
+                            }
+                        )
+                    elif reply.get("type") == "log":
+                        line = reply.get("message")
+                        if not fields.get("debug") or not isinstance(
+                            line, str
+                        ):
+                            raise ProtocolError("unexpected daemon log line")
+                        (forward or log.forwarded)(line)
+                    elif reply.get("type") == "error":
+                        raise DaemonRefused(
+                            reply.get("message", "daemon request failed")
+                        )
+                    elif reply.get("type") in {"result", "accepted"}:
+                        return reply.get("result", {"action": "accepted"})
+                    else:
+                        raise ProtocolError("unexpected daemon reply")
         finally:
-            stop.set()
             connection.close()
 
     def subscribe(self):
@@ -632,8 +651,21 @@ class LeaseConnection:
         """
         for attempt in range(2):
             try:
-                if self.connection is None:
-                    self.connection = self.client.connect()
+                return self._take()
+            except (EOFError, ConnectionResetError, BrokenPipeError) as exc:
+                if attempt:
+                    raise ClientError(
+                        "daemon lease could not be reestablished"
+                    ) from exc
+        raise AssertionError("unreachable")
+
+    def _take(self):
+        """Ask for the lease; without it, keep no connection."""
+        gave_up = None
+        try:
+            if self.connection is None:
+                self.connection = self.client.connect()
+            with self.client.watching(self.connection) as gave_up:
                 self.connection.send(
                     {
                         "command": "lease",
@@ -644,18 +676,20 @@ class LeaseConnection:
                     }
                 )
                 reply = self.connection.receive()
-                if reply.get("type") != "result":
-                    raise ClientError(
-                        reply.get("message", "lease request refused")
-                    )
-                return reply["result"]
-            except (EOFError, ConnectionResetError, BrokenPipeError) as exc:
-                self.close()
-                if attempt:
-                    raise ClientError(
-                        "daemon lease could not be reestablished"
-                    ) from exc
-        raise AssertionError("unreachable")
+            if reply.get("type") != "result":
+                raise ClientError(
+                    reply.get("message", "lease request refused")
+                )
+            return reply["result"]
+        except BaseException as exc:
+            self.close()
+            if (
+                isinstance(exc, (EOFError, OSError))
+                and gave_up is not None
+                and gave_up.is_set()
+            ):
+                raise self.client.not_started() from None
+            raise
 
     def alive(self):
         """Return whether the socket appears connected to the daemon."""

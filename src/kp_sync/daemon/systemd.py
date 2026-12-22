@@ -119,7 +119,8 @@ class SystemdUser:
 
         Args:
             unit: Valid ``.service`` unit name.
-            command: Executable and arguments; no shell is used.
+            command: Executable and arguments; no shell is used, and
+                the arguments arrive as given.
             environment: Additional string environment values.
 
         Raises:
@@ -167,7 +168,9 @@ class SystemdUser:
             if "\x00" in key or "=" in key:
                 raise ValueError(f"invalid environment variable name: {key!r}")
             argv.extend(("--setenv", f"{key}={value}"))
-        argv.extend(("--", *command))
+        # systemd expands ${NAME} and $$ in a service's arguments.
+        arguments = (arg.replace("$", "$$") for arg in command[1:])
+        argv.extend(("--", command[0], *arguments))
         self._run(argv)
 
     def unit_state(self, unit: str) -> UnitState:
@@ -190,6 +193,24 @@ class SystemdUser:
         active_state = lines[0].strip() if lines else ""
         sub_state = lines[1].strip() if len(lines) > 1 else ""
         return UnitState(unit, active_state == "active", sub_state)
+
+    def main_pid(self, unit: str) -> int | None:
+        """Return the unit's main process ID, or ``None``."""
+        result = self._run(
+            [
+                "systemctl",
+                "--user",
+                "show",
+                "--property=MainPID",
+                "--value",
+                unit,
+            ],
+            check=False,
+        )
+        value = result.stdout.strip()
+        if result.returncode or not value.isdecimal():
+            return None
+        return int(value) or None
 
     def is_active(self, unit: str) -> bool:
         """Return whether ``unit`` is in the active state."""
