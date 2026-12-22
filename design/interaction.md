@@ -179,7 +179,8 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
   daemon takes `DISPLAY` / `WAYLAND_DISPLAY` / `DBUS_SESSION_BUS_ADDRESS`
   from the systemd user manager's environment and from its clients (a
   new desktop login has a new display). A display forwarded by ssh
-  (`HOST:N`) never replaces the one it has.
+  (`HOST:N`) replaces only another forwarded one, whose login may have
+  ended, never the desktop's.
 - **Pending decisions**: a decision that cannot be asked now (no UI, the
   client did not wait, *Later*, dialog timeout, locked screen) is recorded
   in `pending.json` (what is needed, which copies, since when), and all

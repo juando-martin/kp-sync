@@ -173,6 +173,43 @@ class EarlierHubTest(SafetyCase):
             self.assertEqual(result.classifications[identity], "new")
             self.assertEqual(self.copy.read_bytes(), data("current"))
 
+    def unknown_after(self, change, *copies):
+        """Run a history command after the reboot, before a sync."""
+        self.seed(*copies)
+        self.reboot()
+        engine = self.engine()
+        change(engine)
+        identity = engine.hub_identity
+        self.assertNotIn(identity, self.state().copies)
+        # Other machines still see this hub's record.
+        shared = HistoryState.load(self.store.root / "state.json")
+        self.assertIn(identity, shared.copies)
+        self.write("an old file put there by hand", self.hub)
+        result = self.engine().sync()
+        self.assertEqual(result.action, "pending")
+        self.assertEqual(result.classifications[identity], "new")
+        self.assertEqual(self.copy.read_bytes(), data("current"))
+
+    def test_unknown_after_retiring_a_copy(self):
+        other = "hub:0123456789abcdef"
+        self.unknown_after(
+            lambda engine: engine.retire_copy(other, confirm=other), other
+        )
+
+    def test_unknown_after_decommissioning_a_drive(self):
+        self.unknown_after(
+            lambda engine: engine.decommission_drive("drive:S:U")
+        )
+
+    def test_unknown_after_retiring_a_session(self):
+        session = "session:h:01234567"
+        self.unknown_after(
+            lambda engine: engine.retire_session(
+                session, owner_confirmation=True
+            ),
+            session,
+        )
+
     def test_a_persistent_hub_keeps_its_record(self):
         self.seed()
         self.assertEqual(self.engine().sync().action, "unchanged")

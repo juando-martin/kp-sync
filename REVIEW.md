@@ -214,6 +214,14 @@ None open.
   in `endpoints/base.py`. Left as is: a process name containing a comma
   is split by the applications form. This was the last group.
 
+### 2026-12-22 review of `1c1087b..5eb78dc` (`/code-review high`)
+
+The module-review fixes themselves: four findings, all fixed in `Review
+fixes: an earlier hub's record, refused hubs and ssh displays`. Two were
+made by those fixes: a launch went on after a refusal of an unencrypted
+hub, taken for a failed pre-sync, and a display of an ended ssh login
+was kept over a later one. The next review starts after that commit.
+
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 
 The 20 GUI findings (0.13.0 and 0.14.0) were fixed in `GUI: fix the

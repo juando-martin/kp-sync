@@ -465,6 +465,8 @@ Rules:
   record is used. A runtime hub does not outlive the boot, so the shared
   record of one counts only while this machine's own cache has it too:
   a file found in its place after a reboot or a removal is `new`. The
+  commands that save the history without a sync (retiring, enrolling,
+  recording the database) keep such a record out of the cache too. The
   file is also written right after a hub write, so a hub installed just
   before another write failed keeps its base. The record put in the
   other machine's place carries this host and the current time: two

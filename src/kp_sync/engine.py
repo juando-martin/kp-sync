@@ -1003,7 +1003,7 @@ class SyncEngine:
                     publication_error = None
                     if changed:
                         self._prune_unless_unfinished(state)
-                        state.save(self.run_directory / "state.json")
+                        self.save_runtime_history(state)
                         try:
                             baseline.save(state, temporary)
                         except Exception as exc:
@@ -1173,7 +1173,7 @@ class SyncEngine:
                     publication_error = None
                     if changed:
                         self._prune_unless_unfinished(state)
-                        state.save(self.run_directory / "state.json")
+                        self.save_runtime_history(state)
                         try:
                             baseline.save(state, temporary)
                         except Exception as exc:
@@ -1204,7 +1204,6 @@ class SyncEngine:
         ):
             raise SyncError("invalid session identity")
         validate_hub_encryption(self.config)
-        state_path = self.run_directory / "state.json"
         lock_path = self.run_directory / "lock"
         self._ensure_runtime_dirs()
         store = SessionStore(self.run_directory)
@@ -1236,7 +1235,8 @@ class SyncEngine:
                         )
                     changed = state.retire(identity, self.config.host)
                     self._prune_unless_unfinished(state)
-                    state.save(state_path)
+                    self._baseline = baseline
+                    self.save_runtime_history(state)
                     publication_error = None
                     try:
                         baseline.save(state, temporary)
@@ -2657,6 +2657,21 @@ class SyncEngine:
             and self.hub_identity not in self._baseline.cache.copies
         ):
             state.copies.pop(self.hub_identity, None)
+
+    def save_runtime_history(self, state: HistoryState) -> None:
+        """Save the history loaded from the stores, outside a sync.
+
+        An earlier hub's record stays out of the cache, where it would
+        make a file found there later look like that hub's edit; the
+        shared stores keep theirs until this machine syncs.
+        """
+        record = state.copies.get(self.hub_identity)
+        self._forget_earlier_hub(state)
+        try:
+            state.save(self.run_directory / "state.json")
+        finally:
+            if record is not None:
+                state.copies[self.hub_identity] = record
 
     def _use_own_hub_version(self, state: HistoryState) -> None:
         """Never take another machine's record for this machine's hub.

@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 from kp_sync.access_names import ACCESS_LOCK_FILE
 from kp_sync.access_ops import ACCESS_LEASE, AccessOperationError
 from kp_sync.access_ops import create_upload
-from kp_sync.config import load_config
+from kp_sync.config import ConfigError, load_config
 from kp_sync.daemon.server import Controller, adopt_display
 from kp_sync.engine import SyncEngine, SyncResult, session_endpoints
 from kp_sync.lock import file_lock
@@ -142,7 +142,9 @@ class SchedulingTest(ControllerCase):
         controller.apps = Mock()
         controller.apps.activate_existing.return_value = None
         controller.apps.refresh.return_value = []
-        with patch.object(controller, "queue_sync", return_value=failure):
+        with patch.object(
+            controller, "queue_sync", autospec=True, return_value=failure
+        ):
             result = controller.handle({"command": "run", "ui": "none"})
         controller.apps.start.assert_called_once()
         return result
@@ -154,6 +156,12 @@ class SchedulingTest(ControllerCase):
         result = self.launch(done(RuntimeError("synthetic")))
         self.assertEqual(result["action"], "pre-sync failed")
         self.assertIn("synthetic", self.told.call_args.args[0])
+
+    def test_a_refused_hub_is_never_opened(self):
+        self.config.hub.write_bytes(b"on unencrypted storage")
+        with self.assertRaisesRegex(ConfigError, "not encrypted"):
+            self.launch(done(ConfigError("not encrypted")))
+        self.told.assert_not_called()
 
     def test_a_stopping_daemon_launches_nothing(self):
         self.config.hub.write_bytes(b"usable")
@@ -196,6 +204,12 @@ class DisplayTest(unittest.TestCase):
             self.assertEqual(self.adopt(present, forwarded), present)
         self.assertEqual(self.adopt({}, forwarded), forwarded)
 
+    def test_a_later_ssh_login_replaces_an_ended_one(self):
+        later = {"DISPLAY": "localhost:11.0"}
+        self.assertEqual(
+            self.adopt({"DISPLAY": "localhost:10.0"}, later), later
+        )
+
     def test_a_desktop_replaces_any_display(self):
         for display in (":1", "unix:1"):
             self.assertEqual(
@@ -233,7 +247,7 @@ class RelayAccessTest(ControllerCase):
         who = {"identified_user": "alice"}
         # The first write also takes a lease that had expired.
         with patch.object(
-            controller, "queue_sync", return_value=offline
+            controller, "queue_sync", autospec=True, return_value=offline
         ) as sync:
             upload = create_upload(self.config, controller.directory, saved)
             temporary = self.PATH + ".tmp"
@@ -262,14 +276,21 @@ class RelayAccessTest(ControllerCase):
         for operation in ("BEGIN", "END"):
             with (
                 self.subTest(operation),
-                patch.object(controller, "queue_sync", return_value=failed),
+                patch.object(
+                    controller,
+                    "queue_sync",
+                    autospec=True,
+                    return_value=failed,
+                ),
             ):
                 with self.assertRaisesRegex(RuntimeError, "synthetic"):
                     controller.handle(self.request(operation))
                 self.assertNotIn(ACCESS_LEASE, controller.leases.leases)
                 self.assertTrue(database.exists())
         incomplete = done({"action": "committed", "missing": ["cloud:x"]})
-        with patch.object(controller, "queue_sync", return_value=incomplete):
+        with patch.object(
+            controller, "queue_sync", autospec=True, return_value=incomplete
+        ):
             with self.assertRaisesRegex(AccessOperationError, "pre-sync"):
                 controller.handle(self.request("BEGIN"))
         self.assertNotIn(ACCESS_LEASE, controller.leases.leases)
@@ -427,7 +448,9 @@ class SessionCopyTest(ControllerCase):
         with patch("kp_sync.sessions.session.error") as reported:
             self.assertFalse(finish_session(manager, rec, lambda: unread))
         self.assertIn(r"'pass.kdbx\n.tmp'", reported.call_args.args[0])
-        with patch.object(controller, "queue_sync", return_value=done(unread)):
+        with patch.object(
+            controller, "queue_sync", autospec=True, return_value=done(unread)
+        ):
             controller._close_dead_session(rec)
         self.assertTrue(left.exists())
         left.unlink()

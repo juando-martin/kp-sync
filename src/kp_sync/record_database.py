@@ -72,7 +72,7 @@ def record_database(engine: SyncEngine) -> dict[str, object]:
             try:
                 if opened is None:
                     return _compare(engine, temporary)
-                return _write(engine, state_path, temporary, copy, *opened)
+                return _write(engine, temporary, copy, *opened)
             finally:
                 engine._credentials_hook("end_run")
 
@@ -104,7 +104,6 @@ def _compare(engine: SyncEngine, temporary: Path) -> dict[str, object]:
 
 def _write(
     engine: SyncEngine,
-    state_path: Path,
     temporary: Path,
     copy: Path,
     sha: str,
@@ -132,7 +131,7 @@ def _write(
     _refuse_unrelated(baseline, state, sha)
     if recorded is None:
         state.database = database_record(root_uuid, engine.config.host)
-    state.save(state_path)
+    engine.save_runtime_history(state)
     problem = None
     try:
         baseline.save(state, temporary, sources={sha: copy})

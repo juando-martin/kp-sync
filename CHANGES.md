@@ -86,7 +86,7 @@ hold the details; design decisions live in the `design/` chapters.
   the synchronization before it fails, as it does when the cloud is out
   of reach.
 - A command run over `ssh -X` no longer moves the daemon's windows to
-  that login's display.
+  that login's display when the daemon has the desktop's.
 - `sync --dry-run` no longer delays the synchronization of a save made
   just before it, and `eject` says why a drive cannot be unmounted.
 - A database file found in the hub's place after a restart of the

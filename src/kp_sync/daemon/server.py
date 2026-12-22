@@ -44,6 +44,7 @@ from kp_sync.access_ops import (
     mark_transit,
     validate_operation,
 )
+from kp_sync.config import ConfigError
 from kp_sync.credentials import CredentialProvider
 from kp_sync.daemon.leases import LeaseStore
 from kp_sync.daemon.protocol import (
@@ -108,15 +109,18 @@ def file_hash(path):
 def adopt_display(environment):
     """Take a client's display variables into the daemon's environment.
 
-    A display forwarded by ssh (``HOST:N``) goes with its login, so it
-    never replaces the one the daemon has.
+    A display forwarded by ssh (``HOST:N``) goes with its login: it
+    never replaces the desktop's, only another forwarded one.
     """
-    host = environment.get("DISPLAY", "").rpartition(":")[0]
-    if (
-        host not in {"", "unix"}
-        and "WAYLAND_DISPLAY" not in environment
-        and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-    ):
+
+    def forwarded(variables):
+        host = variables.get("DISPLAY", "").rpartition(":")[0]
+        return host not in {"", "unix"} and not variables.get(
+            "WAYLAND_DISPLAY"
+        )
+
+    present = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    if forwarded(environment) and present and not forwarded(os.environ):
         return
     os.environ.update(environment)
 
@@ -1737,6 +1741,8 @@ class Controller:
                 outcome = future.result()
         except concurrent.futures.CancelledError:
             raise  # the daemon is stopping
+        except ConfigError:
+            raise  # a refusal, such as a hub on unencrypted storage
         except Exception as exc:
             if not self.config.hub.is_file():
                 raise
