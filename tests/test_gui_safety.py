@@ -21,6 +21,7 @@ from kp_sync import desktop_entries as entries
 from kp_sync.gui import commands, relay_setup, session_setup, settings
 from kp_sync.gui.protocol import RequestError, parse_request
 from kp_sync.retire_copy import retire
+from tests.test_config_edit import HAVE_TOMLKIT
 from tests.test_desktop_entries import PROFILE
 from tests.test_desktop_entries import Base as EntriesBase
 from tests.test_gui import HAVE_QT, QtCase
@@ -132,6 +133,7 @@ class ProfileEditTest(EntriesBase):
         self.addCleanup(patcher.stop)
         self.path = self.home / ".config" / "kp-sync" / "test.toml"
 
+    @unittest.skipUnless(HAVE_TOMLKIT, "tomlkit is not installed")
     def test_an_endpoint_at_the_profiles_own_hub_is_refused(self):
         before = self.path.read_text()
         record = {
@@ -143,6 +145,7 @@ class ProfileEditTest(EntriesBase):
             settings.save_record(self.config(), "endpoints", None, "", record)
         self.assertEqual(self.path.read_text(), before)
 
+    @unittest.skipUnless(HAVE_TOMLKIT, "tomlkit is not installed")
     def test_every_form_names_the_profile(self):
         relay = {"host": "h", "allowed_hosts": ["*"]}
         session = session_setup.NamedSession(name="s", target="host")
@@ -156,6 +159,7 @@ class ProfileEditTest(EntriesBase):
             with self.subTest(name):
                 self.assertEqual(edit(self.config()).profile, "test")
 
+    @unittest.skipUnless(HAVE_TOMLKIT, "tomlkit is not installed")
     def test_an_endpoint_joins_an_inline_list(self):
         self.write('endpoints = [{name="x", type="file", path="/m/x.kdbx"}]\n')
         record = {"name": "y", "type": "file", "path": "/m/y.kdbx"}
