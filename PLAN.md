@@ -7,13 +7,13 @@ Keep only current status, unfinished work and lessons with continuing value.
 
 ## Current status
 
-Release `v0.15.0` (2026-12-15) is current, on PyPI; the laptops
+Release `v0.16.0` (2026-12-22) is current, on PyPI; the laptops
 (`alpha`, the main one, and `beta`) update with `kp-sync upgrade`.
 0.13.0 completed the Qt window (PLAN 23); 0.14.0 replaced kp-access
-with the relay (PLAN 25); 0.15.0 released items 37-43. On `main`,
-unreleased: the fixes of the module reviews (every module, 2026-12-22;
-REVIEW.md) and rescue copies written only after confirmation
-(Lifecycle, "Unsynced hub"). Phases 0-6, 8 and 9 of "Implementation phases" in
+with the relay (PLAN 25); 0.15.0 released items 37-43; 0.16.0 the fixes
+of the module reviews (every module, REVIEW.md) and rescue copies
+written only after confirmation (Lifecycle, "Unsynced hub"). Phases
+0-6, 8 and 9 of "Implementation phases" in
 `design/development.md` are implemented, with the later post-release
 work: maintenance commands (`cleanup`, `repair-history`, `service`),
 cold offline pendrive startup, session record retirement, readable
