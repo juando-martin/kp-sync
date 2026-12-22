@@ -144,6 +144,9 @@ def self_test(
                 str(port),
                 "-i",
                 str(manager.store.key_path(session_id)),
+                # A shared connection would not use the diagnostic key.
+                "-o",
+                "ControlPath=none",
                 "-o",
                 "BatchMode=yes",
                 "-o",

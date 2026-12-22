@@ -12,6 +12,9 @@ from kp_sync.config import load_config
 from kp_sync.drives import (
     DriveEndpoint,
     DriveError,
+    DriveInspectionError,
+    DriveNotMounted,
+    detach_drive,
     identify_drive,
     list_drives,
     register_drive,
@@ -274,6 +277,66 @@ class DriveTest(unittest.TestCase):
 
             self.assertEqual(drives, [])
             self.assertEqual(list((run_dir / "drives").glob("*.json")), [])
+
+    def two_drives(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        mounts = []
+        for name, identity in (("a", "A:1"), ("b", "B:2")):
+            mounts.append(root / name)
+            mounts[-1].mkdir()
+            register_drive(root / "runtime", mounts[-1], identity)
+        return root / "runtime", *mounts
+
+    def test_a_drive_detached_while_listing_is_left_out(self):
+        run_dir, first, second = self.two_drives()
+
+        def resolver(mount):
+            detach_drive(run_dir, "B:2")
+            return "A:1"
+
+        found = list_drives(run_dir, identity_resolver=resolver)
+        self.assertEqual([drive.identity for drive in found], ["A:1"])
+
+        def gone(mount):
+            detach_drive(run_dir, "A:1")
+            raise DriveNotMounted("unplugged")
+
+        self.assertEqual(list_drives(run_dir, identity_resolver=gone), [])
+
+    def test_a_drive_attached_again_while_listing_stays_registered(self):
+        run_dir, first, second = self.two_drives()
+        detach_drive(run_dir, "B:2")
+
+        def resolver(mount):
+            register_drive(run_dir, second, "A:1")
+            raise DriveNotMounted("unplugged")
+
+        self.assertEqual(list_drives(run_dir, identity_resolver=resolver), [])
+        found = list_drives(run_dir, identity_resolver=lambda mount: "A:1")
+        self.assertEqual([drive.mountpoint for drive in found], [second])
+
+    def test_a_drive_without_a_usable_identity_replaces_the_recorded(self):
+        run_dir, _, _ = self.two_drives()
+
+        def odd(mount):
+            raise DriveError("filesystem UUID is not letters")
+
+        def unreadable(mount):
+            raise DriveInspectionError("lsblk failed")
+
+        with self.assertRaises(DriveInspectionError):
+            list_drives(run_dir, identity_resolver=unreadable)
+        self.assertEqual(len(list((run_dir / "drives").iterdir())), 2)
+        self.assertEqual(list_drives(run_dir, identity_resolver=odd), [])
+        self.assertEqual(list((run_dir / "drives").iterdir()), [])
+
+    def test_a_hanging_lsblk_is_given_up(self):
+        def runner(argv, *, timeout=None, **kwargs):
+            self.assertIsNotNone(timeout)
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        with self.assertRaises(DriveInspectionError):
+            identify_drive("/", runner=runner)
 
     def test_drive_endpoint_rechecks_device_identity_before_access(self):
         with tempfile.TemporaryDirectory() as temp_dir:

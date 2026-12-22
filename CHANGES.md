@@ -15,6 +15,16 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- Unplugging a drive, or the end of an ssh session, at the moment a
+  synchronization or `status` starts no longer makes it fail, and a drive
+  plugged in again at that moment stays registered.
+- One damaged session record no longer makes `status` fail.
+- A drive that stops answering cannot block the daemon for ever while it
+  looks for drives.
+- A session whose owner was killed is cleaned up also while its parent
+  process has not noticed.
+- The window's **Test lookup** says so when the local database is damaged
+  instead of failing.
 - After you close an application that kp-sync started, its final sync
   starts within seconds. It could wait for the next poll (15 minutes by
   default, never with polling off).

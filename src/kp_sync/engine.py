@@ -5847,7 +5847,12 @@ def _status_details(
 
     sessions: dict[str, dict[str, object]] = {}
     session_store = SessionStore(run_directory)
-    records = session_store.records()
+    # One unreadable record must not hide the status of every copy.
+    records = session_store.records(
+        on_error=lambda session_id, exc: error(
+            f"ignoring session {session_id}: {exc}"
+        )
+    )
     by_identity = {record.identity: record for record in records}
     for identity, details in copies.items():
         if identity.startswith("session:"):

@@ -164,6 +164,7 @@ def identify_drive(
             capture_output=True,
             text=True,
             check=True,
+            timeout=10,
         )
         data = json.loads(result.stdout)
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
@@ -225,7 +226,14 @@ def list_drives(
 ) -> list[Drive]:
     """Read attached-drive records and optionally remove stale ones.
 
-    The resolver rejects a different drive at a recorded path.
+    The resolver rejects a different drive at a recorded path. Drives
+    attached or detached by another thread or process meanwhile are no
+    error: a record that goes is left out, and only a record still as
+    it was read is removed as stale.
+
+    Raises:
+        DriveError: If a record is invalid, or the system cannot say
+            what is mounted (:class:`DriveInspectionError`).
     """
     directory = Path(run_directory) / "drives"
     if not os.path.lexists(directory):
@@ -235,41 +243,47 @@ def list_drives(
     removed = False
     for path in sorted(directory.glob("*.json")):
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            payload = json.loads(text)
             drive = Drive(
                 identity=_validate_identity(payload["identity"]),
                 mountpoint=Path(payload["mountpoint"]),
                 attached_at=payload["attached_at"],
             )
-        except (
-            OSError,
-            KeyError,
-            TypeError,
-            json.JSONDecodeError,
-            DriveError,
-        ) as exc:
+        except FileNotFoundError:
+            continue
+        except (OSError, KeyError, TypeError, ValueError) as exc:
             raise DriveError(f"invalid drive record {path}: {exc}") from exc
-        if not drive.mountpoint.is_dir():
-            if remove_stale:
-                path.unlink()
-                removed = True
-            continue
-        try:
-            actual_identity = identity_resolver(drive.mountpoint)
-        except DriveNotMounted:
-            if remove_stale:
-                path.unlink()
-                removed = True
-            continue
-        if actual_identity != drive.identity:
-            if remove_stale:
-                path.unlink()
-                removed = True
-            continue
-        drives.append(drive)
+        if _still_mounted(drive, identity_resolver):
+            drives.append(drive)
+        elif remove_stale:
+            removed |= _remove_record(path, text)
     if removed:
         _fsync_directory(directory)
     return drives
+
+
+def _still_mounted(drive: Drive, identity_resolver) -> bool:
+    if not os.path.isdir(drive.mountpoint):
+        return False
+    try:
+        return identity_resolver(drive.mountpoint) == drive.identity
+    except DriveInspectionError:
+        raise
+    except DriveError:
+        # Nothing mounted there, or a drive kp-sync cannot identify.
+        return False
+
+
+def _remove_record(path: Path, text: str) -> bool:
+    """Remove a stale record unless it was written again meanwhile."""
+    try:
+        if path.read_text(encoding="utf-8") != text:
+            return False
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def detach_drive(

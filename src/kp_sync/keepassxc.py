@@ -107,26 +107,33 @@ def test_lookup(config: Config, *, retrieve_password=None) -> dict:
             "opens_database": None,
             "message": "A matching entry was found; the local hub is absent.",
         }
-    from pykeepass import PyKeePass
-    from pykeepass.exceptions import CredentialsError
+    from kp_sync.verify import (
+        VerificationCredentialError,
+        VerificationError,
+        _open_database,
+    )
 
+    key_file = config.key_file
+    if key_file is not None and not key_file.is_file():
+        key_file = None
     try:
-        PyKeePass(
-            str(hub),
-            password,
-            keyfile=(
-                str(config.key_file)
-                if config.key_file is not None and config.key_file.is_file()
-                else None
-            ),
-        )
-    except (CredentialsError, OSError, ValueError):
+        _open_database(hub, password, key_file)
+    except (VerificationCredentialError, OSError):
         return {
             "matched": True,
             "opens_database": False,
             "message": (
                 "A matching entry was found, but it does not open the "
                 "local hub with the configured key file."
+            ),
+        }
+    except VerificationError:
+        return {
+            "matched": True,
+            "opens_database": False,
+            "message": (
+                "A matching entry was found, but the local hub is damaged: "
+                "it cannot be read as a KeePass database."
             ),
         }
     return {
@@ -139,7 +146,7 @@ def test_lookup(config: Config, *, retrieve_password=None) -> dict:
 def association_directory(config: Config) -> Path:
     """Return the machine/profile-specific pairing directory."""
     root = Path(
-        os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))
+        os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
     )
     if not root.is_absolute():
         raise ConnectorError("XDG_STATE_HOME must be absolute")

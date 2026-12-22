@@ -104,6 +104,9 @@ rules live in the chapters indexed by DESIGN; current work is in PLAN.
   while someone has subscribed, KeePassXC reads its file every 30
   seconds, and `busctl` does not print the D-Bus error name. The fakes
   had confirmed all three assumptions.
+- A directory of records that other processes edit is read while it
+  changes: a record that goes between listing and reading is no error,
+  and a stale one is removed only if it is still what was read.
 - Mutation-test affected safety checks. Keep deployment authorization
   distinct from code/test completion.
 
@@ -166,6 +169,10 @@ nothing further there. Not yet reviewed in detail: the rest of
   `protocol.py`, `systemd.py`, `triggers.py`, `leases.py`, `inhibit.py`.
   Findings fixed in `Review fixes: following applications, leases and
   the daemon's helpers`; nothing found in `protocol.py` or `leases.py`.
+- 2026-12-22, at `6233937`: `sessions/records.py`,
+  `sessions/diagnostic.py`, `keepassxc.py`, `keepassxc_client.py`,
+  `drives.py`. Findings fixed in `Review fixes: drive and session
+  records, Test lookup`; nothing found in `keepassxc_client.py`.
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

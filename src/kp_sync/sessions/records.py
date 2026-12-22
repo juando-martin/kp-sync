@@ -39,7 +39,8 @@ def process_start(pid: int) -> int | None:
         pid: Process ID to inspect under ``/proc``.
 
     Returns:
-        Start-time ticks, or ``None`` if the process cannot be read.
+        Start-time ticks, or ``None`` if the process cannot be read
+        or has exited (a zombie its parent has not reaped).
     """
     try:
         text = Path(f"/proc/{pid}/stat").read_text(
@@ -48,7 +49,8 @@ def process_start(pid: int) -> int | None:
     except OSError:
         return None
     try:
-        return int(text.rsplit(")", 1)[1].split()[19])
+        fields = text.rsplit(")", 1)[1].split()
+        return None if fields[0] in {"Z", "X"} else int(fields[19])
     except (IndexError, ValueError):
         return None
 
@@ -246,6 +248,8 @@ class SessionStore:
     def records(self, *, on_error=None) -> list[SessionRecord]:
         """Load all records, optionally reporting invalid entries.
 
+        A session that ends while they are read is left out.
+
         Args:
             on_error: Optional callback receiving ID and exception.
 
@@ -260,6 +264,8 @@ class SessionStore:
             try:
                 found.append(self.load(session_id))
             except SessionError as exc:
+                if not os.path.lexists(self.record_path(session_id)):
+                    continue
                 if on_error is None:
                     raise
                 on_error(session_id, exc)
@@ -401,6 +407,8 @@ class SessionStore:
                     raise SessionError(
                         f"invalid retirement progress: {path.name}"
                     )
+            except FileNotFoundError:
+                continue  # that cleanup has just finished
             except (
                 OSError,
                 UnicodeError,

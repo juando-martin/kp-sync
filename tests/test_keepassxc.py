@@ -136,6 +136,40 @@ class RetrieveTest(Base):
         self.assertIsNone(result["opens_database"])
         self.assertNotIn("test-secret", repr(result))
 
+    def test_lookup_reports_a_damaged_hub(self):
+        from tests.fixtures import create_database
+
+        self.config.hub.parent.mkdir(parents=True, exist_ok=True)
+        create_database(
+            str(self.config.hub), password="test-secret", keyfile=None
+        ).save()
+        config = replace(self.config, key_file=None)
+        good = self.config.hub.read_bytes()
+        for content in (
+            b"hello",
+            good[:300],
+            good[:-40] + bytes([good[-40] ^ 1]) + good[-39:],
+        ):
+            with self.subTest(size=len(content)):
+                self.config.hub.write_bytes(content)
+                result = test_lookup(
+                    config,
+                    retrieve_password=lambda config, warn: "test-secret",
+                )
+                self.assertTrue(result["matched"])
+                self.assertFalse(result["opens_database"])
+                self.assertIn("damaged", result["message"])
+
+    def test_an_empty_state_home_counts_as_unset(self):
+        with patch.dict(
+            os.environ, {"XDG_STATE_HOME": "", "HOME": str(self.root)}
+        ):
+            self.assertTrue(
+                association_directory(self.config).is_relative_to(
+                    self.root / ".local/state/kp-sync"
+                )
+            )
+
     def test_lookup_does_not_validate_an_unusable_password(self):
         from tests.fixtures import create_database
 

@@ -30,6 +30,7 @@ from kp_sync.sessions.records import (
     SessionError,
     SessionRecord,
     SessionStore,
+    process_alive,
     process_start,
 )
 from kp_sync.sessions.session import (
@@ -399,6 +400,55 @@ class EndSessionTest(unittest.TestCase):
         self.assertEqual(self.manager.authkeys.removed, [])
 
 
+class SessionStoreRaceTest(unittest.TestCase):
+    def setUp(self):
+        self.store = SessionStore(
+            self.enterContext(tempfile.TemporaryDirectory())
+        )
+
+    def test_a_session_ending_while_listing_is_left_out(self):
+        self.store.save(record("aaaaaaaa"))
+        self.store.save(record("bbbbbbbb"))
+        load = self.store.load
+
+        def ending(session_id):
+            if session_id == "bbbbbbbb":
+                self.store.remove_files(session_id)
+            return load(session_id)
+
+        with patch.object(self.store, "load", ending):
+            found = self.store.records()
+        self.assertEqual([item.id for item in found], ["aaaaaaaa"])
+        self.store.record_path("cccccccc").write_text("{}")
+        with self.assertRaises(SessionError):
+            self.store.records()
+
+    def test_retirement_progress_finished_while_listing_is_left_out(self):
+        paths = [
+            self.store.prepare_retirement(f"session:remote:{name}", name)
+            for name in ("aaaaaaaa", "bbbbbbbb")
+        ]
+        last = max(paths)
+        opened = os.open
+
+        def finishing(path, *args, **kwargs):
+            if path == last:
+                last.unlink(missing_ok=True)
+            return opened(path, *args, **kwargs)
+
+        with patch("kp_sync.sessions.records.os.open", finishing):
+            self.assertEqual(len(self.store.pending_retirements()), 1)
+
+    def test_an_exited_owner_its_parent_has_not_reaped_is_dead(self):
+        process = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(process.wait)
+        start = process_start(process.pid)
+        self.assertTrue(process_alive(process.pid, start))
+        process.kill()
+        os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        self.assertFalse(process_alive(process.pid, start))
+
+
 class RetirementProgressTest(unittest.TestCase):
     def test_progress_owner_must_match_retired_session_identity(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -761,6 +811,8 @@ class SessionSelfTest(unittest.TestCase):
 
     def test_round_trip_is_confined_bounded_and_cleans_only_its_key(self):
         self.run_test()
+        sftp = next(argv for argv in self.calls if argv[0] == "sftp")
+        self.assertIn("ControlPath=none", sftp)
         self.assert_clean()
         self.assertEqual(
             [argv[0] for argv in self.calls], ["ssh-keygen", "sftp"]

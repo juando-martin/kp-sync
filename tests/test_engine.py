@@ -280,6 +280,15 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.copy_a.read_bytes(), new)
         self.assertEqual(self.hub_path.read_bytes(), new)
 
+    def test_status_survives_an_unreadable_session_record(self):
+        sessions = self.run_dir / "sessions"
+        sessions.mkdir(mode=0o700, parents=True)
+        (sessions / "aabbccdd.json").write_text("{}")
+        with patch("kp_sync.engine.error") as reported:
+            result = self.engine.status()
+        self.assertEqual(result.sessions, {})
+        self.assertIn("aabbccdd", reported.call_args.args[0])
+
     def test_retirement_requires_cleanup_evidence_and_commits_locally(self):
         from kp_sync.sessions.records import SessionStore
 

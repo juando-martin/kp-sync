@@ -554,7 +554,9 @@ that host too.
    waiting up to `lock_timeout`. Nothing waits for the user while holding
    the sync slot (see "User interaction").
    Collect endpoints: the enabled configured ones, the attached drives in
-   `drives/` (entries whose mount point is gone are removed), and live
+   `drives/` (entries whose mount point is gone are removed, unless
+   written again meanwhile; one detached during the listing is left
+   out), and live
    discovered sessions. A session whose owner process is gone (crashed
    client) is still synced once as a source, then closed as in "Remote
    hosts" (its ssh stopped, its `authorized_keys` line and files removed),
