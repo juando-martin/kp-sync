@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import io
 import json
+import os
 import sys
 import threading
 from collections.abc import Sequence
@@ -20,7 +21,6 @@ from kp_sync.engine import SyncEngine, SyncError, endpoints_from_config
 from kp_sync.host_identity import copy_label
 from kp_sync.log import error, info
 from kp_sync.paths import ensure_run_dir
-from kp_sync.pending import PendingError
 from kp_sync.state import HistoryState, StateError
 from kp_sync.ui.factory import create_ui
 
@@ -778,6 +778,13 @@ def _submit_nested(argv: Sequence[str]) -> int:
 #: EX_CONFIG); its unit does not restart it for that.
 EXIT_CONFIG = 78
 
+#: The exit status of an interrupted command (128 + SIGINT).
+EXIT_INTERRUPTED = 130
+
+#: What an operation raises when it cannot be done: every error class
+#: of kp-sync that reaches the command line derives from one of these.
+_OPERATIONAL_ERRORS = (OSError, RuntimeError, ValueError)
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments and execute the selected command.
@@ -802,13 +809,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     _configure_logging(args)
     try:
         return _dispatch(parser, args)
+    except KeyboardInterrupt:
+        error("interrupted")
+        return EXIT_INTERRUPTED
     finally:
         log.restore_settings(previous)
 
 
 def _dispatch(parser: argparse.ArgumentParser, args) -> int:
     if args.command == "setup":
-        from kp_sync.setup_host import SetupError, setup
+        from kp_sync.setup_host import setup
 
         if args.profile or args.config:
             error("setup takes the profile as HOST, not --profile/--config")
@@ -831,7 +841,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 yes=args.yes,
                 interactive=sys.stdin.isatty() and sys.stdout.isatty(),
             )
-        except (SetupError, OSError) as exc:
+        except _OPERATIONAL_ERRORS as exc:
             error(str(exc))
             return 1
     if args.command == "completion":
@@ -896,8 +906,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             error(str(exc))
             return 1
     if args.command == "drive-setup":
-        from kp_sync.drive_setup import DriveSetupError, preview, setup
-        from kp_sync.drives import DriveError
+        from kp_sync.drive_setup import preview, setup
 
         if args.json and not args.dry_run:
             error("--json requires --dry-run")
@@ -934,14 +943,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 dry_run=args.dry_run,
                 enrol=enrol,
             )
-        except (
-            ConfigError,
-            DriveSetupError,
-            DriveError,
-            OSError,
-            StateError,
-            SyncError,
-        ) as exc:
+        except _OPERATIONAL_ERRORS as exc:
             error(str(exc))
             return 1
     if args.command == "retire-copy":
@@ -1077,8 +1079,12 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 value = getattr(args, name, None)
                 if value is not None:
                     fields[name] = value
+            if "mountpoint" in fields:
+                fields["mountpoint"] = _absolute(fields["mountpoint"])
             if args.command == "restore":
                 source_kind, source_value = _restore_source(args)
+                if source_kind == "file":
+                    source_value = _absolute(source_value)
                 fields.update(
                     source_kind=source_kind,
                     source_value=source_value,
@@ -1272,7 +1278,6 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             return 1
     if args.command == "end-session":
         from kp_sync.log import info
-        from kp_sync.sessions.records import SessionError
         from kp_sync.sessions.session import end_session
 
         try:
@@ -1285,7 +1290,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 )
             )
             return 0
-        except (ConfigError, SessionError, OSError) as exc:
+        except _OPERATIONAL_ERRORS as exc:
             error(str(exc))
             return 1
     if args.command == "retire-session":
@@ -1419,15 +1424,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 if args.command == "status" and not args.json
                 else ()
             )
-        except (
-            ConfigError,
-            OSError,
-            StateError,
-            PendingError,
-            SyncError,
-            TimeoutError,
-            RuntimeError,
-        ) as exc:
+        except _OPERATIONAL_ERRORS as exc:
             error(str(exc))
             return 1
         if args.command == "status" and args.json:
@@ -1507,7 +1504,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         try:
             config = load_config(args.config, profile=args.profile)
             run_directory = ensure_run_dir(config.profile)
-        except (ConfigError, OSError) as exc:
+        except _OPERATIONAL_ERRORS as exc:
             error(str(exc))
             return 1
         if importlib.util.find_spec("PySide6") is None:
@@ -1523,7 +1520,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         try:
             config = load_config(args.config, profile=args.profile)
             forgotten = CredentialProvider(config).forget_all()
-        except (ConfigError, RuntimeError) as exc:
+        except _OPERATIONAL_ERRORS as exc:
             error(str(exc))
             return 1
         print(
@@ -1682,6 +1679,11 @@ def _print_status(result, *, long=False, versions=()):
         print(f"Decision {key}: {decision['reason']}")
     for name, lease in result.get("leases", {}).items():
         print(f"lease {name}: {lease['kind']}")
+
+
+def _absolute(path: str) -> str:
+    """``path`` for the daemon, which runs in another directory."""
+    return os.path.abspath(os.path.expanduser(path))
 
 
 def _restore_source(args):

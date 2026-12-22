@@ -2,10 +2,11 @@
 # Copyright (C) 2026 Juan Domingo Martín
 """Render retained baseline versions and runtime backups for the CLI."""
 
+import hashlib
+import io
 import os
 import stat
 import tempfile
-from datetime import datetime
 from pathlib import Path
 
 from pykeepass import PyKeePass
@@ -59,20 +60,21 @@ def history_text(
         parents = ", ".join(version["parents"]) or "(root)"
         lines.append(
             f"  {version['sha']}  {version['time']}  {version['host']}  "
-            f"parents: {parents}  entries: {_count(version['entries'])}"
+            f"parents: {parents}  entries: {_count(version)}"
         )
     lines.append("Backups from this boot:")
     if not data["backups"]:
         lines.append("  (none)")
     for backup in data["backups"]:
-        lines.append(
-            f"  {backup['name']}  entries: {_count(backup['entries'])}"
-        )
+        lines.append(f"  {backup['name']}  entries: {_count(backup)}")
     return "\n".join(lines) + "\n"
 
 
-def _count(entries: int | None) -> str:
-    return "unavailable" if entries is None else str(entries)
+def _count(item: dict) -> str:
+    if item["entries"] is not None:
+        return str(item["entries"])
+    problem = item["problem"]
+    return f"unavailable ({problem})" if problem else "unavailable"
 
 
 def history_data(
@@ -85,15 +87,19 @@ def history_data(
 
     Baseline stores may be contacted to load history. ``entries`` is
     the entry count when a cached password opens the base, else
-    ``None``; no prompt is shown. Nothing secret is returned: hashes,
-    times, hosts, file names and counts.
+    ``None``; no prompt is shown. A damaged base or backup is listed
+    with its ``problem`` (else ``None``), so it does not hide the
+    others. Nothing secret is returned: hashes, times, hosts, file
+    names and counts.
 
     Returns:
         ``database`` (``root_uuid``, ``recorded_at``, ``host``; ``None``
         when not recorded), ``foreign`` (``store``, ``root_uuid``),
         ``versions`` (newest first: ``sha``, ``time``, ``host``,
-        ``generation``, ``parents``, ``entries``) and ``backups``
-        (newest first: ``name``, ``sha256``, ``entries``).
+        ``generation``, ``parents``, ``entries``, ``problem``) and
+        ``backups`` (newest first: ``name``, ``sha256``, ``None`` when
+        the file is not private and so not read, ``entries``,
+        ``problem``).
     """
     runtime = (
         Path(run_directory)
@@ -150,6 +156,9 @@ def history_data(
         reverse=True,
     ):
         base = runtime / "bases" / f"{version.sha}.kdbx"
+        _, entries, problem = _inspect(
+            base, password, key_file, expected_sha=version.sha
+        )
         versions.append(
             {
                 "sha": version.sha,
@@ -157,7 +166,8 @@ def history_data(
                 "host": version.host,
                 "generation": version.generation,
                 "parents": list(version.parents),
-                "entries": _entry_count(base, version.sha, password, key_file),
+                "entries": entries,
+                "problem": problem,
             }
         )
 
@@ -175,29 +185,16 @@ def history_data(
         for backup in sorted(
             backup_dir.glob("*.kdbx"), key=lambda item: item.name, reverse=True
         ):
-            metadata = backup.lstat()
-            if (
-                not stat.S_ISREG(metadata.st_mode)
-                or metadata.st_uid != os.getuid()
-                or stat.S_IMODE(metadata.st_mode) & 0o077
-            ):
-                raise RuntimeError(
-                    f"backup is not a private regular user-owned file: "
-                    f"{backup.name}"
-                )
             try:
-                digest = inspect_kdbx(backup).sha256
-            except (OSError, KdbxError) as exc:
-                raise RuntimeError(
-                    f"invalid backup {backup.name}: {exc}"
-                ) from exc
+                digest, entries, problem = _inspect(backup, password, key_file)
+            except FileNotFoundError:
+                continue  # pruned by a synchronization meanwhile
             backups.append(
                 {
                     "name": backup.name,
                     "sha256": digest,
-                    "entries": _entry_count(
-                        backup, digest, password, key_file
-                    ),
+                    "entries": entries,
+                    "problem": problem,
                 }
             )
     return {
@@ -385,38 +382,62 @@ def _store_summary(location, stored, *, compared: bool, recorded: bool) -> str:
     )
 
 
-def _entry_count(
+def _inspect(
     path: Path,
-    expected_sha: str,
     password: str | None,
     key_file: Path | None,
-) -> int | None:
-    if not os.path.lexists(path):
-        return None
-    metadata = path.lstat()
+    *,
+    expected_sha: str | None = None,
+) -> tuple[str | None, int | None, str | None]:
+    """Return a retained file's hash, entry count and problem.
+
+    The count needs the password, and a file that is not private is not
+    read. A base (``expected_sha``) that is not cached is no problem,
+    and it is read only to count its entries.
+
+    Raises:
+        FileNotFoundError: If a backup is gone.
+    """
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        if expected_sha is None:
+            raise
+        return None, None, None
     if (
         not stat.S_ISREG(metadata.st_mode)
         or metadata.st_uid != os.getuid()
         or stat.S_IMODE(metadata.st_mode) & 0o077
     ):
-        raise RuntimeError(
-            f"history file is not private and regular: {path.name}"
-        )
-    if password is None:
-        return None
+        return None, None, "not a private regular file of this user"
+    if expected_sha is not None and password is None:
+        return None, None, None
     try:
-        info = inspect_kdbx(path)
-        if info.sha256 != expected_sha:
-            raise RuntimeError(f"history base has the wrong hash: {path.name}")
+        content = path.read_bytes()
+    except FileNotFoundError:
+        if expected_sha is None:
+            raise
+        return None, None, None
+    except OSError as exc:
+        return None, None, f"cannot be read: {exc.strerror}"
+    digest = hashlib.sha256(content).hexdigest()
+    if expected_sha is not None and digest != expected_sha:
+        return digest, None, "wrong hash: the file is damaged"
+    try:
+        inspect_kdbx(path)
+    except (OSError, KdbxError) as exc:
+        return digest, None, str(exc)
+    if password is None:
+        return digest, None, None
+    try:
         database = PyKeePass(
-            str(path),
+            io.BytesIO(content),
             password,
             keyfile=str(key_file) if key_file is not None else None,
         )
+        return digest, len(database.entries), None
     except CredentialsError:
-        return None
-    except (OSError, KdbxError) as exc:
-        raise RuntimeError(
-            f"cannot inspect history file {path.name}: {exc}"
-        ) from exc
-    return len(database.entries)
+        return digest, None, None
+    except Exception as exc:
+        # pykeepass and construct raise many types for damaged content.
+        return digest, None, f"cannot be opened: {type(exc).__name__}"

@@ -19,6 +19,16 @@ hold the details; design decisions live in the `design/` chapters.
   synchronization or `status` starts no longer makes it fail, and a drive
   plugged in again at that moment stays registered.
 - One damaged session record no longer makes `status` fail.
+- `kp-sync restore --file` and the drive commands (`attach`, `up`,
+  `detach`, `down`, `eject`) accept a relative path: the daemon looked
+  for it in its own directory. A relative `--config` file is written as
+  an absolute path into units and udevmon's actions.
+- One damaged backup or cached base no longer makes `kp-sync history`
+  and the window's History page fail: `history` lists it with its
+  problem (`problem` in `history --json`).
+- `status` with a daemon of another version, `sync --no-daemon` on a
+  damaged database, `gui` and `end-session` without `XDG_RUNTIME_DIR`,
+  and Ctrl-C (exit status 130) print a message, not a traceback.
 - A drive that stops answering cannot block the daemon for ever while it
   looks for drives.
 - A session whose owner was killed is cleaned up also while its parent

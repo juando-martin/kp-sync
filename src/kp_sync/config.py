@@ -502,7 +502,8 @@ def load_config(
                 f"profile configuration does not exist: {source}"
             )
     elif config_path is not None:
-        source = Path(config_path).expanduser()
+        # Absolute: units and udevmon actions run elsewhere.
+        source = Path(config_path).expanduser().absolute()
         if not source.is_file():
             raise ConfigError(f"configuration file does not exist: {source}")
     else:

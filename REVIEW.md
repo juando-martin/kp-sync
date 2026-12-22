@@ -173,6 +173,10 @@ nothing further there. Not yet reviewed in detail: the rest of
   `sessions/diagnostic.py`, `keepassxc.py`, `keepassxc_client.py`,
   `drives.py`. Findings fixed in `Review fixes: drive and session
   records, Test lookup`; nothing found in `keepassxc_client.py`.
+- 2026-12-22, at `8e33226`: `cli.py`, `history_command.py`, `log.py`,
+  `paths.py`, `tools/releases.py`. Findings fixed in `Review fixes:
+  command line, history listing and the release tool`; nothing found in
+  `log.py` or `paths.py`.
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

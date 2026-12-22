@@ -180,6 +180,102 @@ class ReleaseRepoTest(unittest.TestCase):
             self.release()
         self.assertEqual(self.checks, [])
 
+    def contents(self):
+        return {
+            name: (self.repo / name).read_text()
+            for name in (
+                "CHANGES.md",
+                "pyproject.toml",
+                "src/kp_sync/__init__.py",
+            )
+        }
+
+    def test_versions_that_differ_are_refused(self):
+        init = self.repo / "src" / "kp_sync" / "__init__.py"
+        init.write_text('__version__ = "1.2.2"\n')
+        _git(self.repo, "commit", "-q", "-am", "mismatch")
+        before = self.contents()
+        with self.assertRaisesRegex(releases.ReleaseError, "__init__.py"):
+            self.release()
+        self.assertEqual(self.contents(), before)
+        self.assertEqual(self.checks, [])
+
+    def test_a_beta_version_on_main_is_refused(self):
+        pyproject = self.repo / "pyproject.toml"
+        pyproject.write_text(pyproject.read_text().replace("1.2.3", "1.3.0b1"))
+        _git(self.repo, "commit", "-q", "-am", "beta")
+        with self.assertRaisesRegex(releases.ReleaseError, "1.3.0b1"):
+            self.release()
+
+    def refused_by(self, hook):
+        path = self.repo / ".git" / "hooks" / hook
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("#!/bin/sh\nexit 1\n")
+        path.chmod(0o755)
+
+    def test_a_refused_commit_restores_the_files(self):
+        before = self.contents()
+        self.refused_by("pre-commit")
+        with self.assertRaisesRegex(releases.ReleaseError, "commit"):
+            self.release()
+        self.assertEqual(self.contents(), before)
+        self.assertEqual(releases._git(self.repo, "status", "--porcelain"), "")
+
+    def test_a_failed_tag_says_the_commit_was_made(self):
+        def run(argv, **kwargs):
+            if "tag" in argv and "-a" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "no key")
+            return self.runner()(argv, **kwargs)
+
+        with self.assertRaisesRegex(
+            releases.ReleaseError, "no key.*committed.*git tag -a v1.2.4"
+        ):
+            self.release(run=run)
+
+    def edited_during_checks(self, name, status):
+        (self.repo / "README").write_text("text\n")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "readme")
+        check = self.runner(status)
+
+        def run(argv, **kwargs):
+            if argv[0] != "git":
+                (self.repo / name).write_text("my edit\n")
+            return check(argv, **kwargs)
+
+        return run
+
+    def test_edits_made_during_the_checks_are_not_released(self):
+        self.release(run=self.edited_during_checks("README", 0))
+        self.assertEqual(
+            releases._git(self.repo, "status", "--porcelain"), "M README"
+        )
+
+    def test_edits_to_the_released_files_stop_it_and_are_kept(self):
+        for status in (0, 1):
+            with self.subTest(status=status):
+                with self.assertRaises(releases.ReleaseError) as caught:
+                    self.release(
+                        run=self.edited_during_checks("CHANGES.md", status)
+                    )
+                self.assertIn("CHANGES.md", str(caught.exception))
+                after = self.contents()
+                self.assertEqual(after["CHANGES.md"], "my edit\n")
+                self.assertIn('"1.2.3"', after["pyproject.toml"])
+                _git(self.repo, "checkout", "-q", "--", "CHANGES.md")
+                _git(self.repo, "rm", "-q", "README")
+                _git(self.repo, "commit", "-q", "-m", "again")
+
+    def test_a_missing_report_directory_is_refused_first(self):
+        with self.assertRaisesRegex(releases.ReleaseError, "directory"):
+            releases.test(
+                "v1.2.4",
+                report=self.repo / "missing" / "report.md",
+                profile="alpha",
+                run=self.runner(),
+            )
+        self.assertEqual(self.checks, [])
+
     def test_export_extracts_the_tag_into_runtime_storage(self):
         _git(self.repo, "tag", "-a", "v1.2.3", "-m", "old")
         directory = releases.export("v1.2.3", self.repo)

@@ -296,7 +296,10 @@ publication if a shared store is unavailable.
 
 Global options: `--config`, `--profile`, `--ui`, `--no-wait`,
 `--no-daemon`, `--verbose` / `--debug` (message levels are defined under
-Logging in the architecture chapter).
+Logging in the architecture chapter). The client makes a mountpoint, a
+`restore --file` path and the `--config` file absolute: the daemon, the
+units and udevmon run in other directories. Arguments for an application
+(`run -- ARGS`) are passed as given.
 
 ### Upgrading an installation
 
@@ -473,8 +476,11 @@ content). `status --json` as above. `history --json`
 (`history_command.history_data`): `database` (`root_uuid`,
 `recorded_at`, `host`, or null), `foreign` (`store`, `root_uuid`),
 `versions` newest first (`sha`, `time`, `host`, `generation`,
-`parents`, `entries`: null without a cached password) and `backups`
-(`name`, `sha256`, `entries`); not with `--record-database`.
+`parents`, `entries`: null without a cached password, `problem`: null
+unless the cached base is damaged) and `backups` (`name`, `sha256`,
+`entries`, `problem`); a damaged file is listed, never an error, since
+a race can preserve one that is no database. Not with
+`--record-database`.
 `doctor --json`: `ok` and `checks` (`name`, `level`: `ok`, `warning`
 or `error`, `message` without the level prefix), same exit status.
 `upgrade --check --json`: the check report above.

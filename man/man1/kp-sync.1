@@ -257,7 +257,8 @@ the built-in
 .B keepassxc
 and
 .B keepass-legacy
-applications are given the hub path.
+applications are given the hub path. The daemon starts the application
+in its own directory, so give file names as absolute paths.
 .RE
 .TP
 \fBsync\fR [\fB\-\-dry\-run\fR] [\fB\-\-idle\fR] [\fB\-\-no\-daemon\fR] [\fB\-\-no\-wait\fR]
@@ -1263,8 +1264,10 @@ null when not recorded),
 .B versions
 newest first
 .RB ( sha ", " time ", " host ", " generation ", " parents ", " entries ,
-null without a cached password) and
-.BR backups " (" name ", " sha256 ", " entries ).
+null without a cached password,
+.BR problem ,
+null unless its cached base is damaged) and
+.BR backups " (" name ", " sha256 ", " entries ", " problem ).
 .TP
 .B doctor \-\-json
 .B ok
@@ -1424,6 +1427,9 @@ reports that synchronization would change something.
 .B daemon
 could not load its profile (EX_CONFIG): it logs why, and its unit does
 not restart it; the next request tries again.
+.TP
+.B 130
+Interrupted (Ctrl\-C). A request the daemon has accepted goes on.
 .SH FILES
 .TP
 .I ~/.config/kp-sync/config.toml

@@ -10,7 +10,10 @@ example ``~/.venvs/tools/bin/python tools/releases.py ...``:
     On a clean ``main``: bump ``pyproject.toml`` and
     ``src/kp_sync/__init__.py``, date the ``## Unreleased`` section of
     ``CHANGES.md``, run the checks, then commit and add an annotated
-    ``vVERSION`` tag. Failed checks restore the edited files.
+    ``vVERSION`` tag. Failed checks or a refused commit restore the
+    edited files. Only those files are committed: edits made to others
+    while the checks run stay uncommitted, and edits made to those
+    stop the release and are kept.
 ``install TAG --profile NAME [--extra gui]``
     Install ``TAG`` from a private export into this interpreter's
     environment (not editable), check the version, then refresh the
@@ -37,6 +40,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -74,6 +78,8 @@ def _git(repo: Path, *args: str, run=subprocess.run) -> str:
 
 
 def _version_tuple(value: str) -> tuple[int, ...]:
+    if not VERSION.fullmatch(value):
+        raise ReleaseError(f"{value!r} is not a final version X.Y.Z")
     return tuple(int(part) for part in value.split("."))
 
 
@@ -141,38 +147,75 @@ def release(
     date = (today or datetime.date.today()).isoformat()
     pyproject = repo / "pyproject.toml"
     init = repo / "src" / "kp_sync" / "__init__.py"
+    before = {
+        path: path.read_text(encoding="utf-8")
+        for path in (changes, pyproject, init)
+    }
     edits = {
         changes: text.replace(
             "\n## Unreleased\n", f"\n## {version} ({date})\n", 1
         ),
-        pyproject: pyproject.read_text(encoding="utf-8").replace(
+        pyproject: before[pyproject].replace(
             f'version = "{current}"', f'version = "{version}"', 1
         ),
-        init: init.read_text(encoding="utf-8").replace(
+        init: before[init].replace(
             f'__version__ = "{current}"', f'__version__ = "{version}"', 1
         ),
     }
     for path, contents in edits.items():
-        path.write_text(contents, encoding="utf-8")
+        if contents == before[path]:
+            raise ReleaseError(
+                f"{path.relative_to(repo)} does not hold version {current}"
+            )
+    names = [str(path.relative_to(repo)) for path in edits]
     try:
+        for path, contents in edits.items():
+            path.write_text(contents, encoding="utf-8")
         for command in _check_commands(python, full_tests):
             result = run(command, cwd=repo, env=_test_environment(repo))
             if result.returncode != 0:
                 raise ReleaseError(f"check failed: {' '.join(command)}")
-    except BaseException:
+        if _edited(edits):
+            raise ReleaseError("files changed while the checks ran")
         _git(
             repo,
-            "checkout",
+            "commit",
+            "-q",
+            "-m",
+            f"Release {version}",
             "--",
-            *(str(path.relative_to(repo)) for path in edits),
+            *names,
             run=run,
         )
+    except BaseException as exc:
+        kept = _edited(edits)
+        for path in edits:
+            if path not in kept:
+                path.write_text(before[path], encoding="utf-8")
+        if kept and isinstance(exc, ReleaseError):
+            raise ReleaseError(
+                f"{exc}; left as they are, edited meanwhile: "
+                + ", ".join(str(path.relative_to(repo)) for path in kept)
+            ) from exc
         raise
-    _git(repo, "commit", "-q", "-am", f"Release {version}", run=run)
-    _git(
-        repo, "tag", "-a", tag, "-m", f"kp-sync {version}: {summary}", run=run
-    )
+    message = f"kp-sync {version}: {summary}"
+    try:
+        _git(repo, "tag", "-a", tag, "-m", message, run=run)
+    except ReleaseError as exc:
+        raise ReleaseError(
+            f"{exc}; the release is committed, only its tag is missing: "
+            f"git tag -a {tag} -m {shlex.quote(message)}"
+        ) from exc
     return tag
+
+
+def _edited(edits: dict[Path, str]) -> list[Path]:
+    """The files that no longer hold what ``release`` wrote."""
+    return [
+        path
+        for path, contents in edits.items()
+        if not path.is_file() or path.read_bytes() != contents.encode("utf-8")
+    ]
 
 
 def export(tag: str, repo: Path, *, run=subprocess.run) -> Path:
@@ -186,8 +229,12 @@ def export(tag: str, repo: Path, *, run=subprocess.run) -> Path:
         raise ReleaseError(f"git archive {tag} failed")
     base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
     directory = Path(tempfile.mkdtemp(prefix=f"kp-sync-{tag}.", dir=base))
-    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as source:
-        source.extractall(directory, filter="data")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as source:
+            source.extractall(directory, filter="data")
+    except (OSError, tarfile.TarError) as exc:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise ReleaseError(f"cannot unpack {tag}: {exc}") from exc
     return directory
 
 
@@ -541,6 +588,9 @@ def test(
     ``extras`` name the optional dependencies in the test environment;
     ``gui`` also runs every GUI test module offscreen.
     """
+    if not report.absolute().parent.is_dir():
+        # Known now, not after the whole suite.
+        raise ReleaseError(f"no such directory for the report: {report}")
     lines = [
         f"# kp-sync {tag} test report ({socket.gethostname()}, "
         f"{datetime.date.today().isoformat()})",

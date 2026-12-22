@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from pykeepass import PyKeePass
 
@@ -141,6 +143,76 @@ class HistoryCommandTest(unittest.TestCase):
             self.assertIsNone(data["backups"][0]["entries"])
             text = history_text(config, **kwargs)
             self.assertEqual(text.count("entries: unavailable"), 2)
+
+    def data(self, config, run_directory, password):
+        kwargs = {
+            "run_directory": run_directory,
+            "credentials": CachedCredentials(password),
+        }
+        return history_data(config, **kwargs), history_text(config, **kwargs)
+
+    def test_a_damaged_backup_does_not_hide_the_others(self):
+        # A race can preserve a file that is no KeePass database.
+        with tempfile.TemporaryDirectory() as name:
+            config, run_directory, password, digest = self.fixture(name)
+            backups = run_directory / "backups"
+            (good,) = backups.glob("*.kdbx")
+            damaged = bytearray(good.read_bytes())
+            damaged[-60] ^= 1
+            for stem, content in (
+                ("1-junk", b"not a database"),
+                ("2-damaged", bytes(damaged)),
+                ("3-truncated", good.read_bytes()[:-40]),
+            ):
+                (backups / f"{stem}.kdbx").write_bytes(content)
+                (backups / f"{stem}.kdbx").chmod(0o600)
+            (backups / "4-open.kdbx").write_bytes(good.read_bytes())
+            (backups / "4-open.kdbx").chmod(0o644)
+            data, text = self.data(config, run_directory, password)
+            found = {item["name"]: item for item in data["backups"]}
+            self.assertEqual(len(found), 5)
+            self.assertEqual(found[good.name]["entries"], 1)
+            self.assertIsNone(found[good.name]["problem"])
+            for stem in ("1-junk", "2-damaged", "3-truncated", "4-open"):
+                item = found[f"{stem}.kdbx"]
+                self.assertIsNone(item["entries"], stem)
+                self.assertTrue(item["problem"], stem)
+                self.assertIn(
+                    f"  {stem}.kdbx  entries: unavailable "
+                    f"({item['problem']})\n",
+                    text,
+                )
+            self.assertIsNone(found["4-open.kdbx"]["sha256"], "not read")
+            self.assertEqual(
+                found["1-junk.kdbx"]["sha256"],
+                hashlib.sha256(b"not a database").hexdigest(),
+            )
+
+    def test_a_damaged_base_is_named_at_its_version(self):
+        with tempfile.TemporaryDirectory() as name:
+            config, run_directory, password, digest = self.fixture(name)
+            base = run_directory / "bases" / f"{digest}.kdbx"
+            base.write_bytes(b"x" + base.read_bytes()[1:])
+            data, text = self.data(config, run_directory, password)
+            (version,) = data["versions"]
+            self.assertIsNone(version["entries"])
+            self.assertIn("wrong hash", version["problem"])
+            self.assertIn(version["problem"], text)
+            self.assertEqual(data["backups"][0]["entries"], 1)
+
+    def test_a_backup_pruned_meanwhile_is_left_out(self):
+        with tempfile.TemporaryDirectory() as name:
+            config, run_directory, password, _ = self.fixture(name)
+            gone = run_directory / "backups" / "9-gone.kdbx"
+            glob = Path.glob
+
+            def listed(path, pattern):
+                found = list(glob(path, pattern))
+                return found + ([gone] if path == gone.parent else [])
+
+            with patch.object(Path, "glob", listed):
+                data, _ = self.data(config, run_directory, password)
+            self.assertEqual(len(data["backups"]), 1)
 
 
 if __name__ == "__main__":
