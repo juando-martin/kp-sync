@@ -537,6 +537,9 @@ class BaselineManager:
         each is verified before use. Downloads are checked against the
         content-addressed SHA-256 and cached privately. Returns ``None``
         when no copy of the base is reachable.
+
+        Raises:
+            StateError: If the only copies found are damaged.
         """
         if not re.fullmatch(r"[0-9a-f]{64}", sha):
             raise StateError("invalid baseline hash")
@@ -564,6 +567,7 @@ class BaselineManager:
                     ensure_private_directory(cache.parent)
                     FileEndpoint("baseline-cache", cache).store(staged)
                     return cache
+        damaged = None
         for store in self.available:
             with tempfile.TemporaryDirectory(
                 prefix="base-", dir=temporary
@@ -576,20 +580,16 @@ class BaselineManager:
                     continue
                 if not found:
                     continue
-                try:
-                    digest = inspect_kdbx(downloaded).sha256
-                except (OSError, KdbxError) as exc:
-                    raise StateError(
-                        f"invalid downloaded base {sha} from {store.name}"
-                    ) from exc
-                if digest != sha:
-                    raise StateError(
-                        f"base {sha} failed hash verification from "
-                        f"{store.name}"
-                    )
+                problem = _damage(downloaded, sha, store)
+                if problem is not None:
+                    damaged = problem
+                    # Another store may hold a good copy.
+                    continue
                 ensure_private_directory(cache.parent)
                 FileEndpoint("baseline-cache", cache).store(downloaded)
                 return cache
+        if damaged is not None:
+            raise StateError(damaged)
         return None
 
     def save(
@@ -766,17 +766,9 @@ class BaselineManager:
                     if f"{sha}.kdbx" not in found:
                         continue
                     downloaded = directory / f"{sha}.kdbx"
-                    try:
-                        digest = inspect_kdbx(downloaded).sha256
-                    except (OSError, KdbxError) as exc:
-                        raise StateError(
-                            f"invalid downloaded base {sha} from {store.name}"
-                        ) from exc
-                    if digest != sha:
-                        raise StateError(
-                            f"base {sha} failed hash verification from "
-                            f"{store.name}"
-                        )
+                    if _damage(downloaded, sha, store) is not None:
+                        # Left to another store, or to ensure_base.
+                        continue
                     ensure_private_directory(cache)
                     FileEndpoint(
                         "baseline-cache", cache / f"{sha}.kdbx"
@@ -793,6 +785,18 @@ class BaselineManager:
             if re.fullmatch(r"[0-9a-f]{64}\.kdbx", name)
             and name[:-5] not in state.versions
         ]
+
+
+def _damage(downloaded: Path, sha: str, store) -> str | None:
+    """Report a downloaded base that is not the version it names."""
+    try:
+        if inspect_kdbx(downloaded).sha256 == sha:
+            return None
+        problem = f"base {sha} failed hash verification from {store.name}"
+    except (OSError, KdbxError):
+        problem = f"invalid downloaded base {sha} from {store.name}"
+    error(problem)
+    return problem
 
 
 def _put_bases(store: Store, files: dict[str, Path], temporary) -> None:

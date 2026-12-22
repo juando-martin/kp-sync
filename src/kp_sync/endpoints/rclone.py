@@ -5,6 +5,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -35,6 +36,7 @@ _GLOB_SPECIAL = set("*?[]{}\\")
 # Listed hashes too weak to stand for content (shorter ones are too).
 _WEAK_HASHES = frozenset({"crc32"})
 _MIN_HASH_CHARS = 16
+_BASE_NAME = re.compile(r"(?:.*/)?bases/[0-9a-f]{64}\.kdbx")
 
 
 def _identifies_content(algorithm: str, value: str) -> bool:
@@ -59,6 +61,21 @@ def _hash_pairs(hashes: dict[str, str]) -> tuple[tuple[str, str], ...]:
             for key, value in hashes.items()
             if value
         )
+    )
+
+
+def _same_base(name: str, first: dict, second: dict) -> bool:
+    """Whether two objects of one name are one history base.
+
+    Two machines can upload the same missing base at once, and Google
+    Drive then keeps both. Either will do: its name is its hash, checked
+    after every download.
+    """
+    return (
+        _BASE_NAME.fullmatch(name) is not None
+        and first.get("Size") is not None
+        and first.get("Size") == second.get("Size")
+        and first.get("Hashes") == second.get("Hashes")
     )
 
 
@@ -398,18 +415,19 @@ class RcloneEndpoint(Endpoint):
             raise EndpointError(
                 f"{self.name}: rclone JSON must be a list of objects"
             )
-        names = set()
+        names: dict[str, dict] = {}
         for item in objects:
             name = item.get("Path", item.get("Name"))
             if not isinstance(name, str) or not name:
                 raise EndpointError(
                     f"{self.name}: rclone object has no valid path"
                 )
-            if name in names:
+            if name in names and not _same_base(name, names[name], item):
                 raise EndpointError(
-                    f"{self.name}: duplicate remote objects; resolve by hand"
+                    f"{self.name}: duplicate remote objects named {name}; "
+                    "resolve by hand"
                 )
-            names.add(name)
+            names[name] = item
             hashes = item.get("Hashes", {})
             if not isinstance(hashes, dict) or not all(
                 isinstance(key, str) and isinstance(value, str)

@@ -1956,9 +1956,12 @@ class BatchedBaseTransferTest(unittest.TestCase):
         shutil.copyfile(self.files[shas[1]], self.bases / f"{shas[0]}.kdbx")
         manager = self.manager()
         manager.load(self.work)
-        with self.assertRaises(StateError):
-            manager.prefetch_bases(shas, self.work)
+        manager.prefetch_bases(shas, self.work)
         self.assertFalse((self.runtime / "bases" / f"{shas[0]}.kdbx").exists())
+        self.assertTrue((self.runtime / "bases" / f"{shas[1]}.kdbx").exists())
+        # No other store has it: whatever needs it fails.
+        with self.assertRaisesRegex(StateError, "failed hash verification"):
+            manager.ensure_base(shas[0], self.work)
 
     def test_unavailable_batch_download_falls_back_to_other_stores(self):
         self.bases.mkdir(parents=True)

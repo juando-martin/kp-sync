@@ -328,6 +328,31 @@ class RcloneEndpointTest(unittest.TestCase):
             self.endpoint.probe()
         self.assertNotIsInstance(raised.exception, EndpointUnavailable)
 
+    def test_a_base_uploaded_twice_is_one_base(self):
+        # Two machines can upload the same missing base at once.
+        endpoint = self.endpoint
+        endpoint.track_directory("kp-sync")
+        base = {
+            "Path": f"kp-sync/bases/{'a' * 64}.kdbx",
+            "Size": 7,
+            "Hashes": {"md5": "abc"},
+        }
+        self.runner.objects.extend([base, dict(base)])
+        directory = endpoint.remote_path("kp-sync/bases")
+        self.assertEqual(len(endpoint.list_files(directory)), 1)
+        history = {"Path": "kp-sync/state.json", "Size": 7}
+        for second in (
+            dict(base, Size=8),
+            dict(base, Hashes={"md5": "other"}),
+        ):
+            with self.subTest(second=second):
+                self.runner.objects[-1] = second
+                with self.assertRaisesRegex(EndpointError, "a{64}"):
+                    endpoint.refresh()
+        self.runner.objects[-2:] = [history, dict(history)]
+        with self.assertRaisesRegex(EndpointError, "state.json"):
+            endpoint.refresh()
+
     def test_hash_fingerprints_and_deterministic_fallback(self):
         first = self.endpoint.probe()
         self.assertIsNone(first.sha256)

@@ -1002,9 +1002,7 @@ class SyncEngine:
                     )
                     publication_error = None
                     if changed:
-                        state.prune(
-                            keep_days=self.config.baseline["keep_days"]
-                        )
+                        self._prune_unless_unfinished(state)
                         state.save(self.run_directory / "state.json")
                         try:
                             baseline.save(state, temporary)
@@ -1174,9 +1172,7 @@ class SyncEngine:
                     )
                     publication_error = None
                     if changed:
-                        state.prune(
-                            keep_days=self.config.baseline["keep_days"]
-                        )
+                        self._prune_unless_unfinished(state)
                         state.save(self.run_directory / "state.json")
                         try:
                             baseline.save(state, temporary)
@@ -1239,7 +1235,7 @@ class SyncEngine:
                             f"session identity {identity} is not in history"
                         )
                     changed = state.retire(identity, self.config.host)
-                    state.prune(keep_days=self.config.baseline["keep_days"])
+                    self._prune_unless_unfinished(state)
                     state.save(state_path)
                     publication_error = None
                     try:
@@ -1255,6 +1251,11 @@ class SyncEngine:
                         ),
                         "publication_error": publication_error,
                     }
+
+    def _prune_unless_unfinished(self, state: HistoryState) -> None:
+        """Prune, unless an unfinished write may need its parents."""
+        if not os.path.lexists(self.run_directory / "inflight.json"):
+            state.prune(keep_days=self.config.baseline["keep_days"])
 
     def _validate_retirement_candidate(
         self, identity: str, store, owner_confirmation: bool
@@ -1428,16 +1429,19 @@ class SyncEngine:
                 self.baseline_stores,
                 keep_days=self.config.baseline["keep_days"],
             )
+            loaded_from = _read_bytes(state_path)
             state = self._baseline.load(temporary)
             self._exclude_decommissioned(state.decommissioned())
             self._notify_decommissioned(dry_run=dry_run)
             self._notify_retired(state, dry_run=dry_run)
+            if _read_bytes(state_path) != loaded_from:
+                # A notification releases the lock: another run saved.
+                raise _RestartSync
+            self._forget_earlier_hub(state)
             self._inflight_candidates = self._load_inflight_candidates(state)
             if not dry_run:
                 state.save(state_path)
-            state_snapshot = (
-                state_path.read_bytes() if state_path.exists() else None
-            )
+            state_snapshot = _read_bytes(state_path)
             # After the save: the cache keeps the merged record, so only
             # the local file can tell them apart in every later run.
             self._use_own_hub_version(state)
@@ -1521,6 +1525,9 @@ class SyncEngine:
             observations_by_id = {item.identity: item for item in observations}
             classified = self._demote_never_sources(
                 classified, observations_by_id
+            )
+            classified = self._set_readonly_changes_aside(
+                classified, observations_by_id, dry_run=dry_run
             )
             if debug_enabled():
                 _debug_classification(
@@ -2041,9 +2048,7 @@ class SyncEngine:
             candidate_sha = verification.info.sha256
             candidate_size = verification.info.size
 
-            if (
-                state_path.read_bytes() if state_path.exists() else None
-            ) != state_snapshot:
+            if _read_bytes(state_path) != state_snapshot:
                 raise _RestartSync
             self._baseline.check(temporary, max_age=RECHECK_WINDOW)
             # The baseline check listed remotes; reuse it.
@@ -2118,7 +2123,8 @@ class SyncEngine:
                         backup = backup_file(
                             exc.preserved_path,
                             self.run_directory / "backups",
-                            identity=target.identity,
+                            # Apart: ordinary backups must not prune it.
+                            identity=f"{target.identity}-race",
                             keep=self.config.backups["keep"],
                         )
                         backup_sha = EndpointFingerprint.from_file(
@@ -2199,6 +2205,11 @@ class SyncEngine:
                     source.local_path,
                     temporary,
                 )
+                if target.identity == self.hub_identity:
+                    # Should a later write fail, the hub holds this one.
+                    self._save_hub_version(
+                        candidate_sha, (target.identity,), state, done=False
+                    )
 
             target_ids = {
                 target.identity
@@ -2208,6 +2219,11 @@ class SyncEngine:
             final_observations = {}
             for item in observations:
                 if item.sha256 is None:
+                    if item.identity in verified:
+                        # Installed and checked by this run.
+                        final_observations[item.identity] = verified[
+                            item.identity
+                        ]
                     continue
                 # A skipped drive must still hold what was read.
                 readonly = (
@@ -2626,6 +2642,20 @@ class SyncEngine:
             json.dumps(payload, sort_keys=True) + "\n",
         )
 
+    def _forget_earlier_hub(self, state: HistoryState) -> None:
+        """Drop the shared record of a runtime hub that is gone.
+
+        A runtime hub ends with the boot, or when it is removed, but the
+        shared history keeps its record. Whatever is found there later
+        does not descend from that version unless this machine's own
+        cache says so.
+        """
+        if (
+            not self.config.hub_persistent
+            and self.hub_identity not in self._baseline.cache.copies
+        ):
+            state.copies.pop(self.hub_identity, None)
+
     def _use_own_hub_version(self, state: HistoryState) -> None:
         """Never take another machine's record for this machine's hub.
 
@@ -2643,7 +2673,10 @@ class SyncEngine:
                 state.copies[self.hub_identity] = CopyRecord(
                     version=own,
                     generation=0,
-                    synced_at=datetime.now(timezone.utc).isoformat(),
+                    # Old, so that the next record replaces it.
+                    synced_at=datetime.fromtimestamp(
+                        0, timezone.utc
+                    ).isoformat(),
                     host=self.config.host,
                     sha256=own,
                 )
@@ -2666,8 +2699,15 @@ class SyncEngine:
             and record.version in state.versions
             and merge_base(own, record.version, state.versions) is not None
         ):
+            # This machine's, now: with the other's generation, time and
+            # host, both records could never be merged again.
             state.copies[self.hub_identity] = replace(
-                record, version=own, sha256=own, remote_hashes={}
+                record,
+                version=own,
+                sha256=own,
+                remote_hashes={},
+                synced_at=datetime.now(timezone.utc).isoformat(),
+                host=self.config.host,
             )
             return
         # The other machine pruned what connected them (its record was
@@ -2934,32 +2974,10 @@ class SyncEngine:
         new = [
             item for item in classified.values() if item.state == CopyState.NEW
         ]
-        readonly_changes = [
-            item
-            for item in classified.values()
-            if item.state
-            in {CopyState.CHANGED, CopyState.DIVERGED, CopyState.NEW}
-            and observations[item.identity].endpoint.readonly
-        ]
-        if readonly_changes:
-            return None, (), "read-only endpoint has changed content"
         changed_hashes = {item.sha256 for item in changed}
         if diverged or len(changed_hashes) > 1:
             return None, (), "would merge multiple changed or diverged copies"
         if new and not changed:
-            if (
-                current is None
-                and len(
-                    available := [
-                        item
-                        for item in observations.values()
-                        if item.sha256 is not None
-                    ]
-                )
-                > 1
-                and len({item.sha256 for item in available}) == 1
-            ):
-                return available[0], (), None
             return None, (), "new copy requires unknown-copy comparison"
         if changed:
             if any(
@@ -2984,16 +3002,6 @@ class SyncEngine:
             source = observations[item.identity]
             return source, (item.record.version,), None
         if current is None:
-            available = [
-                item
-                for item in observations.values()
-                if item.sha256 is not None
-            ]
-            if (
-                len(available) > 1
-                and len({item.sha256 for item in available}) == 1
-            ):
-                return available[0], (), None
             return (
                 None,
                 (),
@@ -3050,6 +3058,63 @@ class SyncEngine:
                 item = replace(item, state=CopyState.STALE)
             result[identity] = item
         return result
+
+    def _set_readonly_changes_aside(
+        self, classified, observations, *, dry_run: bool
+    ):
+        """Leave changed read-only copies out: never source nor target.
+
+        Content no history version holds is kept as a backup and
+        reported, once while it stays the same.
+        """
+        found = {
+            identity: item
+            for identity, item in classified.items()
+            if item.state
+            in {CopyState.CHANGED, CopyState.DIVERGED, CopyState.NEW}
+            and observations[identity].endpoint.readonly
+        }
+        if not found:
+            return classified
+        path = self.run_directory / "readonly-changes.json"
+        try:
+            reported = json.loads(path.read_text())
+            if not isinstance(reported, dict):
+                reported = {}
+        except (OSError, ValueError):
+            reported = {}
+        for identity, item in sorted(found.items()):
+            observation = observations[identity]
+            if (
+                dry_run
+                or item.state == CopyState.DIVERGED
+                or reported.get(identity) == observation.sha256
+            ):
+                info(f"ignoring changes to {identity}; it is read-only")
+                continue
+            backup = backup_file(
+                observation.local_path,
+                self.run_directory / "backups",
+                identity=identity,
+                keep=self.config.backups["keep"],
+            )
+            reported[identity] = observation.sha256
+            atomic_write(path, json.dumps(reported, sort_keys=True))
+            message = (
+                f"{observation.endpoint.name} is read-only and holds changes "
+                "that are not in the history; it is left as it is. To bring "
+                f"them in: kp-sync restore --backup {backup.name}"
+            )
+            info(message)
+            self.ui.notify(message)
+        return {
+            identity: (
+                replace(item, state=CopyState.STALE)
+                if identity in found
+                else item
+            )
+            for identity, item in classified.items()
+        }
 
     def _prepare_restore(
         self,
@@ -3243,21 +3308,22 @@ class SyncEngine:
         if candidate_info.sha256 == current:
             return prepared(None, parents, password, key_file)
 
-        from pykeepass import PyKeePass
-        from kp_sync.merge import _entity_equal, _entity_maps
+        from kp_sync.merge import _entity_equal, _entity_maps, _open_database
 
-        current_database = PyKeePass(
-            str(current_path),
-            current_password,
-            keyfile=(
-                str(current_key_file) if current_key_file is not None else None
-            ),
-        )
-        candidate_database = PyKeePass(
-            str(candidate_path),
-            password,
-            keyfile=str(key_file) if key_file is not None else None,
-        )
+        try:
+            current_database, self._verification_reference_credentials = (
+                _open_database(
+                    current_path,
+                    current_password,
+                    current_key_file,
+                    self._resolve_alternate_credentials,
+                )
+            )
+            candidate_database, _ = _open_database(
+                candidate_path, password, key_file, None
+            )
+        except MergeError as exc:
+            raise SyncError(f"cannot prepare the restore: {exc}") from exc
         current_maps = _entity_maps(current_database)
         candidate_maps = _entity_maps(candidate_database)
         additions = removals = changes = 0
@@ -3901,18 +3967,6 @@ class SyncEngine:
             for item in classified.values()
             if item.state in {CopyState.CHANGED, CopyState.DIVERGED}
         ]
-        if any(
-            observations[item.identity].endpoint.readonly
-            for item in contributors
-        ):
-            return (
-                None,
-                (),
-                "read-only endpoint has changed content",
-                "sync",
-                None,
-                None,
-            )
         if current is None:
             return (
                 None,
@@ -3994,6 +4048,9 @@ class SyncEngine:
         review_policy = self.config.merge["review"]
         merge_ui = self.ui if review_policy == "interactive" else None
         output_password, output_key_file = password, key_file
+        # Names the hub side by what made it: a merge or a filtered copy
+        # has other bytes each time, and answers must still be found.
+        lineage = current
         for index, (classification, incoming, branch) in enumerate(inputs):
             ancestor = (
                 current
@@ -4025,8 +4082,8 @@ class SyncEngine:
             pair_key = _merge_input_key(
                 ancestor,
                 [
-                    ("hub", inspect_kdbx(candidate_path).sha256, ancestor),
-                    ("other", incoming.sha256, branch),
+                    ("hub", lineage, ancestor),
+                    ("other", classification.sha256, branch),
                 ],
             )
             saved_choices = pending.choices().get(pair_key, {})
@@ -4108,6 +4165,7 @@ class SyncEngine:
                     None,
                 )
             candidate_path = merged_path
+            lineage = _answered_key(pair_key, saved_choices)
 
         try:
             self._cache_selected_password(output_password)
@@ -4259,6 +4317,8 @@ class SyncEngine:
                 item
                 for item in observations.values()
                 if item.local_path is not None
+                and not item.endpoint.readonly
+                and not item.endpoint.never_source
             ]
             source_observation = observations.get(self.hub_identity)
             if (
@@ -4338,6 +4398,19 @@ class SyncEngine:
                 None,
                 None,
             )
+        if first_run:
+            # Merged, they would start a history as one copy does.
+            blocker = self._first_version_blocker(state)
+            if blocker is not None:
+                return (
+                    None,
+                    (),
+                    "differing copies without a known version could start "
+                    f"a history, but {blocker}",
+                    "sync",
+                    None,
+                    None,
+                )
         input_key = _merge_input_key(
             source_version or "initial",
             [
@@ -4368,6 +4441,7 @@ class SyncEngine:
         review_ui = self.ui if review_policy == "interactive" else None
         candidate_path = source_path
         imported = False
+        lineage = source_version or "initial"
         for index, (item, incoming) in enumerate(unique_inputs.values()):
             if incoming.local_path is None:
                 continue
@@ -4377,7 +4451,7 @@ class SyncEngine:
                 [
                     (
                         "hub",
-                        inspect_kdbx(candidate_path).sha256,
+                        lineage,
                         source_version or "initial",
                     ),
                     ("other", incoming.sha256, "unknown"),
@@ -4446,6 +4520,7 @@ class SyncEngine:
             if outcome.candidate is not None:
                 candidate_path = outcome.candidate
                 imported = True
+                lineage = _answered_key(pair_key, saved_choices)
         try:
             self._cache_selected_password(password)
         except CredentialError as exc:
@@ -4858,9 +4933,16 @@ class SyncEngine:
                         )
                 remaining.append(candidate)
                 continue
+            # An ended session's copy is gone for good.
             all_targets_observed = all(
-                identity in observations_by_id
-                and observations_by_id[identity].sha256 is not None
+                (
+                    identity in observations_by_id
+                    and observations_by_id[identity].sha256 is not None
+                )
+                or (
+                    identity.startswith("session:")
+                    and identity not in observations_by_id
+                )
                 for identity in candidate.targets
             )
             if not all_targets_observed:
@@ -5508,10 +5590,17 @@ class SyncEngine:
             return
         identity, digests = resolved
         path = self.run_directory / "resolved-displaced.json"
-        known = self._resolved_displaced()
-        known.update(digests)
+        # In order, so that the oldest ones go first.
+        known = [
+            *(
+                digest
+                for digest in self._resolved_displaced()
+                if digest not in digests
+            ),
+            *digests,
+        ]
         atomic_write(
-            path, json.dumps(sorted(known)[-RESOLVED_DISPLACED_LIMIT:]) + "\n"
+            path, json.dumps(known[-RESOLVED_DISPLACED_LIMIT:]) + "\n"
         )
         (self.run_directory / "write-race.json").unlink(missing_ok=True)
         for endpoint in self._recovered:
@@ -5524,12 +5613,12 @@ class SyncEngine:
             f"{self._label(identity)}"
         )
 
-    def _resolved_displaced(self) -> set[str]:
+    def _resolved_displaced(self) -> list[str]:
         path = self.run_directory / "resolved-displaced.json"
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return set()
+            return []
         except (OSError, ValueError) as exc:
             raise SyncError(
                 f"invalid resolved displaced-file list {path}: {exc}"
@@ -5538,7 +5627,7 @@ class SyncEngine:
             not isinstance(item, str) or len(item) != 64 for item in payload
         ):
             raise SyncError(f"invalid resolved displaced-file list {path}")
-        return set(payload)
+        return payload
 
     def _load_write_race(self) -> tuple[str, Path] | None:
         loaded = self._load_write_race_records()
@@ -5632,6 +5721,13 @@ class SyncEngine:
         ensure_private_directory(self.run_directory)
         for name in ("tmp", "bases", "backups"):
             ensure_private_directory(self.run_directory / name)
+
+
+def _read_bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
 
 
 def _short(value: str | None) -> str:
@@ -6031,6 +6127,13 @@ def _merge_input_key(
         ensure_ascii=True,
     ).encode("ascii")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _answered_key(pair_key: str, choices: dict[str, str]) -> str:
+    """Name a merge's result by its inputs and the answers given."""
+    return _merge_input_key(
+        pair_key, [(key, value, "") for key, value in choices.items()]
+    )
 
 
 def endpoints_from_config(

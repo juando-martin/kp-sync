@@ -2278,6 +2278,7 @@ class DaemonTest(unittest.TestCase):
         self,
     ):
         from kp_sync.engine import SyncEngine, endpoints_from_config
+        from kp_sync.state import HistoryState
         from tests.fixtures import kdbx4_bytes
 
         copy = self.root / "endpoint.kdbx"
@@ -2308,7 +2309,17 @@ class DaemonTest(unittest.TestCase):
                 ),
             )
 
-        self.assertEqual(actual_engine(NoneUI()).sync().action, "committed")
+        engine = actual_engine(NoneUI())
+        state = HistoryState()
+        state.commit(
+            hashlib.sha256(original).hexdigest(),
+            (),
+            "test",
+            [endpoint.identity for endpoint in engine.endpoints],
+            size=len(original),
+        )
+        state.save(engine.run_directory / "state.json")
+        self.assertEqual(engine.sync().action, "unchanged")
         controller = Controller(self.config, engine_factory=actual_engine)
         self.server(controller)
         self.config.hub.write_bytes(updated)

@@ -144,7 +144,8 @@ Rules:
   --max-depth 1` (never called with an empty list), and bases a drive
   store lacks are first fetched from the cloud with one `copy` into a
   private directory, each verified by SHA-256 before it enters the
-  runtime cache (a mismatch fails as for a single download; an
+  runtime cache (a damaged one is reported and taken from another
+  store; only when every copy found is damaged does the run fail; an
   unreachable store is skipped and the bases are looked up one by one
   as before). A failed batch fails like a failed single transfer; a
   partial upload or delete is harmless because bases are content
@@ -192,6 +193,9 @@ Rules:
   available supported checksums (SHA-256, SHA-1, MD5) match those bytes.
   Missing, changed or checksum-less metadata never authorizes reuse.
   This avoids redundant downloads, not the pre-write shared-state checks.
+  Two objects of one name (Google Drive allows them) stop the run, except
+  a base listed twice with one size and hash: two machines uploaded it at
+  once, and its content is checked after every download.
   Every rclone command logs its operation, endpoint name, elapsed time and
   success/failure, never credentials or command output; `--debug` also
   logs its command line (see Logging in
@@ -458,7 +462,13 @@ Rules:
   promoted). It is a file of its own because every run first saves the
   merged history, with the other machine's record, in the cache. Without
   it (the first run after a reboot with a persistent hub) the shared
-  record is used.
+  record is used. A runtime hub does not outlive the boot, so the shared
+  record of one counts only while this machine's own cache has it too:
+  a file found in its place after a reboot or a removal is `new`. The
+  file is also written right after a hub write, so a hub installed just
+  before another write failed keeps its base. The record put in the
+  other machine's place carries this host and the current time: two
+  different records with one generation, time and host cannot be merged.
 - Phones and other Drive clients see the `kp-sync/` folder but ignore it.
 
 ## Explicit base cleanup
@@ -682,7 +692,9 @@ that host too.
      needed to detect it, only to merge (left pending without one).
    - Any `new` copy with differing bytes: see "Unknown copies" (step 6).
    - A `readonly` endpoint is never a target; a change found in one is kept
-     as a side copy in `backups/` and reported once per distinct hash.
+     as a side copy in `backups/` and reported once per distinct hash
+     (`readonly-changes.json`), naming the `restore --backup` that brings
+     it in; the other copies synchronize without it.
 4. **Verify** a candidate before it is written anywhere:
    - always, without password: KDBX signature and version; for KDBX 4 the
      header SHA-256 and a walk of the HMAC block chain up to its final
@@ -811,7 +823,9 @@ that host too.
    all its planned targets are observable and none holds that candidate, or
    after a consistent commit confirms the targets now hold the committed
    version. Keep the marker's bases and ancestry while any planned target is
-   unreachable; defer history pruning during that time. A different machine
+   unreachable, except an ended session's, which is gone for good; defer
+   history pruning during that time, also when a session, machine or
+   drive is retired. A different machine
    that sees a partially written cloud copy has no access to this local
    marker and still applies the normal unknown-copy safeguards.
 6. **Merge** (engine `kp-sync`): obtain the password (see Credentials). Start
@@ -885,8 +899,10 @@ that host too.
      it.
    **Unknown copies** (`new`: a drive never seen, or seen before its
    version was pruned; also the very first run, with no history at all). If
-   all copies are identical, record them as the first version, but only
-   when no history can exist out of sight: no history in the runtime
+   all copies are identical, record them as the first version, and if
+   they differ, merge them into it as below, but either only
+   when no history can exist out of sight (also when known versions
+   exist but no reachable copy descends from one): no history in the runtime
    cache or any store reached; every cloud history store configured was
    reached during this run and found empty (unreachable cloud: defer,
    since kp-sync publishes its history there whenever it can, so only a

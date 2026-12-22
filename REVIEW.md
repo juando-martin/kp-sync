@@ -145,13 +145,7 @@ nothing further there. Not yet reviewed in detail: the rest of
 
 `merge.py` was reviewed on 2026-12-01 (at 0.8.1).
 
-- **Plausible**, `engine.py` `_use_own_hub_version`: when another
-  machine shares this hub's identity (a cloned disk), the replaced
-  record keeps the other's generation, time and host. If a run saves it
-  without recording the hub again, merging a store that still holds the
-  original fails with "conflicting copy records with identical
-  tie-break" (that merge failure is confirmed, the saving run is not).
-  Likely fix: give the replacement this host and the current time.
+None open.
 
 ### Module reviews (whole modules, not diffs)
 
@@ -182,6 +176,10 @@ nothing further there. Not yet reviewed in detail: the rest of
   `udevmon.py`, `idle.py`, `completion.py`. Findings fixed in `Review
   fixes: drive setup, the rcd transport and the cloud reach check`;
   nothing found in `udevmon.py` or `idle.py`.
+- 2026-12-22, at `2f1eff6`: `engine.py`, `baseline.py`,
+  `endpoints/rclone.py`. Findings fixed in `Review fixes: the engine,
+  history publication and rclone listings`, among them the finding left
+  open for this review (`_use_own_hub_version`).
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

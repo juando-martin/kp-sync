@@ -15,6 +15,28 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- A database file found in the hub's place after a restart of the
+  machine, or after the hub was removed, is an unknown copy, compared
+  with your password. It was taken for an edit of the version the hub
+  last had, so an old file put there by hand could replace every copy
+  without a question (each copy was backed up first).
+- Two or more copies found without any history start one only when the
+  history folders could be read, as for a single copy, and identical
+  ones after you confirm. With the cloud out of reach they started a
+  second history.
+- A changed copy on a `readonly` endpoint no longer stops the
+  synchronization of the others: it is kept as a backup and reported
+  once, as documented.
+- Two machines with the same identity (a cloned disk) no longer leave
+  history that cannot be merged again after a failed publication.
+- Retiring a session, machine or drive after a write was interrupted
+  no longer makes every later synchronization fail.
+- A damaged base in one history store is taken from another store, and
+  a base that two machines uploaded to Google Drive at the same moment
+  no longer stops the synchronization as a duplicate.
+- Conflict answers are kept when the synchronization restarts, also for
+  several copies and for a phone's stale save. `restore` asks for the
+  current password when the cached one opens only the older version.
 - Unplugging a drive, or the end of an ssh session, at the moment a
   synchronization or `status` starts no longer makes it fail, and a drive
   plugged in again at that moment stays registered.

@@ -140,6 +140,24 @@ class BaselineTest(unittest.TestCase):
         with self.assertRaises(StateError):
             manager.ensure_base(base, self.work)
 
+    def test_a_damaged_base_is_taken_from_another_store(self):
+        _, good = self.seed(self.cloud)
+        name = f"bases/{good}.kdbx"
+        (self.drive.root / "bases").mkdir()
+        (self.drive.root / name).write_bytes(
+            (self.cloud.root / name).read_bytes()
+        )
+        (self.cloud.root / name).write_bytes(kdbx4_bytes(b"other" * 20))
+        manager = BaselineManager(self.runtime, (self.cloud, self.drive))
+        manager.load(self.work)
+        path = manager.ensure_base(good, self.work)
+        self.assertEqual(inspect_kdbx(path).sha256, good)
+        path.unlink()
+        (self.drive.root / name).write_bytes(b"not a database")
+        with self.assertRaisesRegex(StateError, "from drive:one"):
+            manager.ensure_base(good, self.work)
+        self.assertFalse(path.exists())
+
     def test_read_only_cloud_fetch_does_not_change_history_cache(self):
         class Endpoint:
             identity = "cloud:test"

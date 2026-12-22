@@ -2025,6 +2025,8 @@ class EngineTest(unittest.TestCase):
         )
 
     def test_first_run_reviews_differing_unknown_copies(self):
+        from tests.test_baseline import FakeStore
+
         class TestCredentials:
             def __init__(self, key_file):
                 self.key_file_path = key_file
@@ -2069,6 +2071,8 @@ class EngineTest(unittest.TestCase):
             replace(self.config, key_file=key_file),
             (self.endpoint_a, self.endpoint_b),
             run_directory=self.run_dir,
+            # Without a history store read, nothing may be started.
+            baseline_stores=(FakeStore(self.root / "empty-history"),),
             ui=ui,
             credentials=TestCredentials(key_file),
         )
