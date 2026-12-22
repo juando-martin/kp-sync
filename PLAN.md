@@ -7,11 +7,13 @@ Keep only current status, unfinished work and lessons with continuing value.
 
 ## Current status
 
-Release `v0.14.0` (2026-12-12) is current, on PyPI, and both laptops
-(`alpha`, the main one, and `beta`) run it; machines update with
-`kp-sync upgrade`. 0.13.0 completed the Qt window (PLAN 23); 0.14.0
-replaced kp-access with the relay (PLAN 25). Items 37-43 are done on
-`main`, unreleased. Phases 0-6, 8 and 9 of "Implementation phases" in
+Release `v0.15.0` (2026-12-15) is current, on PyPI; the laptops
+(`alpha`, the main one, and `beta`) update with `kp-sync upgrade`.
+0.13.0 completed the Qt window (PLAN 23); 0.14.0 replaced kp-access
+with the relay (PLAN 25); 0.15.0 released items 37-43. On `main`,
+unreleased: the fixes of the module reviews (every module, 2026-12-22;
+REVIEW.md) and rescue copies written only after confirmation
+(Lifecycle, "Unsynced hub"). Phases 0-6, 8 and 9 of "Implementation phases" in
 `design/development.md` are implemented, with the later post-release
 work: maintenance commands (`cleanup`, `repair-history`, `service`),
 cold offline pendrive startup, session record retirement, readable
@@ -34,7 +36,7 @@ attachment (`drive-sync`, the provider's private copy), the optional
 | Engine desktop notices (0.5.1) | Unit-tested; not yet seen live |
 | Upgrades (`upgrade`, `post-install`, 0.10.0) | Synthetic tests and live checks with transient units; production laptops updated with it, to 0.14.0 |
 | Qt dialogs (PLAN 23 G1-G1d, 0.11.0) | Offscreen tests with mutation checks; G1's owner gate passed on a real display with test data; the Qt waiting window not yet seen on a real display |
-| Login entries, icon, relay autostart (PLAN 38, 39; unreleased) | Live `kp-test` trial on `beta` (2026-12-15): entries validated, tray start, relay started at login and its five-minute notice, removal; seen on the session bus, the tray icon not yet seen by eye |
+| Login entries, icon, relay autostart (PLAN 38, 39; 0.15.0) | Live `kp-test` trial on `beta` (2026-12-15): entries validated, tray start, relay started at login and its five-minute notice, removal; seen on the session bus, the tray icon not yet seen by eye |
 | Documentation/API | Strict HTML, offline safety, loopback preview, responsive navigation and source packaging validated |
 
 ## Proposed improvements
@@ -337,10 +339,10 @@ join this list as one line and wait their turn. Added 2026-12-15
     window) released in 0.11.0.
     G2 done on `gui-g2-groundwork` (from `main`): restart when idle,
     validated configuration writing, daemon events, `--json` outputs.
-    G2 and G3 merged 2026-12-02 (unreleased): the groundwork and
+    G2 and G3 merged 2026-12-02 (0.12.0): the groundwork and
     `kp-sync gui` (pages, tray, actions, Qt rescue question). G1c
     merged (owner, 2026-12-02): the tkinter review removed. G4 merged
-    2026-12-02 (unreleased): new key drive wizard and retire dialog,
+    2026-12-02 (0.12.0): new key drive wizard and retire dialog,
     SSH sessions page (add/remove named sessions with a login check,
     start/stop, `end-session`, `retire-session --json`), new database
     wizard (on `setup`), "set up another

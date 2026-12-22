@@ -5,6 +5,18 @@ hold the details; design decisions live in the `design/` chapters.
 
 ## Unreleased
 
+### Before upgrading
+
+A profile that breaks one of these rules no longer loads, so check each
+machine's profile first:
+
+- `hub`, `key_file`, `rclone_config` and an endpoint's `path` are
+  absolute or start with `~`.
+- `cache_timeout`, `dialog_timeout`, `session_key_ttl`,
+  `access_lease_ttl` and `idle_sync_interval` are at least 1.
+- Enabled endpoints have different identities, none starting with `hub:`
+  or `session:`, and none is at the hub's own path.
+
 ### Changed
 
 - An unsynced database is saved to a removable drive only after you
@@ -24,71 +36,8 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
-- zenity windows show their text when it contains `&` or `<` (an entry's
-  title, a remote's name); the question came without it. The password
-  window says which copy it asks about, and a zenity that cannot open
-  the display defers the question instead of answering "No".
-- The hub's path unit works for a hub path with a space or a backslash.
-  Run `kp-sync post-install` or `service install daemon` to rewrite it.
-- A persistent hub that does not exist yet can be created on an
-  encrypted disk; it was reported as impossible to verify. A hub or swap
-  volume that is only partly on an encrypted device is no longer
-  accepted.
-- kp-sync's windows and helper processes no longer import Python files
-  that happen to be in the directory you start them from.
-- A client that connects to a relay and never finishes, such as a PC
-  that went to sleep, gives its place up. Sixteen of them blocked every
-  other client until the relay was restarted, and one that stopped
-  reading the database held up another's save.
-- Wrong passwords sent to a relay at the same time count one by one, so
-  the limit of about 10 per minute holds; each group sent together used
-  to pass it as one.
-- A relay whose start fails on the intermediary (a port in use, a busy
-  `key_dir`) no longer leaves a socket in `/tmp` there at each attempt,
-  and one whose socket is removed from `/tmp` reconnects.
-- The key file is never placed on the intermediary by a relay program
-  that is already ending, and one that could not be removed is no longer
-  reported as removed.
-- Stopping a relay while it is connecting ends at once and without an
-  error, and a malformed message from the intermediary cannot leave a
-  relay running without its connection.
-- `doctor` reports a relay certificate that has expired as an error, and
-  names a TLS key that needs a passphrase instead of asking for it.
-- `relay users add` refuses a name with a character that made the whole
-  users file unreadable.
-- A relay or daemon killed in the middle of a request no longer makes
-  every later stop of the relay fail with "unfinished uploads": the next
-  start clears the leftover, keeping a complete database as a backup.
-- A clock that was set back during a KeePass save no longer blocks the
-  relay until the clock catches up.
-- A session's key expires at the right time when `TZ` differs from the
-  system's time zone, and not up to a minute early.
-- A profile named `default` no longer shares its cached password with
-  the configuration that has no profile (you are asked once more).
-- `doctor` and `service uninstall daemon` report a damaged unit file, and
-  `doctor` a damaged kp-access file, instead of failing.
-- A remote host with a writable session (`kp-sync session -w`) could
-  replace the session's database with a symbolic link, and kp-sync then
-  read and wrote the local file it named. The link is refused now, and
-  nothing the remote puts there can stop the daemon.
-- A session's files are kept, and reported, when its last
-  synchronization could not read its database but the remote left files
-  there, such as an interrupted save. A session whose setup fails leaves
-  no copy behind and needs no synchronization, and one whose key cannot
-  be renewed for a moment goes on.
-- KeePass on Windows can save through the relay while the cloud or
-  another copy is out of reach. The save was refused after KeePass had
-  deleted the old file. A relay start that failed is tried again with
-  its synchronization, not without it.
-- The daemon answers while it finishes the cleanup of an ended session
-  or relay; it could stay silent for up to a minute at a time.
-- `kp-sync run` opens the existing database, with a notification, when
-  the synchronization before it fails, as it does when the cloud is out
-  of reach.
-- A command run over `ssh -X` no longer moves the daemon's windows to
-  that login's display when the daemon has the desktop's.
-- `sync --dry-run` no longer delays the synchronization of a save made
-  just before it, and `eject` says why a drive cannot be unmounted.
+#### Synchronization and history
+
 - A database file found in the hub's place after a restart of the
   machine, or after the hub was removed, is an unknown copy, compared
   with your password. It was taken for an edit of the version the hub
@@ -98,37 +47,48 @@ hold the details; design decisions live in the `design/` chapters.
   history folders could be read, as for a single copy, and identical
   ones after you confirm. With the cloud out of reach they started a
   second history.
-- A changed copy on a `readonly` endpoint no longer stops the
-  synchronization of the others: it is kept as a backup and reported
-  once, as documented.
+- KeePassXC with automatic reload turned off could undo newer changes: 30
+  seconds after an update, its own check of the file was taken for a
+  reload, and a later save of its old copy was no longer checked.
+- Changing only the database's encryption settings (key derivation or
+  cipher) is synchronized; with a cached password it was taken for a
+  plain re-save and undone.
+- Two machines that recorded the same saved file over different versions
+  no longer make every later synchronization stop with "merged state is
+  invalid".
+- A copy that holds the newest version but has no record (a hub after
+  its path or `/etc/machine-id` changed) updates the others instead of
+  asking for the password to merge.
 - Two machines with the same identity (a cloned disk) no longer leave
   history that cannot be merged again after a failed publication.
 - Retiring a session, machine or drive after a write was interrupted
   no longer makes every later synchronization fail.
-- A damaged base in one history store is taken from another store, and
-  a base that two machines uploaded to Google Drive at the same moment
-  no longer stops the synchronization as a duplicate.
+- `[baseline] keep_days = 0` no longer makes a synchronization fail
+  after it has written the copies, and retiring a session, copy or
+  drive after `keep_days` without a synchronization no longer empties
+  the history.
 - Conflict answers are kept when the synchronization restarts, also for
   several copies and for a phone's stale save. `restore` asks for the
   current password when the cached one opens only the older version.
-- Unplugging a drive, or the end of an ssh session, at the moment a
-  synchronization or `status` starts no longer makes it fail, and a drive
-  plugged in again at that moment stays registered.
-- One damaged session record no longer makes `status` fail.
-- `kp-sync restore --file` and the drive commands (`attach`, `up`,
-  `detach`, `down`, `eject`) accept a relative path: the daemon looked
-  for it in its own directory. A relative `--config` file is written as
-  an absolute path into units and udevmon's actions.
-- One damaged backup or cached base no longer makes `kp-sync history`
-  and the window's History page fail: `history` lists it with its
-  problem (`problem` in `history --json`).
-- `drive-setup` enables kp-sync's own udevmon action when it is
-  disabled (it counted as present, so the drive was never attached),
-  recognizes the default profile's existing actions instead of adding
-  them twice, and says what was saved when udevmon's trigger does not
-  answer.
-- `drive-retire` changes the udevmon device you name when several match
-  the drive, else the one in kp-sync's drop-in.
+- A damaged base in one history store is taken from another store, and
+  a base that two machines uploaded to Google Drive at the same moment
+  no longer stops the synchronization as a duplicate.
+- A changed copy on a `readonly` endpoint no longer stops the
+  synchronization of the others: it is kept as a backup and reported
+  once, as documented.
+- A damaged database copy is reported as such instead of stopping the
+  synchronization with an internal error.
+- A backup is kept when the clock has gone back, and a failed one leaves
+  no partial file.
+- A database held only by this machine and one of its sessions counts
+  as not synced: logout would have lost it without a rescue offer. The
+  offer also comes after a failed synchronization, and an outstanding
+  notification, an unusual or full drive, the file's mode or the host
+  name no longer prevent it.
+- `repair-history --apply` is no longer blocked by the pending decision
+  that asks for it.
+- `sync --dry-run` no longer delays the synchronization of a save made
+  just before it, and `eject` says why a drive cannot be unmounted.
 - When the `rclone rcd` server breaks off or hangs during a transfer, it
   is stopped, so no late write can follow. An on-the-fly remote
   (`:sftp,host=...:`) uses rclone commands.
@@ -138,62 +98,121 @@ hold the details; design decisions live in the `design/` chapters.
   ranges in `NO_PROXY`) or through `RCLONE_HTTP_PROXY`.
 - A disabled cloud no longer appears in `status` as not reached, nor
   delays the warning about changes that wait for the cloud.
-- `kp-sync setup` writes relative paths as absolute ones and refuses the
-  alias `kp-sync` at the start; ending its input (Ctrl-D) changes
-  nothing. Completion works with several directories in
-  `BASH_COMPLETION_USER_DIR`.
-- `status` with a daemon of another version, `sync --no-daemon` on a
-  damaged database, `gui` and `end-session` without `XDG_RUNTIME_DIR`,
-  and Ctrl-C (exit status 130) print a message, not a traceback.
-- A drive that stops answering cannot block the daemon for ever while it
-  looks for drives.
-- A session whose owner was killed is cleaned up also while its parent
-  process has not noticed.
-- The window's **Test lookup** says so when the local database is damaged
-  instead of failing.
+
+#### Security
+
+- A remote host with a writable session (`kp-sync session -w`) could
+  replace the session's database with a symbolic link, and kp-sync then
+  read and wrote the local file it named. The link is refused now, and
+  nothing the remote puts there can stop the daemon.
+- kp-sync's windows and helper processes no longer import Python files
+  that happen to be in the directory you start them from.
+- A persistent hub that does not exist yet can be created on an
+  encrypted disk; it was reported as impossible to verify. A hub or swap
+  volume that is only partly on an encrypted device is no longer
+  accepted.
+- Wrong passwords sent to a relay at the same time count one by one, so
+  the limit of about 10 per minute holds; each group sent together used
+  to pass it as one.
+- The key file is never placed on the intermediary by a relay program
+  that is already ending, and one that could not be removed is no longer
+  reported as removed.
+- A profile named `default` no longer shares its cached password with
+  the configuration that has no profile (you are asked once more).
+- A session's key expires at the right time when `TZ` differs from the
+  system's time zone, and not up to a minute early.
+
+#### Daemon and applications
+
+- `kp-sync run` opens the existing database, with a notification, when
+  the synchronization before it fails, as it does when the cloud is out
+  of reach.
 - After you close an application that kp-sync started, its final sync
   starts within seconds. It could wait for the next poll (15 minutes by
   default, never with polling off).
-- KeePassXC with automatic reload turned off could undo newer changes: 30
-  seconds after an update, its own check of the file was taken for a
-  reload, and a later save of its old copy was no longer checked.
-- An unusual process name, an odd line in KeePassXC's settings or a used
-  up inotify limit no longer keeps the daemon from running.
-- An ssh session is no longer closed when the daemon cannot be reached,
-  and its client no longer waits for ever for one that never starts.
 - `discover = false` also ignores a KeePassXC that another profile starts
   while the daemon runs.
 - `kp-sync run` works without `wmctrl` while KeePassXC is running, and
   passes file names containing `$` unchanged.
+- A command run over `ssh -X` no longer moves the daemon's windows to
+  that login's display when the daemon has the desktop's.
+- zenity windows show their text when it contains `&` or `<` (an entry's
+  title, a remote's name); the question came without it. The password
+  window says which copy it asks about, and a zenity that cannot open
+  the display defers the question instead of answering "No".
+- Questions appear in kp-sync's own windows also with a `dialog_timeout`
+  above 24 days; none did, and each was deferred.
+- The daemon answers while it finishes the cleanup of an ended session
+  or relay; it could stay silent for up to a minute at a time.
+- A drive that stops answering cannot block the daemon for ever while it
+  looks for drives.
+- An unusual process name, an odd line in KeePassXC's settings or a used
+  up inotify limit no longer keeps the daemon from running.
 - A failed shutdown inhibitor (no logind) is reported, not started again
   on every check.
+- The hub's path unit works for a hub path with a space or a backslash.
+  Run `kp-sync post-install` or `service install daemon` to rewrite it.
+- `kp-sync restore --file` and the drive commands (`attach`, `up`,
+  `detach`, `down`, `eject`) accept a relative path: the daemon looked
+  for it in its own directory. A relative `--config` file is written as
+  an absolute path into units and udevmon's actions.
+
+#### Drives
+
+- `drive-setup` enables kp-sync's own udevmon action when it is
+  disabled (it counted as present, so the drive was never attached),
+  recognizes the default profile's existing actions instead of adding
+  them twice, and says what was saved when udevmon's trigger does not
+  answer.
+- `drive-retire` changes the udevmon device you name when several match
+  the drive, else the one in kp-sync's drop-in.
+- Unplugging a drive, or the end of an ssh session, at the moment a
+  synchronization or `status` starts no longer makes it fail, and a drive
+  plugged in again at that moment stays registered.
+
+#### SSH sessions
+
+- A session's files are kept, and reported, when its last
+  synchronization could not read its database but the remote left files
+  there, such as an interrupted save. A session whose setup fails leaves
+  no copy behind and needs no synchronization, and one whose key cannot
+  be renewed for a moment goes on.
+- An ssh session is no longer closed when the daemon cannot be reached,
+  and its client no longer waits for ever for one that never starts.
+- A session whose owner was killed is cleaned up also while its parent
+  process has not noticed.
+
+#### Relay
+
+- KeePass on Windows can save through the relay while the cloud or
+  another copy is out of reach. The save was refused after KeePass had
+  deleted the old file. A relay start that failed is tried again with
+  its synchronization, not without it.
+- A client that connects to a relay and never finishes, such as a PC
+  that went to sleep, gives its place up. Sixteen of them blocked every
+  other client until the relay was restarted, and one that stopped
+  reading the database held up another's save.
+- A relay whose start fails on the intermediary (a port in use, a busy
+  `key_dir`) no longer leaves a socket in `/tmp` there at each attempt,
+  and one whose socket is removed from `/tmp` reconnects.
+- Stopping a relay while it is connecting ends at once and without an
+  error, and a malformed message from the intermediary cannot leave a
+  relay running without its connection.
+- A relay or daemon killed in the middle of a request no longer makes
+  every later stop of the relay fail with "unfinished uploads": the next
+  start clears the leftover, keeping a complete database as a backup.
+- A clock that was set back during a KeePass save no longer blocks the
+  relay until the clock catches up.
+- `doctor` reports a relay certificate that has expired as an error, and
+  names a TLS key that needs a passphrase instead of asking for it.
+- `relay users add` refuses a name with a character that made the whole
+  users file unreadable.
 - A relay error raised on an intermediary with Python 3.11 or 3.12
   shows the relay program's source lines in its traceback again (only
   3.13 showed them).
-- `[baseline] keep_days = 0` no longer makes a synchronization fail
-  after it has written the copies, and retiring a session, copy or
-  drive after `keep_days` without a synchronization no longer empties
-  the history.
-- Two machines that recorded the same saved file over different versions
-  no longer make every later synchronization stop with "merged state is
-  invalid".
-- A copy that holds the newest version but has no record (a hub after
-  its path or `/etc/machine-id` changed) updates the others instead of
-  asking for the password to merge.
-- Changing only the database's encryption settings (key derivation or
-  cipher) is synchronized; with a cached password it was taken for a
-  plain re-save and undone.
-- A database held only by this machine and one of its sessions counts
-  as not synced: logout would have lost it without a rescue offer. The
-  offer also comes after a failed synchronization, and an outstanding
-  notification, an unusual or full drive, the file's mode or the host
-  name no longer prevent it.
-- `repair-history --apply` is no longer blocked by the pending decision
-  that asks for it.
-- A backup is kept when the clock has gone back, and a failed one leaves
-  no partial file.
-- A damaged database copy is reported as such instead of stopping the
-  synchronization with an internal error.
+
+#### Window
+
 - Settings, relays and sessions changed in the window are checked with
   the profile's own hub path. An endpoint at that path was accepted, and
   the profile then no longer loaded.
@@ -204,10 +223,26 @@ hold the details; design decisions live in the `design/` chapters.
   could show the earlier preview as the one for the new answers.
 - Saving a relay in the window no longer turns the relays' login entry
   on again after you turned it off in the desktop's settings.
-- Questions appear in kp-sync's own windows also with a `dialog_timeout`
-  above 24 days; none did, and each was deferred.
 - An endpoint can be added in Settings to a profile that writes them as
   `endpoints = [{...}]`.
+- The window's **Test lookup** says so when the local database is damaged
+  instead of failing.
+
+#### Commands
+
+- One damaged backup or cached base no longer makes `kp-sync history`
+  and the window's History page fail: `history` lists it with its
+  problem (`problem` in `history --json`).
+- One damaged session record no longer makes `status` fail.
+- `doctor` and `service uninstall daemon` report a damaged unit file, and
+  `doctor` a damaged kp-access file, instead of failing.
+- `kp-sync setup` writes relative paths as absolute ones and refuses the
+  alias `kp-sync` at the start; ending its input (Ctrl-D) changes
+  nothing. Completion works with several directories in
+  `BASH_COMPLETION_USER_DIR`.
+- `status` with a daemon of another version, `sync --no-daemon` on a
+  damaged database, `gui` and `end-session` without `XDG_RUNTIME_DIR`,
+  and Ctrl-C (exit status 130) print a message, not a traceback.
 - The command shown by the previews of `retire-copy` and `drive-retire`
   can be pasted as it is when a name has spaces.
 
