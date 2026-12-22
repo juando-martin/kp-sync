@@ -126,6 +126,8 @@ class SaveWatch:
         with self.lock:
             if operation == "PUT" and path != self.database:
                 self.uploads[user] = path
+            elif operation == "PUT":
+                self.pending = None  # saved directly: no MOVE to come
             elif operation == "DELETE" and path == self.database:
                 self.pending = (user, self.uploads.get(user, ""), self.clock())
             elif operation == "MOVE" and destination == self.database:
@@ -133,15 +135,19 @@ class SaveWatch:
                 if self.uploads.get(user) == path:
                     del self.uploads[user]
 
-    def due(self, force=False):
-        """The ``(user, temporary path)`` to complete now, or None."""
+    def due(self, force=False, *, take=True):
+        """The ``(user, temporary path)`` to complete now, or None.
+
+        Unless ``take`` is false, it is due only this once.
+        """
         with self.lock:
             if self.pending is None:
                 return None
             user, path, when = self.pending
             if not force and self.clock() - when < self.window:
                 return None
-            self.pending = None
+            if take:
+                self.pending = None
             return user, path
 
 
@@ -194,6 +200,9 @@ class RelayState:
         self.ports = {}  # port -> "https" or "http"
         self.stopping = False
         self.operation_lock = threading.Lock()
+        # One password check at a time: guesses sent together would all
+        # pass the limits before the first one failed.
+        self.check_lock = threading.Lock()
         self.count_lock = threading.Lock()
         self.in_progress = 0
         self.last_error = {}
@@ -247,17 +256,21 @@ class RelayState:
         Returns:
             None when nothing was due, else whether the MOVE succeeded.
         """
-        due = self.saves.due(force)
-        if due is None:
+        if self.saves.due(force, take=False) is None:
             return None
-        user, path = due
-        if not path:
-            log.error(
-                f"relay {self.name}: a save by {user} deleted the database "
-                "without an upload to move onto it; see kp-sync status"
-            )
-            return False
         with self.operation_lock:
+            # Asked again: the client's own MOVE may have been running.
+            due = self.saves.due(force)
+            if due is None:
+                return None
+            user, path = due
+            if not path:
+                log.error(
+                    f"relay {self.name}: a save by {user} deleted the "
+                    "database without an upload to move onto it; see "
+                    "kp-sync status"
+                )
+                return False
             try:
                 self.perform(
                     "MOVE",
@@ -266,7 +279,12 @@ class RelayState:
                     identified_user=user,
                     peer_address="",
                 )
-            except (AccessOperationError, ClientError, ProtocolError) as exc:
+            except (
+                AccessOperationError,
+                ClientError,
+                ProtocolError,
+                OSError,
+            ) as exc:
                 log.error(
                     f"relay {self.name}: cannot complete an interrupted "
                     f"save ({exc}); its upload stays in the staging "
@@ -287,6 +305,9 @@ class RelayServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     """A threading HTTP server on the relay's unix socket."""
 
     daemon_threads = True
+    # The relay program forwards up to 16 connections at once; one that
+    # finds the queue full is refused.
+    request_queue_size = 32
 
     def __init__(self, path, state):
         self.state = state
@@ -391,12 +412,26 @@ class Handler(BaseHTTPRequestHandler):
     def too_many(self):
         wait = self.server.state.limits.blocked(self.peer)
         if wait:
-            self.refuse(
-                429,
-                f"too many failed logins; retry in {wait} s",
-            )
+            self.refuse_blocked(wait)
             return True
         return False
+
+    def refuse_blocked(self, wait):
+        self.refuse(429, f"too many failed logins; retry in {wait} s")
+
+    def credentials(self, header):
+        """The user of valid credentials, or None after replying."""
+        state = self.server.state
+        user = None
+        with state.check_lock:
+            wait = state.limits.blocked(self.peer)
+            if not wait:
+                user = state.check_credentials(self.peer, header)
+        if wait:
+            self.refuse_blocked(wait)
+        elif user is None:
+            self.refuse(403, "invalid credentials")
+        return user
 
     def operation(self, name, **fields):
         """Run a daemon operation; return ``(ok, result)``."""
@@ -437,16 +472,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(
                 403, "credentials are not accepted over HTTP; use HTTPS"
             )
-        if self.too_many():
-            return None
         if header is not None:
             # Wrong credentials never fall through to the dialog: the
             # open would succeed and only the save fail.
-            user = state.check_credentials(self.peer, header)
+            user = self.credentials(header)
             if user is None:
-                return self.refuse(403, "invalid credentials")
+                return None
             with state.operation_lock:
-                return self.serve_database(user)
+                data = self.approved_database(user)
+            return self.send_database(data, user)
+        if self.too_many():
+            return None
         if (
             self.scheme == "https"
             and settings.get("challenge_basic_auth")
@@ -478,7 +514,8 @@ class Handler(BaseHTTPRequestHandler):
                 ):
                     if not self.ask():
                         return None
-                return self.serve_database(None)
+                data = self.approved_database(None)
+            return self.send_database(data, None)
         finally:
             state.limits.release(self.peer)
 
@@ -506,7 +543,9 @@ class Handler(BaseHTTPRequestHandler):
         log.info(f"relay {state.name}: approved {self.peer}")
         return True
 
-    def serve_database(self, user):
+    def approved_database(self, user):
+        """The staged database, once the key file is placed; None after
+        replying. Needs the operation lock."""
         state = self.server.state
         ok, path = self.operation(
             "GET", file_path=state.database, identified_user=user or ""
@@ -516,7 +555,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             data = path.read_bytes()
         except OSError as exc:
-            return self.refuse(502, f"cannot read the staged database: {exc}")
+            self.refuse(502, f"cannot read the staged database: {exc}")
+            return None
         if state.deliver_key is not None:
             try:
                 placed = state.deliver_key()
@@ -524,7 +564,16 @@ class Handler(BaseHTTPRequestHandler):
                 log.error(f"relay {state.name}: key delivery failed: {exc}")
                 placed = False
             if not placed:
-                return self.refuse(503, "the key file could not be placed")
+                self.refuse(503, "the key file could not be placed")
+                return None
+        return data
+
+    def send_database(self, data, user):
+        """Send ``data`` without the operation lock: a client that
+        stops reading must not hold up another one's save."""
+        if data is None:
+            return None
+        state = self.server.state
         log.info(
             f"relay {state.name}: sent the database to {self.peer}"
             + (f" ({user})" if user else "")
@@ -548,10 +597,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.scheme != "https":
             self.refuse(403, "file operations need HTTPS")
             return None
-        if self.too_many():
-            return None
         header = self.headers.get("Authorization")
         if header is None:
+            if self.too_many():
+                return None
             log.info(
                 f"relay {state.name}: asked {self.peer} for credentials "
                 f"({self.command} without them)"
@@ -562,10 +611,7 @@ class Handler(BaseHTTPRequestHandler):
                 headers=[("WWW-Authenticate", REALM)],
             )
             return None
-        user = state.check_credentials(self.peer, header)
-        if user is None:
-            self.refuse(403, "invalid credentials")
-        return user
+        return self.credentials(header)
 
     def in_directory(self, path):
         return (
@@ -584,12 +630,17 @@ class Handler(BaseHTTPRequestHandler):
         length = self.headers.get("Content-Length")
         if length is None:
             return self.refuse(411, "Content-Length required")
-        if not length.strip().isdigit():
+        length = length.strip()
+        if not length.isascii() or not length.isdigit() or len(length) > 18:
             return self.refuse(400, "invalid Content-Length")
         size = int(length)
         if size > state.settings.get("max_put_bytes", 64 << 20):
             return self.refuse(413, "upload too large")
-        payload = self.rfile.read(size)
+        try:
+            payload = self.rfile.read(size)
+        except OSError as exc:
+            # Logged, or a save that failed would leave no trace.
+            return self.refuse(408, f"the upload stopped: {exc}")
         if len(payload) != size:
             return self.refuse(400, "incomplete upload")
         with state.operation_lock:

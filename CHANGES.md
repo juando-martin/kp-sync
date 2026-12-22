@@ -36,6 +36,26 @@ hold the details; design decisions live in the `design/` chapters.
   accepted.
 - kp-sync's windows and helper processes no longer import Python files
   that happen to be in the directory you start them from.
+- A client that connects to a relay and never finishes, such as a PC
+  that went to sleep, gives its place up. Sixteen of them blocked every
+  other client until the relay was restarted, and one that stopped
+  reading the database held up another's save.
+- Wrong passwords sent to a relay at the same time count one by one, so
+  the limit of about 10 per minute holds; each group sent together used
+  to pass it as one.
+- A relay whose start fails on the intermediary (a port in use, a busy
+  `key_dir`) no longer leaves a socket in `/tmp` there at each attempt,
+  and one whose socket is removed from `/tmp` reconnects.
+- The key file is never placed on the intermediary by a relay program
+  that is already ending, and one that could not be removed is no longer
+  reported as removed.
+- Stopping a relay while it is connecting ends at once and without an
+  error, and a malformed message from the intermediary cannot leave a
+  relay running without its connection.
+- `doctor` reports a relay certificate that has expired as an error, and
+  names a TLS key that needs a passphrase instead of asking for it.
+- `relay users add` refuses a name with a character that made the whole
+  users file unreadable.
 - A relay or daemon killed in the middle of a request no longer makes
   every later stop of the relay fail with "unfinished uploads": the next
   start clears the leftover, keeping a complete database as a backup.

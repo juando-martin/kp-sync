@@ -7,7 +7,6 @@ import ipaddress
 import json
 import os
 import socket
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -18,7 +17,12 @@ from kp_sync import log, remote_bootstrap
 from kp_sync.paths import ensure_private_directory
 from kp_sync.relay import users
 from kp_sync.relay.channel import ssh_argv
-from kp_sync.relay.settings import python_hint, relay_directory
+from kp_sync.relay.settings import (
+    KeyPassphrase,
+    python_hint,
+    relay_directory,
+    server_context,
+)
 
 
 def users_file(config, relay=None, file=None):
@@ -148,14 +152,6 @@ def cert_command(
 MAX_PEM = 1024 * 1024
 
 
-class _Encrypted(Exception):
-    """The key asked for a passphrase."""
-
-
-def _no_passphrase():
-    raise _Encrypted
-
-
 def import_command(config, name, cert_source, key_source, *, force=False):
     """Copy an existing certificate and key into relay ``name``'s files.
 
@@ -197,17 +193,14 @@ def import_command(config, name, cert_source, key_source, *, force=False):
                 os.fsync(output.fileno())
         # The copies are checked: what is written is what was checked.
         try:
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            context.load_cert_chain(
-                str(new_cert), str(new_key), password=_no_passphrase
-            )
-        except _Encrypted:
+            server_context(new_cert, new_key)
+        except KeyPassphrase:
             log.error(
                 f"{key_source} needs a passphrase; the relay needs an "
                 "unencrypted key (openssl pkey -in KEY -out NEW_KEY)"
             )
             return 1
-        except (ssl.SSLError, OSError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             log.error(
                 f"{cert_source} and {key_source} are not a PEM certificate "
                 f"and its matching key: {exc}"

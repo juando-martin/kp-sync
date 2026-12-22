@@ -31,7 +31,11 @@ from kp_sync.paths import ensure_private_directory
 from kp_sync.relay import daemon_ops, refusals, users
 from kp_sync.relay.channel import Channel
 from kp_sync.relay.http import RelayServer, RelayState
-from kp_sync.relay.settings import MAX_KEY_FILE
+from kp_sync.relay.settings import (
+    MAX_KEY_FILE,
+    KeyPassphrase,
+    server_context,
+)
 
 SAVE_WAIT = 60
 POLL = 5
@@ -48,17 +52,14 @@ class RelayError(RuntimeError):
 
 def ssl_context(settings):
     """The server TLS context (TLS 1.2 or newer) from the settings."""
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
-        context.load_cert_chain(
-            str(settings["tls_cert"]), str(settings["tls_key"])
-        )
-    except (OSError, ssl.SSLError) as exc:
+        context = server_context(settings["tls_cert"], settings["tls_key"])
+    except (OSError, KeyPassphrase) as exc:
         raise RelayError(
             f"cannot load the TLS certificate {settings['tls_cert']} and "
             f"key {settings['tls_key']}: {exc}"
         ) from exc
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     return context
 
 

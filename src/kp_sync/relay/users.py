@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import stat
+import unicodedata
 from pathlib import Path
 
 from kp_sync.paths import atomic_write, ensure_private_directory
@@ -33,7 +34,8 @@ def valid_name(name):
     """Return whether ``name`` may be a user name.
 
     kp-access's rules, so a migrated ``users.ini`` loads: not empty, no
-    ``:`` (the field separator) or control characters, no surrounding
+    ``:`` (the field separator), control characters, line separators or
+    lone surrogates (the file could not hold them), no surrounding
     spaces (lines are trimmed), not starting with ``#`` (a comment).
     Names such as ``DOMAIN\\user`` or with inner spaces are valid.
     """
@@ -43,7 +45,9 @@ def valid_name(name):
         and name == name.strip()
         and not name.startswith("#")
         and ":" not in name
-        and all(ord(c) >= 32 and ord(c) != 127 for c in name)
+        and not any(
+            unicodedata.category(c) in {"Cc", "Cs", "Zl", "Zp"} for c in name
+        )
     )
 
 
@@ -147,7 +151,11 @@ def add(path, name, password):
     if not password:
         raise UsersError("empty password")
     users = load(path)
-    users[name] = hash_password(password)
+    try:
+        users[name] = hash_password(password)
+    except UnicodeEncodeError:
+        # Its text would quote the password.
+        raise UsersError("the password is not valid text") from None
     _write(path, users)
 
 

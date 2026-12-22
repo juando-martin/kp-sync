@@ -175,6 +175,12 @@ class RelayProgramTest(unittest.TestCase):
         config.update(changes)
         return {k: v for k, v in config.items() if v is not None}
 
+    def another_forward(self):
+        """A second ssh connection's own forward socket."""
+        forward = Forward(self.root / f"fwd-{time.monotonic_ns()}.sock")
+        self.addCleanup(forward.close)
+        return forward.path
+
     def start(self, **changes):
         program = Program(self, self.python)
         program.send("config", **self.config(**changes))
@@ -280,7 +286,9 @@ class RelayProgramTest(unittest.TestCase):
         with socket.socket() as taken:
             taken.bind(("127.0.0.1", 0))
             taken.listen(1)
-            program = self.start(ports=[taken.getsockname()[1]])
+            program = self.start(
+                ports=[taken.getsockname()[1]], socket=self.another_forward()
+            )
             self.assertEqual(program.event()["code"], "bind")
             self.assertEqual(program.wait(), 3)
         self.assertEqual(self.key_path.read_bytes(), b"old key")
@@ -288,7 +296,7 @@ class RelayProgramTest(unittest.TestCase):
 
     def test_second_program_on_the_key_dir_is_busy(self):
         first = self.started()
-        second = self.start()
+        second = self.start(socket=self.another_forward())
         started = time.monotonic()
         event = second.event()
         self.assertEqual(event["code"], "key-busy")
@@ -297,7 +305,7 @@ class RelayProgramTest(unittest.TestCase):
         self.assertIsNone(first.proc.poll())
 
         # One whose holder exits within the retry proceeds.
-        third = self.start()
+        third = self.start(socket=self.another_forward())
         time.sleep(1)
         first.send("bye")
         self.assertEqual(first.wait(), 0)
@@ -427,14 +435,15 @@ class RelayProgramTest(unittest.TestCase):
     def test_failed_forward_is_reported_once(self):
         program = self.started()
         port = program.listening["ports"][0]
-        os.unlink(self.forward.path)
+        self.forward.server.shutdown(socket.SHUT_RDWR)
+        self.forward.close()
         for _ in range(2):
             with self.connect(port) as client:
                 self.assertEqual(client.recv(10), b"")
         event = program.event()
         self.assertEqual(event["ev"], "error")
         self.assertIn("cannot forward a connection", event["message"])
-        self.assertIn("FileNotFoundError", event["message"])
+        self.assertIn("ConnectionRefusedError", event["message"])
         program.send("bye")
         self.assertNotIn("error", [e["ev"] for e in program.drain()])
 
@@ -636,6 +645,7 @@ ALLOWED_MODULES = {
     "signal",
     "socket",
     "stat",
+    "struct",
     "subprocess",
     "sys",
     "threading",
@@ -656,6 +666,7 @@ ALLOWED_ATTRIBUTES = {
         "SOCK_STREAM",
         "SOL_SOCKET",
         "SO_REUSEADDR",
+        "SO_SNDTIMEO",
         "getaddrinfo",
         "gethostbyaddr",
         "socket",

@@ -307,7 +307,7 @@ database's directory, else 404; `access_ops` then applies its stricter
 rule (the database or its `name.*` siblings).
 
 Responses: `200` database (`application/octet-stream`, no-cache
-headers); `204` PUT/DELETE/MOVE done; `401` with `WWW-Authenticate:
+headers); `204` PUT/DELETE/MOVE done; `408` an upload that stopped; `401` with `WWW-Authenticate:
 Basic realm="kp-sync"` (HTTPS only, below); `403` with a text reason;
 `429` "too many failed logins; retry in N s"; `400`, `411`, `413`
 (`max_put_bytes`); `502` daemon unreachable, a lost or never-received
@@ -329,7 +329,8 @@ for the user to retry.
 per line (PBKDF2-HMAC-SHA256, 200,000 iterations for new entries; `#`
 comments), the format of kp-access's `users.ini`, so a migrated file
 works as is: user names follow kp-access's rules (not empty, at most 256
-characters, no `:` or control characters, no surrounding spaces, not
+characters, no `:`, control characters or line separators, no
+surrounding spaces, not
 starting with `#`), so `DOMAIN\user` or names with spaces load; logs
 show a client's name only when it is valid. Hashes are compared in constant time. Passwords are never
 logged; failed checks log the user name only.
@@ -356,6 +357,8 @@ addresses):
 - After a failed credential check the peer is backed off for 1 s,
   doubling up to 60 s, reset by a success or 10 minutes without
   failures; globally failed checks draw from a bucket of 10 per minute.
+  Checks run one at a time and look at these limits first, so guesses
+  sent together count like others.
   While backed off or the bucket is empty, every request from it gets 429
   without a password check or dialog. The request whose check failed
   gets 403.
@@ -393,7 +396,8 @@ addresses):
 5. Approved: daemon GET, read the staged database into memory, deliver
    the key if the profile has one (`put-key`, wait up to 10 s for
    `key-placed`; failure → 503 and no database bytes; after a timeout
-   also `remove-key`), then send the database.
+   also `remove-key`), then send the database, outside the operation
+   lock: a client that stops reading must not delay another one's save.
 
 **PUT/DELETE/MOVE** need valid credentials over HTTPS and never reach the
 dialog. Without `Authorization` they get **401** (KeePass's .NET client
@@ -480,7 +484,9 @@ event (once per peer per minute). The laptop logs it and keeps the last
 anything but a plain IP address is ignored), which the Relays page
 lists (PLAN 40). Otherwise connect to the forward
 socket, write the PROXY line (for an IPv4-mapped peer both addresses
-unmapped and `TCP4`), and copy bytes both ways until either side closes.
+unmapped and `TCP4`), and copy bytes both ways until the laptop closes.
+A client still connected 10 s after that, or one that takes no data for
+60 s, is cut off, so that it cannot keep its place.
 Payload bytes are never parsed, stored or logged.
 
 ### Exit
@@ -489,8 +495,12 @@ On control-channel EOF, `bye`, no heartbeat for 35 s, or SIGTERM/SIGINT/
 SIGHUP: remove the key file if it is still an inode this program placed
 or adopted, close the listeners, unlink the forward socket if it is still
 the inode it verified, emit `bye` if possible, exit 0 (1 after an
-unexpected exception, with the same cleanup). The start exits come
-before any key is placed or adopted and remove nothing.
+unexpected exception, with the same cleanup). From the key's removal on,
+`put-key` is refused. The program also ends, after an `error`, when a
+connection finds the forward socket removed or replaced (a cleaner of
+`/tmp`): the laptop then reconnects with a new one. The start exits come
+before any key is placed or adopted and remove only the verified forward
+socket, which sshd would leave behind.
 
 ### Key file
 
@@ -518,7 +528,7 @@ before any key is placed or adopted and remove nothing.
 
 ## Control channel
 
-JSON lines (UTF-8, at most 1 MiB each) on ssh's stdin/stdout after the
+JSON lines (UTF-8, at most 1 MiB each; a longer one ends the session) on ssh's stdin/stdout after the
 bootstrap, each side writing under one lock; an unknown `op` answers
 `error`. No version negotiation: the laptop always sends the program it
 speaks.

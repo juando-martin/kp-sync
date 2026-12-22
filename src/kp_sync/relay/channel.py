@@ -30,6 +30,8 @@ BOOTSTRAP_TIMEOUT = 30
 #: the unreachable notice) instead of a silent kill.
 CONNECT_TIMEOUT = 20
 KEY_TIMEOUT = 10
+#: Longest control line accepted, in bytes.
+MAX_LINE = 1 << 20
 BYE_TIMEOUT = 10
 BACKOFF = (5, 10, 20, 40, 60)
 BACKOFF_RESET = 300
@@ -49,6 +51,13 @@ def _python_missing(lines, settings) -> bool:
         python in line and ("not found" in line or "No such file" in line)
         for line in lines
     )
+
+
+def _shown(value) -> str:
+    """Text from the intermediary for the log: one line, no control
+    characters, not endless."""
+    text = str(value)[:2000]
+    return "".join(c if c.isprintable() else " " for c in text)
 
 
 class Fatal(Exception):
@@ -164,8 +173,8 @@ class Channel:
                 return False
 
     def _relog_stderr(self, stream):
-        for raw in iter(stream.readline, b""):
-            line = raw.decode("utf-8", "replace").rstrip()
+        for raw in iter(lambda: stream.readline(1 << 16), b""):
+            line = _shown(raw.decode("utf-8", "replace").rstrip())
             if not line:
                 continue
             self.stderr_lines = (self.stderr_lines + [line])[-20:]
@@ -177,18 +186,24 @@ class Channel:
                 log.error(f"relay {self.name}: {line}")
 
     def _events(self, stream, events):
+        # However it ends, the reader must learn it: the session waits
+        # for the final None.
         try:
-            for raw in iter(stream.readline, b""):
+            for raw in iter(lambda: stream.readline(MAX_LINE + 1), b""):
+                if len(raw) > MAX_LINE:
+                    log.error(f"relay {self.name}: control line too long")
+                    break
                 try:
                     event = json.loads(raw)
-                except ValueError:
+                except (ValueError, RecursionError):
                     log.error(f"relay {self.name}: invalid control line")
                     continue
                 if isinstance(event, dict):
                     events.put(event)
         except (OSError, ValueError):
             pass
-        events.put(None)
+        finally:
+            events.put(None)
 
     # one attempt
 
@@ -251,6 +266,9 @@ class Channel:
         )
         relog.start()
         try:
+            if self.closing.is_set():
+                # close() came before there was an ssh to end.
+                return 0, None
             return self._session(proc, remote_socket, relog)
         finally:
             with self.write_lock:
@@ -314,7 +332,8 @@ class Channel:
                 return 0, None
             if event.get("ev") == "error":
                 code = event.get("code")
-                message = event.get("message", "")
+                code = code if isinstance(code, str) else None
+                message = _shown(event.get("message", ""))
                 if code in FATAL_CODES:
                     raise Fatal(f"the relay program refused: {message}")
                 if code not in {"bind", "key-busy"}:
@@ -326,9 +345,14 @@ class Channel:
             "pid": event.get("pid"),
             "start_time": event.get("start_time"),
         }
-        if not isinstance(self.previous["start_time"], int):
+        if not all(isinstance(x, int) for x in self.previous.values()):
             self.previous = None
-        ports = event.get("ports", [])
+        ports = event.get("ports")
+        if not isinstance(ports, list) or not all(
+            type(port) is int for port in ports
+        ):
+            log.error(f"relay {self.name}: invalid listening message")
+            return 0, None
         if self.on_ports is not None:
             self.on_ports(ports)
         log.info(
@@ -358,7 +382,9 @@ class Channel:
 
     def _handle(self, event):
         kind = event.get("ev")
-        if kind in {"key-placed", "error"} and "id" in event:
+        if not isinstance(kind, str):
+            return
+        if kind in {"key-placed", "error"} and type(event.get("id")) is int:
             waiter = self.waiters.get(event["id"])
             if waiter is not None:
                 waiter.put(event)
@@ -366,11 +392,11 @@ class Channel:
         if kind == "key-removed":
             log.info(
                 f"relay {self.name}: key file removed "
-                f"({event.get('reason', '?')})"
+                f"({_shown(event.get('reason', '?'))})"
             )
         elif kind == "rejected":
             log.info(
-                f"relay {self.name}: refused {event.get('peer', '?')} "
+                f"relay {self.name}: refused {_shown(event.get('peer', '?'))} "
                 "(not in allowed_hosts)"
             )
             if self.on_refused is not None:
@@ -382,7 +408,8 @@ class Channel:
                         f"{exc}"
                     )
         elif kind == "error":
-            log.error(f"relay {self.name}: {event.get('message', '')}")
+            message = _shown(event.get("message", ""))
+            log.error(f"relay {self.name}: {message}")
         elif kind == "bye":
             log.info(f"relay {self.name}: the relay program is ending")
 
@@ -418,7 +445,7 @@ class Channel:
                 if event is not None:
                     log.error(
                         f"relay {self.name}: key file not placed: "
-                        f"{event.get('message', '')}"
+                        f"{_shown(event.get('message', ''))}"
                     )
                 return False
             return True
@@ -442,6 +469,8 @@ class Channel:
             try:
                 ran, code = self.attempt()
             except Fatal as exc:
+                if self.closing.is_set():
+                    break  # the stop reached a program still starting
                 log.error(f"relay {self.name}: {exc}")
                 return 1
             if self.stop.is_set():

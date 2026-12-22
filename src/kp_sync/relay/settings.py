@@ -9,6 +9,7 @@ configuration chapter; rules: the relay chapter.
 
 import posixpath
 import re
+import ssl
 from pathlib import Path
 
 from kp_sync.relay import hosts
@@ -52,6 +53,29 @@ def python_hint(name: str, python: str) -> str:
         f"remote_python in [relays.{name}] to another one there, e.g. "
         f'"python3.12" or a full path'
     )
+
+
+class KeyPassphrase(ValueError):
+    """The TLS key needs a passphrase, which a relay cannot ask for."""
+
+
+def _no_passphrase():
+    raise KeyPassphrase(
+        "the key needs a passphrase; the relay needs an unencrypted key "
+        "(openssl pkey -in KEY -out NEW_KEY)"
+    )
+
+
+def server_context(cert, key):
+    """A server TLS context with this PEM certificate and key.
+
+    Raises:
+        KeyPassphrase: The key is encrypted (never asked on a terminal).
+        OSError: They cannot be read or do not match (``ssl.SSLError``).
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(str(cert), str(key), password=_no_passphrase)
+    return context
 
 
 def relay_directory(home):

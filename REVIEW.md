@@ -200,6 +200,13 @@ None open.
   `sftp_serve.py` or `remote_bootstrap.py`. Left as is: a writable
   session or an authenticated relay user can fill the runtime
   directory's memory.
+- 2026-12-22, at `fee4bec`: `relay/`, all modules. Findings fixed in
+  `Review fixes: the relay's stalled clients, password limits and exits`;
+  nothing found in `hosts.py`, `refusals.py` or `daemon_ops.py`. Left as
+  is: a key file already at `key_dir/key_name` is taken for a leftover
+  and removed or replaced (design, "Key file"); a flood of failed logins
+  also locks out valid users for its duration; whoever may connect can
+  hold the 16 places for as long as the laptop's read timeout (30 s).
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

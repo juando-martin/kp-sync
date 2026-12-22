@@ -25,6 +25,7 @@ import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -37,6 +38,10 @@ LOOKUP_TIMEOUT = 3.0
 LOOKUP_CACHE = 60.0
 REJECT_INTERVAL = 60.0
 START_RETRY = 5.0
+# A client that takes nothing for SEND_TIMEOUT, or is still connected
+# CLOSE_GRACE after the laptop closed, gives up its place.
+SEND_TIMEOUT = 60
+CLOSE_GRACE = 10.0
 
 # The detached cleaner: removes a key file whose relay program was
 # killed without its exit cleanup. Arguments: temporary path, final
@@ -255,6 +260,11 @@ class AllowList(object):
                 return cached[1]
         found = self._lookup(address)
         with self.lock:
+            self.cache = {
+                k: v
+                for k, v in self.cache.items()
+                if now - v[0] < LOOKUP_CACHE
+            }
             self.cache[key] = (now, found)
         return found
 
@@ -429,6 +439,8 @@ class Relay(object):
         self.stop = threading.Event()
         self.stop_reason = None
         self.channel_open = True
+        self.signalled = False
+        self.closed = False  # exit cleanup done: no more keys
         self.listeners = []
         self.ports = []
         self.socket_path = config["socket"]
@@ -464,6 +476,14 @@ class Relay(object):
         if self.stop_reason is None:
             self.stop_reason = reason
         self.stop.set()
+
+    def on_signal(self, number, frame):
+        """Note a signal; ``run`` acts on it.
+
+        Only a flag: a handler can interrupt the main thread while it
+        holds the stop event's lock, and setting it would wait for ever.
+        """
+        self.signalled = True
 
     def read_loop(self):
         try:
@@ -680,6 +700,7 @@ class Relay(object):
             remove_file(self.key_path(), inode)
         except OSError as exc:
             self.emit("error", message="removing key: %s" % exc)
+            return
         self.emit("key-removed", reason=reason)
 
     def put_key(self, ident, data):
@@ -695,6 +716,9 @@ class Relay(object):
             return
         digest = hashlib.sha256(content).hexdigest()
         with self.key_lock:
+            if self.closed:
+                self.emit("error", id=ident, message="the relay is ending")
+                return
             if self.key is not None and self.key[1] == digest:
                 try:
                     st = os.lstat(self.key_path())
@@ -718,7 +742,7 @@ class Relay(object):
             self.key_dir,
             ".%s.%s.tmp" % (self.key_name, os.urandom(8).hex()),
         )
-        fd = None
+        fd = inode = None
         try:
             fd = os.open(
                 temporary,
@@ -757,10 +781,12 @@ class Relay(object):
         except OSError as exc:
             if fd is not None:
                 os.close(fd)
-            try:
-                remove_file(temporary, os.lstat(temporary).st_ino)
-            except OSError:
-                pass
+            # Under either name: it may have failed after the rename.
+            for path in (temporary, self.key_path()):
+                try:
+                    remove_file(path, inode)
+                except OSError:
+                    pass
             self.emit("error", id=ident, message="placing key: %s" % exc)
             return
         self.key = (inode, digest, time.monotonic() + self.key_wait)
@@ -818,6 +844,11 @@ class Relay(object):
                 last = self.rejected.get(str(peer))
                 report = last is None or now - last >= REJECT_INTERVAL
                 if report:
+                    self.rejected = {
+                        p: t
+                        for p, t in self.rejected.items()
+                        if now - t < REJECT_INTERVAL
+                    }
                     self.rejected[str(peer)] = now
             if report:
                 self.emit("rejected", peer=str(peer))
@@ -834,21 +865,58 @@ class Relay(object):
             address[1],
             local[1],
         )
-        st = os.lstat(self.socket_path)
-        if (st.st_dev, st.st_ino) != self.socket_inode:
+        if not self.socket_is_ours():
+            # Removed or replaced (a cleaner of /tmp): no connection can
+            # be forwarded again, so end and let the laptop reconnect.
+            if not self.stop.is_set():
+                self.emit(
+                    "error",
+                    message="the forward socket is gone; ending so that "
+                    "the laptop reconnects",
+                )
+                self.request_stop("socket")
             return
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             upstream.connect(self.socket_path)
             upstream.sendall(line.encode("ascii"))
-            back = threading.Thread(
-                target=_pump, args=(upstream, client), daemon=True
+            client.setsockopt(
+                socket.SOL_SOCKET,
+                socket.SO_SNDTIMEO,
+                struct.pack("ll", SEND_TIMEOUT, 0),
             )
-            back.start()
-            _pump(client, upstream)
-            back.join()
+            onward = threading.Thread(
+                target=_pump, args=(client, upstream), daemon=True
+            )
+            onward.start()
+            _pump(upstream, client)
+            # The laptop has answered and closed. A client that never
+            # closes must not keep its place for ever.
+            onward.join(CLOSE_GRACE)
+            for end in (client, upstream):
+                try:
+                    end.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            onward.join()
         finally:
             upstream.close()
+
+    def socket_is_ours(self):
+        """Whether the forward socket is still the one verified."""
+        try:
+            st = os.lstat(self.socket_path)
+        except OSError:
+            return False
+        return (st.st_dev, st.st_ino) == self.socket_inode
+
+    def unlink_socket(self):
+        """Remove the forward socket (sshd leaves it) if it is ours."""
+        if self.socket_is_ours():
+            try:
+                os.unlink(self.socket_path)
+            except OSError:
+                pass
 
     # lifecycle
 
@@ -860,6 +928,8 @@ class Relay(object):
                 target=self.accept_loop, args=(listener,), daemon=True
             ).start()
         while not self.stop.wait(0.2):
+            if self.signalled:
+                self.request_stop("signal")
             now = time.monotonic()
             if now - self.last_message > self.heartbeat_timeout:
                 self.request_stop("heartbeat")
@@ -870,6 +940,7 @@ class Relay(object):
     def cleanup(self):
         """Exit cleanup: key, listeners, forward socket, ``bye``."""
         with self.key_lock:
+            self.closed = True
             try:
                 self.remove_key("exit")
             except Exception:
@@ -880,12 +951,7 @@ class Relay(object):
             except OSError:
                 pass
             listener.close()
-        try:
-            st = os.lstat(self.socket_path)
-            if (st.st_dev, st.st_ino) == self.socket_inode:
-                os.unlink(self.socket_path)
-        except OSError:
-            pass
+        self.unlink_socket()
         self.emit("bye")
 
 
@@ -931,12 +997,8 @@ def main(inp=None, out=None):
         say("error", message=str(exc), code=exc.code)
         return exc.status
     relay = Relay(inp, out, config)
-
-    def on_signal(number, frame):
-        relay.request_stop("signal")
-
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(number, on_signal)
+        signal.signal(number, relay.on_signal)
     status = 0
     try:
         relay.start()
@@ -944,6 +1006,7 @@ def main(inp=None, out=None):
         relay.emit("error", message=str(exc), code=exc.code)
         for listener in relay.listeners:
             listener.close()
+        relay.unlink_socket()
         return exc.status
     except BaseException:
         traceback.print_exc()

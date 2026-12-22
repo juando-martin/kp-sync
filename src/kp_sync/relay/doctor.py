@@ -12,7 +12,11 @@ import subprocess
 import time
 
 from kp_sync.relay import users
-from kp_sync.relay.settings import MAX_KEY_FILE
+from kp_sync.relay.settings import (
+    MAX_KEY_FILE,
+    KeyPassphrase,
+    server_context,
+)
 
 EXPIRY_WARNING = 30 * 24 * 3600
 
@@ -69,12 +73,17 @@ def relay_checks(config, *, runner=subprocess.run, now=time.time):
         prefix = f"relay:{name}"
         if settings["https_port"]:
             try:
-                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-                context.load_cert_chain(
-                    str(settings["tls_cert"]), str(settings["tls_key"])
-                )
+                server_context(settings["tls_cert"], settings["tls_key"])
                 end = _certificate_end(settings["tls_cert"], runner)
-                if end is not None and end - now() < EXPIRY_WARNING:
+                if end is not None and end <= now():
+                    checks.append(
+                        (
+                            f"{prefix}:tls",
+                            False,
+                            "the certificate has expired (kp-sync relay cert)",
+                        )
+                    )
+                elif end is not None and end - now() < EXPIRY_WARNING:
                     checks.append(
                         (
                             f"{prefix}:tls",
@@ -87,7 +96,7 @@ def relay_checks(config, *, runner=subprocess.run, now=time.time):
                     checks.append(
                         (f"{prefix}:tls", True, "certificate and key load")
                     )
-            except (OSError, ssl.SSLError) as exc:
+            except (OSError, KeyPassphrase) as exc:
                 checks.append(
                     (
                         f"{prefix}:tls",
