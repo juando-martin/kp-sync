@@ -507,20 +507,63 @@ def generate_key(
     return private, f"{found.group(1)} {found.group(2)}"
 
 
-def _outcome_clean(outcome, record: SessionRecord) -> bool:
-    """Check whether sync results allow removal of this session copy."""
+def unfinished_reason(
+    manager: SessionManager, record: SessionRecord, outcome
+) -> str | None:
+    """Tell why a session's copy must stay after its post-sync.
+
+    Args:
+        manager: Session manager locating the staged files.
+        record: Session whose access was withdrawn.
+        outcome: The post-sync's result, or ``None`` if it failed.
+
+    Returns:
+        The reason, or ``None`` when the copy can be removed.
+    """
     if record.mode == "ro" and record.confined:
-        return True
+        return None
+    if (
+        not isinstance(outcome, dict)
+        or outcome.get("action") in {"pending", "unavailable"}
+        or outcome.get("pending")
+        or record.identity in outcome.get("missing", ())
+    ):
+        return "its post-sync did not complete"
+    classified = outcome.get("classifications")
+    if (
+        not isinstance(classified, dict)
+        or classified.get(record.identity, "missing") != "missing"
+    ):
+        return None
+    # The run did not read this copy: nothing the remote left may go.
+    config = manager.config
+    key_file = config.key_file.name if config.key_file is not None else None
+    try:
+        left = sorted(
+            entry.name
+            for entry in os.scandir(manager.store.staging_path(record.id))
+            if entry.name != key_file
+        )
+    except FileNotFoundError:
+        return None
+    if not left:
+        return None
+    # Quoted: the remote chose these names, and they go to the log.
+    names = ", ".join(repr(name) for name in left[:5])
     return (
-        isinstance(outcome, dict)
-        and outcome.get("action") not in {"pending", "unavailable"}
-        and not outcome.get("pending")
-        and record.identity not in outcome.get("missing", ())
+        f"its database could not be read and it holds {names}; "
+        "bring a save back with kp-sync restore --merge --file, then "
+        "remove the files"
     )
 
 
 def finish_session(
-    manager: SessionManager, record: SessionRecord, sync, *, remote=None
+    manager: SessionManager,
+    record: SessionRecord,
+    sync,
+    *,
+    remote=None,
+    unused: bool = False,
 ) -> bool:
     """Revoke access, post-sync the copy, and remove it only on success.
 
@@ -529,6 +572,8 @@ def finish_session(
         record: Session being closed.
         sync: Callback that performs the daemon-owned post-sync.
         remote: Optional callback removing the remote key directory.
+        unused: The remote never had access and the staged copy is as
+            it was made: remove it without a post-sync.
 
     Returns:
         ``True`` if cleanup completed; otherwise local files remain.
@@ -540,6 +585,10 @@ def finish_session(
     manager.revoke(record)
     if remote is not None:
         remote()
+    if unused:
+        manager.discard(record)
+        info("Session cleanup complete")
+        return True
     info(
         "Session access closed; finishing synchronization before "
         "removing local session files..."
@@ -549,11 +598,12 @@ def finish_session(
     except Exception as exc:
         error(f"post-sync of session {record.id} failed: {exc}")
         outcome = None
-    if not _outcome_clean(outcome, record):
+    reason = unfinished_reason(manager, record, outcome)
+    if reason is not None:
         error(
             f"session {record.id} kept at "
             f"{manager.store.staging_path(record.id)}: "
-            "its post-sync did not complete; the daemon will retry"
+            f"{reason}; the daemon will retry"
         )
         return False
     manager.discard(record)
@@ -685,8 +735,11 @@ def run_session(
     port = settings["tunnel_port"]
     started = False
     returncode = 1
+    staged = store.staging_path(session_id) / config.db_name
+    snapshot = None
     try:
         stage_session(manager, session_id, record=record)
+        snapshot = EndpointFingerprint.from_file(staged).sha256
         private, public = generate_key(manager, session_id, runner)
         store.save(record)
         manager.authkeys.update(
@@ -773,6 +826,7 @@ def run_session(
                 old_handlers[sig] = signal.signal(sig, stop)
             began = time.monotonic()
             unleased = False
+            unrenewed = False
             while True:
                 try:
                     returncode = proc.wait(timeout=POLL)
@@ -787,7 +841,14 @@ def run_session(
                         if not unleased:
                             unleased = True
                             error(f"session lease lost, retrying: {exc}")
-                    record = manager.renew(record)
+                    try:
+                        record = manager.renew(record)
+                        unrenewed = False
+                    except (RuntimeError, OSError, ValueError) as exc:
+                        # The open mount needs no key; try again.
+                        if not unrenewed:
+                            unrenewed = True
+                            error(f"session key not renewed, retrying: {exc}")
             if returncode == 255 and time.monotonic() - began < 10:
                 error(
                     f"ssh failed at once; if port {port} is already in use "
@@ -842,4 +903,13 @@ def run_session(
             current = store.load(session_id)
         except SessionError:
             current = record
-        finish_session(manager, current, sync, remote=remote_cleanup)
+        # Without ssh the remote had no way in: a setup that failed
+        # needs no synchronization, nor a copy kept without a record.
+        unused = not started and (
+            not os.path.lexists(staged)
+            or snapshot is None
+            or EndpointFingerprint.from_file(staged).sha256 == snapshot
+        )
+        finish_session(
+            manager, current, sync, remote=remote_cleanup, unused=unused
+        )

@@ -26,12 +26,16 @@ class SessionEndpoint(FileEndpoint):
             Read-only copies are targets; writable copies allow edits.
         """
         self.record = record
+        staging = store.staging_path(record.id)
         super().__init__(
             record.identity,
-            store.staging_path(record.id) / database_name,
+            staging / database_name,
             identity=record.identity,
             optional=True,
             on_unavailable="skip",
             foreign_writers=record.mode == "rw",
         )
+        # The remote can put a symbolic link there: name the link, which
+        # is refused, never the file outside the session it points to.
+        self.path = staging.resolve() / database_name
         self.never_source = record.mode == "ro"

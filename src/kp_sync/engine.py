@@ -1263,7 +1263,9 @@ class SyncEngine:
         """Revalidate cleanup and runtime evidence under both locks."""
         from kp_sync.access_ops import access_identity
 
-        if any(record.identity == identity for record in store.records()):
+        # A damaged one is no reason: its files are checked below.
+        records = store.records(on_error=lambda *_: None)
+        if any(record.identity == identity for record in records):
             raise SyncError(f"session {identity} is still recorded")
         progress = {
             entry_identity: owner_id

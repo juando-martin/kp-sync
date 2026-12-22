@@ -173,8 +173,9 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
   `auto`): `tty` if the requesting client has a terminal and waits;
   otherwise `gui` if the daemon has a display; otherwise `none`. The
   daemon takes `DISPLAY` / `WAYLAND_DISPLAY` / `DBUS_SESSION_BUS_ADDRESS`
-  from the systemd user manager's environment and, if they are missing
-  there, from the first client that has them.
+  from the systemd user manager's environment and from its clients (a
+  new desktop login has a new display). A display forwarded by ssh
+  (`HOST:N`) never replaces the one it has.
 - **Pending decisions**: a decision that cannot be asked now (no UI, the
   client did not wait, *Later*, dialog timeout, locked screen) is recorded
   in `pending.json` (what is needed, which copies, since when), and all

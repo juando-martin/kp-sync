@@ -152,7 +152,9 @@ command is a short client that sends it a request over a Unix socket.
      at that timeout, the launch request waits for the same pre-sync to
      finish, then launches only if the hub exists. It does not abandon the
      launch merely because downloading the first copy takes longer than
-     the fast-start timeout. If no copy could be
+     the fast-start timeout. A pre-sync that fails is like one that cannot
+     reach the cloud: the application starts on an existing hub, with a
+     notification that names the failure. If no copy could be
      reached and the hub does not exist, the application is not started
      on it: the user is told that no copy of the database is available
      (insert a pendrive or check the cloud), so KeePassXC is never left to
@@ -221,7 +223,10 @@ command is a short client that sends it a request over a Unix socket.
   After successful cleanup, private retirement progress is written before
   staged files are removed. The daemon retries cleanup after a crash, then
   commits the session tombstone and clears progress only after verifying it
-  in runtime history. Pending or failed sync/cleanup leaves the staged data
+  in runtime history. That cleanup runs in a worker, since it can wait
+  for `access-op.lock` and the cloud, and is tried again ten seconds after
+  a failure; the daemon does not exit while it runs. Pending or failed
+  sync/cleanup leaves the staged data
   and recovery record intact. The access `END` uses the same ordering while
   holding `access-op.lock`; access lifecycles have unique history identities
   so cleanup never tombstones a reusable identity.

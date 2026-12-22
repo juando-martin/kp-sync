@@ -15,6 +15,28 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- A remote host with a writable session (`kp-sync session -w`) could
+  replace the session's database with a symbolic link, and kp-sync then
+  read and wrote the local file it named. The link is refused now, and
+  nothing the remote puts there can stop the daemon.
+- A session's files are kept, and reported, when its last
+  synchronization could not read its database but the remote left files
+  there, such as an interrupted save. A session whose setup fails leaves
+  no copy behind and needs no synchronization, and one whose key cannot
+  be renewed for a moment goes on.
+- KeePass on Windows can save through the relay while the cloud or
+  another copy is out of reach. The save was refused after KeePass had
+  deleted the old file. A relay start that failed is tried again with
+  its synchronization, not without it.
+- The daemon answers while it finishes the cleanup of an ended session
+  or relay; it could stay silent for up to a minute at a time.
+- `kp-sync run` opens the existing database, with a notification, when
+  the synchronization before it fails, as it does when the cloud is out
+  of reach.
+- A command run over `ssh -X` no longer moves the daemon's windows to
+  that login's display.
+- `sync --dry-run` no longer delays the synchronization of a save made
+  just before it, and `eject` says why a drive cannot be unmounted.
 - A database file found in the hub's place after a restart of the
   machine, or after the hub was removed, is an unknown copy, compared
   with your password. It was taken for an edit of the version the hub

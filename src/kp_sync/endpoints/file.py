@@ -61,7 +61,11 @@ class FileEndpoint(Endpoint):
         try:
             self._validate_target()
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with self.path.open("rb") as source, target.open("wb") as output:
+            descriptor = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+            with (
+                os.fdopen(descriptor, "rb") as source,
+                target.open("wb") as output,
+            ):
                 os.fchmod(output.fileno(), 0o600)
                 shutil.copyfileobj(source, output)
                 output.flush()

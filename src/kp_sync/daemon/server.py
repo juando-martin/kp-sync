@@ -68,7 +68,11 @@ from kp_sync.engine import (
     endpoints_from_config,
 )
 from kp_sync.endpoints.base import EndpointChanged
-from kp_sync.endpoints.file import _fsync_directory, _rename_noreplace
+from kp_sync.endpoints.file import (
+    _fsync_directory,
+    _rename_noreplace,
+    _sha256_regular_file,
+)
 from kp_sync import log
 from kp_sync.log import debug, error, info, logged, set_log_file
 from kp_sync.lock import file_lock
@@ -79,7 +83,7 @@ from kp_sync.paths import (
     ensure_run_dir,
 )
 from kp_sync.pending import PendingError, PendingStore, _read_private_json
-from kp_sync.sessions.session import SessionManager, _outcome_clean
+from kp_sync.sessions.session import SessionManager, unfinished_reason
 from kp_sync.ui.base import UI
 from kp_sync.ui.factory import create_ui, progress_backend
 from kp_sync.ui.none import NoneUI
@@ -99,6 +103,22 @@ def file_hash(path):
             return hashlib.file_digest(source, "sha256").hexdigest()
     except FileNotFoundError:
         return None
+
+
+def adopt_display(environment):
+    """Take a client's display variables into the daemon's environment.
+
+    A display forwarded by ssh (``HOST:N``) goes with its login, so it
+    never replaces the one the daemon has.
+    """
+    host = environment.get("DISPLAY", "").rpartition(":")[0]
+    if (
+        host not in {"", "unix"}
+        and "WAYLAND_DISPLAY" not in environment
+        and (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    ):
+        return
+    os.environ.update(environment)
 
 
 class RemoteUI(UI):
@@ -462,6 +482,10 @@ class Controller:
         self.reported_bad_sessions = set()
         self.next_session_scan = 0
         self.next_line_sweep = 0
+        # One retirement worker at a time; it can wait for locks and
+        # the cloud, which the tick must not.
+        self.retiring = False
+        self.next_retirement = 0
         self.leases = LeaseStore(
             self.directory,
             access_ttl=config.daemon["access_lease_ttl"],
@@ -711,8 +735,9 @@ class Controller:
         try:
             PendingStore(self.directory).load()
         except PendingError as exc:
-            self.pending_error = str(exc)
-            self.leases.take("pending", "pending")
+            with self.guard:
+                self.pending_error = str(exc)
+                self.leases.take("pending", "pending")
             raise RuntimeError(
                 "sync is disabled because pending decisions are invalid: "
                 f"{exc}"
@@ -724,7 +749,9 @@ class Controller:
                     self.queued_sync = None
                 self.inflight += 1
                 self.sync_runs += 1
-                self.triggers.due = None
+                if not request.get("dry_run", False):
+                    # A dry run does not do what a trigger asked for.
+                    self.triggers.due = None
             ended = "failed"
             try:
                 mode = request.get("ui", self.config.ui["mode"])
@@ -746,9 +773,9 @@ class Controller:
                     ),
                 )
                 ui = self._ui(request, connection, progress)
-                engine = self.engine_factory(ui)
                 before = file_hash(self.config.hub)
                 try:
+                    engine = self.engine_factory(ui)
                     with progress:
                         if request.get("command") == "restore":
                             outcome = engine.restore(
@@ -898,7 +925,15 @@ class Controller:
                     if self.queued_sync is future:
                         self.queued_sync = None
 
-        task = self.pool.submit(log.run_for, listeners, execute)
+        try:
+            task = self.pool.submit(log.run_for, listeners, execute)
+        except RuntimeError:
+            # The daemon has stopped: nobody may wait for this run.
+            with self.guard:
+                if self.queued_sync is future:
+                    self.queued_sync = None
+            future.cancel()
+            raise
         debug(
             "sync queued"
             + (f" for {request['command']}" if "command" in request else "")
@@ -1341,9 +1376,7 @@ class Controller:
                     )
                 if not database.is_file() or database.is_symlink():
                     raise AccessOperationError("staged database is missing")
-                self._activate_access(
-                    request, connection, refill_missing=False
-                )
+                self._activate_access(request, connection)
                 self._refresh_stale_access_copy(request, connection, database)
             return {"action": access_result("GET")}
 
@@ -1351,7 +1384,9 @@ class Controller:
             self.directory / ACCESS_LOCK_FILE,
             self.config.sync["lock_timeout"],
         ):
-            self._activate_access(request, connection, refill_missing=False)
+            # A write never waits for the other copies: KeePass has
+            # already deleted the old file when it asks for the MOVE.
+            self._take_access_lease(request, connection)
             access_sync, _ = apply_file_operation(
                 self.config,
                 self.directory,
@@ -1406,41 +1441,48 @@ class Controller:
             self.leases.take(ACCESS_LEASE, ACCESS_LEASE_KIND)
             self.triggers.leases_changed(True)
         if created or new_lease:
-            outcome = self.queue_sync(request, connection).result()
-            if (
-                outcome.get("pending")
-                or outcome.get("missing")
-                or outcome.get("action") == "unavailable"
-            ):
-                with self.guard:
-                    self.leases.release(ACCESS_LEASE)
-                    self.triggers.leases_changed(bool(self.leases.leases))
+            clean = False
+            try:
+                outcome = self.queue_sync(request, connection).result()
+                clean = not (
+                    outcome.get("pending")
+                    or outcome.get("missing")
+                    or outcome.get("action") == "unavailable"
+                )
+            finally:
+                if not clean:
+                    # With the lease, a retry would skip the pre-sync.
+                    self._release_access_lease()
+            if not clean:
                 raise AccessOperationError(
                     "the relay's access could not start because its "
                     "pre-sync is pending or incomplete"
                 )
         return {"action": access_result("BEGIN")}
 
-    def _activate_access(self, request, connection, *, refill_missing=True):
+    def _release_access_lease(self):
+        with self.guard:
+            self.leases.release(ACCESS_LEASE)
+            self.triggers.leases_changed(bool(self.leases.leases))
+
+    def _take_access_lease(self, request, connection):
+        """Take or renew the lease; a new one syncs later."""
         self._prepare_access_lifecycle()
-        _, database, _ = access_paths(self.config, self.directory)
-        if database.is_symlink():
-            raise AccessOperationError(
-                "staged database must not be a symbolic link"
-            )
-        created = not database.exists()
-        if created and refill_missing:
-            self.queue_sync(request, connection).result()
-            if not self.config.hub.is_file() or self.config.hub.is_symlink():
-                raise AccessOperationError(
-                    "no database copy is available for access staging"
-                )
-            atomic_copy(self.config.hub, database)
         with self.guard:
             new_lease = ACCESS_LEASE not in self.leases.leases
             self.leases.take(ACCESS_LEASE, ACCESS_LEASE_KIND)
             self.triggers.leases_changed(True)
-        if created or new_lease:
+        if new_lease:
+            self.queue_sync(request, connection)
+
+    def _activate_access(self, request, connection):
+        """Take or renew the lease for a GET; a new one pre-syncs."""
+        self._prepare_access_lifecycle()
+        with self.guard:
+            new_lease = ACCESS_LEASE not in self.leases.leases
+            self.leases.take(ACCESS_LEASE, ACCESS_LEASE_KIND)
+            self.triggers.leases_changed(True)
+        if new_lease:
             outcome = self.queue_sync(request, connection).result()
             if (
                 outcome.get("pending")
@@ -1498,9 +1540,7 @@ class Controller:
                 self.config.sync["lock_timeout"],
             ):
                 self._complete_access_cleanup(identity, staging_path)
-            with self.guard:
-                self.leases.release(ACCESS_LEASE)
-                self.triggers.leases_changed(bool(self.leases.leases))
+            self._release_access_lease()
             return {"action": access_result("END")}
         staging, database, _ = access_paths(self.config, self.directory)
         if staging.is_symlink():
@@ -1519,7 +1559,11 @@ class Controller:
         with self.guard:
             self.leases.take(ACCESS_LEASE, ACCESS_LEASE_KIND)
             self.triggers.leases_changed(True)
-        outcome = self.queue_sync(request, connection).result()
+        try:
+            outcome = self.queue_sync(request, connection).result()
+        except BaseException:
+            self._release_access_lease()
+            raise
         clean = (
             not outcome.get("pending")
             and not outcome.get("missing")
@@ -1534,9 +1578,7 @@ class Controller:
                     identity, ACCESS_OWNER_ID
                 )
                 self._complete_access_cleanup(identity, staging)
-        with self.guard:
-            self.leases.release(ACCESS_LEASE)
-            self.triggers.leases_changed(bool(self.leases.leases))
+        self._release_access_lease()
         if not clean:
             raise AccessOperationError(
                 "the relay's post-sync is pending; staged files were retained"
@@ -1632,9 +1674,19 @@ class Controller:
                 raise RuntimeError("cannot eject a drive that is not attached")
             import subprocess
 
-            logged(subprocess.run)(
-                ["umount", "--", str(drive.mountpoint)], check=True, timeout=30
-            )
+            try:
+                logged(subprocess.run)(
+                    ["umount", "--", str(drive.mountpoint)],
+                    check=True,
+                    timeout=30,
+                    capture_output=True,
+                    text=True,
+                )
+            except subprocess.SubprocessError as exc:
+                detail = (getattr(exc, "stderr", None) or "").strip()
+                raise RuntimeError(
+                    f"cannot unmount {drive.mountpoint}: {detail or exc}"
+                ) from exc
         with self.guard:
             detach_drive(self.directory, identity)
             self.leases.release(f"drive:{identity}")
@@ -1679,6 +1731,18 @@ class Controller:
                     "synchronization before launching"
                 )
                 outcome = future.result()
+        except concurrent.futures.CancelledError:
+            raise  # the daemon is stopping
+        except Exception as exc:
+            if not self.config.hub.is_file():
+                raise
+            # As with a cloud out of reach: the hub is usable.
+            error(f"pre-sync failed; launching the existing hub: {exc}")
+            self._notify(
+                "KeePassXC opens this machine's copy, which may be missing "
+                f"changes made elsewhere: the synchronization failed: {exc}"
+            )
+            outcome = {"action": "pre-sync failed"}
         if not self.config.hub.is_file():
             raise RuntimeError(
                 "no database copy available; insert a pendrive or check "
@@ -1879,9 +1943,17 @@ class Controller:
         return list(self.sessions.store.records(on_error=report))
 
     def _session_signature(self, record):
-        return file_hash(
-            self.sessions.store.staging_path(record.id) / self.config.db_name
-        )
+        """Hash the staged file; ``None`` without a regular one.
+
+        The remote decides what is there: a link is not followed.
+        """
+        try:
+            return _sha256_regular_file(
+                self.sessions.store.staging_path(record.id)
+                / self.config.db_name
+            )
+        except OSError:
+            return None
 
     def _snapshot_sessions(self, outcome):
         for record in self._session_records():
@@ -1942,19 +2014,53 @@ class Controller:
         for session_id in set(self.closing_sessions) - {
             record.id for record in records
         }:
-            del self.closing_sessions[session_id]
-        self._process_session_retirements()
+            # Its worker may have just removed it.
+            self.closing_sessions.pop(session_id, None)
+        self._start_retirements(now)
+
+    def _start_retirements(self, now):
+        """Hand pending cleanup to a worker, unless one runs."""
+        directory = self.sessions.store.retirement_directory
+        if (
+            self.retiring
+            or self.stopping
+            or now < self.next_retirement
+            or not any(directory.glob("*.json"))
+        ):
+            return
+        self.retiring = True
+
+        def work():
+            finished = False
+            try:
+                finished = self._process_session_retirements()
+            finally:
+                with self.guard:
+                    self.next_retirement = (
+                        0 if finished else self.clock() + self.RETIRE_RETRY
+                    )
+                    self.retiring = False
+
+        self.requests.submit(log.carried(work))
+
+    #: Seconds before unfinished cleanup is tried again.
+    RETIRE_RETRY = 10
 
     def _process_session_retirements(self):
-        """Finish cleanup after staged data was safely removed."""
+        """Finish cleanup after staged data was safely removed.
+
+        Returns:
+            Whether nothing is left to retry.
+        """
         from kp_sync.state import HistoryState
 
+        finished = True
         store = self.sessions.store
         try:
             pending = store.pending_retirements()
         except Exception as exc:
             error(f"cannot read session retirement progress: {exc}")
-            return
+            return False
         for identity, owner_id, progress_path in pending:
             if owner_id == ACCESS_OWNER_ID:
                 try:
@@ -1977,6 +2083,7 @@ class Controller:
                         f"access cleanup for {identity} is pending: "
                         f"{type(exc).__name__}: {exc}"
                     )
+                    finished = False
                     continue
             else:
                 try:
@@ -1990,6 +2097,7 @@ class Controller:
                     store.remove_files(session_id)
                 except Exception as exc:
                     error(f"cleanup of {identity} is pending: {exc}")
+                    finished = False
                     continue
             try:
                 result = self._engine(None).retire_session(identity)
@@ -2005,6 +2113,7 @@ class Controller:
                     f"retirement of {identity} is pending: "
                     f"{type(exc).__name__}: {exc}"
                 )
+                finished = False
                 continue
             stores = result["shared_stores"]
             if result["publication_error"]:
@@ -2024,6 +2133,7 @@ class Controller:
                     f"{identity} retired in runtime history; shared "
                     f"outcomes: {stores}"
                 )
+        return finished
 
     def _close_dead_session(self, record):
         retry_at = self.clock() + 60
@@ -2031,14 +2141,12 @@ class Controller:
             info(f"closing session {record.id} whose client is gone")
             self.sessions.revoke(record)
             outcome = self.queue_sync({"ui": "none"}).result()
-            if _outcome_clean(outcome, record):
+            reason = unfinished_reason(self.sessions, record, outcome)
+            if reason is None:
                 self.sessions.discard(record)
                 retry_at = None
             else:
-                error(
-                    f"session {record.id} kept: its post-sync did not "
-                    "complete; will retry"
-                )
+                error(f"session {record.id} kept: {reason}; will retry")
         except Exception as exc:
             error(
                 f"closing session {record.id} failed: "
@@ -2182,6 +2290,7 @@ class Controller:
         with self.guard:
             return (
                 self.triggers.should_exit()
+                and not self.retiring
                 and self.inflight == 0
                 and self.queued_sync is None
             )
@@ -2232,7 +2341,7 @@ class Controller:
                             max(0, deadline - self.clock()),
                         )
                     )
-                except (OSError, RuntimeError, ValueError) as exc:
+                except Exception as exc:
                     error(
                         "shutdown rescue failed; runtime copies retained: "
                         f"{exc}"
@@ -2452,8 +2561,7 @@ class Server:
         try:
             while not self.stop_event.is_set():
                 request = validate_request(connection.receive())
-                for key, value in request.get("environment", {}).items():
-                    os.environ[key] = value
+                adopt_display(request.get("environment", {}))
                 sock.settimeout(None)
                 waiting = request.get("wait", True)
                 if request.get("debug"):
@@ -2541,11 +2649,15 @@ class Server:
                 traced.close()
             if token is not None:
                 log.reset_requests(token)
-            self.controller.disconnect(owner)
-            with self.clients_lock:
-                self.clients.discard(sock)
-            connection.close()
-            self.slots.release()
+            try:
+                self.controller.disconnect(owner)
+            except Exception as exc:
+                error(f"releasing a client's leases failed: {exc}")
+            finally:
+                with self.clients_lock:
+                    self.clients.discard(sock)
+                connection.close()
+                self.slots.release()
 
     @staticmethod
     def _report_background_error(future):

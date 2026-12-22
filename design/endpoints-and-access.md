@@ -503,6 +503,14 @@
   and engine never discover these exports as database endpoints. A failed
   or timed-out round trip still revokes its key and cleans runtime files;
   if revocation itself fails, report failure and keep the record until expiry.
+  The remote decides what its directory holds, so kp-sync never follows
+  a symbolic link there: a copy that is not a regular file is treated as
+  missing. When the post-sync could not read the copy but files other
+  than the key file are left (an interrupted save), the session is kept
+  and the message names them; it ends once they are removed. A session
+  whose ssh never started and whose copy is untouched is removed without
+  a post-sync. A key that cannot be renewed is tried again; it never ends
+  the ssh session.
   With `-w` the remote side edits the
   staged copy in place; with `ro` the staged copy is never a source. While
   a session is open its lease keeps the daemon syncing, so its staged copy

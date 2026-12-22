@@ -180,6 +180,13 @@ None open.
   `endpoints/rclone.py`. Findings fixed in `Review fixes: the engine,
   history publication and rclone listings`, among them the finding left
   open for this review (`_use_own_hub_version`).
+- 2026-12-22, at `5415e3a`: `daemon/server.py`, `sessions/session.py`.
+  Findings fixed in `Review fixes: the daemon's server and the session
+  client`. Left as is: `restore`, `run` and the relay's requests hold the
+  lifecycle gate while they wait, also for an answer, so other lifecycle
+  requests (a drive's `attach`, a launch) wait with them; a relay GET
+  refused for an incomplete pre-sync is served when asked again, since
+  the first one took the lease.
 
 ### 2026-12-04 reviews of the unmerged G5 stack (`/code-review high`)
 

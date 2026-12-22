@@ -203,7 +203,11 @@ Two behaviours of the access core, kept from kp-access's owner:
   first, so Windows gets fresh data, but a pending decision or incomplete
   pre-sync refuses that GET with the daemon's reason. Because the lease
   can expire under a running relay, `upgrade` and `post-install` check
-  running relays (a held `relay.lock`), not only leases.
+  running relays (a held `relay.lock`), not only leases. PUT, DELETE and
+  MOVE never wait for a pre-sync nor depend on its result: KeePass has
+  deleted the old file when it asks for the MOVE, so a refusal while the
+  cloud is out of reach would lose the save. A new lease then syncs in
+  the background.
 - The access lease's in-transit marker covers a save between DELETE and
   MOVE for a minute; GETs are refused meanwhile.
 
