@@ -111,6 +111,12 @@ SCALARS: dict[str, tuple[Setting, ...]] = {
     "drives": (
         Setting("notify_stale", "bool", "Notify for stale drives"),
         Setting("directory", "str", "Database folder on a drive"),
+        Setting(
+            "mode",
+            "choice",
+            "What a key drive does here",
+            ("main", "secondary"),
+        ),
     ),
     "sessions": (
         Setting("enabled", "bool", "Enable named SSH sessions"),

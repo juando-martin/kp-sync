@@ -31,7 +31,8 @@ Existing extension points
   DESIGN's User interaction section. Return the declared safe response on
   cancellation; never log protected conflict values.
 * **udevmon:** actions run ``kp-sync --profile P drive-sync up|down
-  --mode main|secondary``, which sends ``up/down`` on the main laptop and
+  --mode main|secondary`` (without ``--mode``, the profile's ``[drives]
+  mode``), which sends ``up/down`` on the main laptop and
   ``attach/detach`` elsewhere. Preserve physical drive identity and the
   shared keydisk pending-marker/lock invariant described in DESIGN.
   kp-sync uses udevmon only through its command line and ``--json``

@@ -129,11 +129,16 @@ def pending_attach_path(profile: str | None, identity: str) -> Path:
 
 @dataclass(frozen=True)
 class Drive:
-    """Registered drive identity, mount point, and attach time."""
+    """Registered drive identity, mount point, and attach time.
+
+    ``mode`` is what its arrival did, which its departure undoes:
+    ``main`` (``up``) or ``secondary`` (``attach``).
+    """
 
     identity: str
     mountpoint: Path
     attached_at: str
+    mode: str = "secondary"
 
 
 def identify_drive(
@@ -197,6 +202,7 @@ def register_drive(
     identity: str,
     *,
     attached_at: str | None = None,
+    mode: str = "secondary",
 ) -> Drive:
     """Register a mounted drive in private profile runtime state."""
     mount = Path(mountpoint).expanduser().resolve()
@@ -209,6 +215,7 @@ def register_drive(
         identity=identity,
         mountpoint=mount,
         attached_at=attached_at or datetime.now(timezone.utc).isoformat(),
+        mode=mode,
     )
     ensure_private_directory(run_directory)
     directory = ensure_private_directory(Path(run_directory) / "drives")
@@ -220,13 +227,16 @@ def list_drives(
     run_directory: str | os.PathLike[str],
     *,
     remove_stale: bool = True,
+    include_stale: bool = False,
     identity_resolver: Callable[
         [str | os.PathLike[str]], str
     ] = identify_drive,
 ) -> list[Drive]:
     """Read attached-drive records and optionally remove stale ones.
 
-    The resolver rejects a different drive at a recorded path. Drives
+    ``include_stale`` returns every record without asking what is
+    mounted. The resolver rejects a different drive at a recorded path.
+    Drives
     attached or detached by another thread or process meanwhile are no
     error: a record that goes is left out, and only a record still as
     it was read is removed as stale.
@@ -249,12 +259,14 @@ def list_drives(
                 identity=_validate_identity(payload["identity"]),
                 mountpoint=Path(payload["mountpoint"]),
                 attached_at=payload["attached_at"],
+                # Records of earlier releases have none: only detach.
+                mode="main" if payload.get("mode") == "main" else "secondary",
             )
         except FileNotFoundError:
             continue
         except (OSError, KeyError, TypeError, ValueError) as exc:
             raise DriveError(f"invalid drive record {path}: {exc}") from exc
-        if _still_mounted(drive, identity_resolver):
+        if include_stale or _still_mounted(drive, identity_resolver):
             drives.append(drive)
         elif remove_stale:
             removed |= _remove_record(path, text)
@@ -316,6 +328,7 @@ def _encode_drive(drive: Drive) -> str:
                 "identity": drive.identity,
                 "mountpoint": str(drive.mountpoint),
                 "attached_at": drive.attached_at,
+                "mode": drive.mode,
             },
             sort_keys=True,
             indent=2,

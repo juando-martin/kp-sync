@@ -412,6 +412,22 @@ Database directory relative to a drive's mount point. Absolute paths and
 are rejected. It does not move the drive's history directory or rescue
 files, which stay at the drive root.
 .TP
+.BR mode " (string)"
+What a key drive does on this machine.
+.BR main :
+plugging it in starts the application, and removing the last one closes it
+and removes a hub in the runtime directory.
+.BR secondary :
+it is only synchronized while it is plugged in. The default is
+.B secondary
+with
+.B hub_persistent = true
+and
+.B main
+otherwise. An explicit
+.B kp-sync drive-sync \-\-mode
+wins.
+.TP
 .B [drives.aliases]
 Optional display names, keyed by the complete
 .B SERIAL:FS_UUID

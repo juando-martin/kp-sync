@@ -751,11 +751,15 @@ The drive is an additional copy: the event becomes
 or
 .BR detach .
 .PP
-Both
+Without
 .B \-\-mode
-and
+the profile's
+.B mode
+in
+.B [drives]
+applies.
 .B \-\-drive\-id
-are required. An
+is required. An
 .B up
 event leaves a short-lived marker that reserves the hub until the daemon
 has registered the drive, so a quick re-insertion during a slow

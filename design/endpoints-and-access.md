@@ -247,9 +247,11 @@
     drive half of the external hook: it validates the drive identity
     against the mount, writes the pending-up marker under `keydisk.lock`,
     submits `up`/`down` (`main`) or `attach`/`detach` (`secondary`) with
-    `--no-wait`, and keeps the marker if submission fails. `--profile`
-    and `--mode` are required; no environment variable or default selects
-    them. It is idempotent and never touches rclone files.
+    `--no-wait`, and keeps the marker if submission fails. The mode
+    comes from the profile (`[drives] mode`, owner 2026-12-23), so one
+    registered command serves every machine; `--mode`, which udevmon's
+    actions still pass, wins over it. No environment variable selects
+    the profile or the mode. It is idempotent and never touches rclone files.
     Accepted requests can be handled out of order, so its `down` marks
     the request as a drive event (`drive_event`), and the daemon ignores
     one for a drive that is attached and still mounted: it came back.

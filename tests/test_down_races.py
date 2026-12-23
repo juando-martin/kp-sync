@@ -32,7 +32,9 @@ DRIVE = "SERIAL:1234-abcd"
 APP_LEASE = "app:keepassxc"
 
 
-class DownRaceTest(unittest.TestCase):
+class DepartureCase(unittest.TestCase):
+    """A daemon with one cloud, whose drive and provider are fakes."""
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -41,7 +43,9 @@ class DownRaceTest(unittest.TestCase):
             patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.root)}),
             patch("kp_sync.daemon.apps.notify_user"),
             # Building the endpoints must not ask about real mounts.
-            patch("kp_sync.engine.list_drives", return_value=[]),
+            patch(
+                "kp_sync.engine.list_drives", autospec=True, return_value=[]
+            ),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -142,6 +146,23 @@ class DownRaceTest(unittest.TestCase):
         self.mounted = False
         self.external.unlink()
 
+    def depart(self, command, **fields):
+        with patch(
+            "kp_sync.daemon.rescue.hub_is_safe_to_remove", return_value=True
+        ):
+            self.controller.handle(
+                validate_request(
+                    {
+                        "command": command,
+                        "drive_id": DRIVE,
+                        "ui": "none",
+                        **fields,
+                    }
+                )
+            )
+
+
+class DownRaceTest(DepartureCase):
     def test_down_syncs_the_last_save_with_the_cloud(self):
         # A run that read the hub before the save ends while KeePassXC
         # closes. (No run can start then: it needs the ``app_gate``.)
@@ -229,21 +250,6 @@ class DownRaceTest(unittest.TestCase):
                 self.depart(command)
                 self.controller._reconcile_drives()
                 self.assertEqual(self.controller.leases.leases, {})
-
-    def depart(self, command, **fields):
-        with patch(
-            "kp_sync.daemon.rescue.hub_is_safe_to_remove", return_value=True
-        ):
-            self.controller.handle(
-                validate_request(
-                    {
-                        "command": command,
-                        "drive_id": DRIVE,
-                        "ui": "none",
-                        **fields,
-                    }
-                )
-            )
 
     def test_the_copy_goes_after_a_departure_that_failed(self):
         self.attach()

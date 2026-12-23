@@ -79,7 +79,17 @@ command is a short client that sends it a request over a Unix socket.
   - an application started without the wrapper, found through D-Bus or
     by process name (see "Applications");
   - an attached pendrive, from `attach` to `detach`, so the drive is kept
-    current and can be removed at any moment;
+    current and can be removed at any moment. A drive that goes without
+    an event (udevmon stopped, a provider that no longer watches it) is
+    found by the drive check, every `poll_interval` and after each sync,
+    and handled as the event that never came, through the same steps.
+    Its record says how it arrived, and the check undoes that: `down`
+    after `up`, `detach` after `attach`, whether the mode came from the
+    profile or `--mode`. A record without it (written before this rule)
+    is only detached. The real event is ignored if it still comes, and
+    the check's if the real one came first or the drive is back. When
+    the system cannot say what is mounted, nothing is gone. Only this
+    check removes a record; a sync of the daemon leaves stale ones;
   - an sshfs session, for the life of the `kp-sync session` client;
   - a relay ([relay chapter](relay.md)), from
     `BEGIN` to `END`, renewed by every operation

@@ -540,6 +540,8 @@ class Controller:
         self.credential_state = {}
         # Accepted departures whose own sync has not ended yet.
         self.departures = 0
+        # Drives the periodic check found gone, and what was done.
+        self.found_gone = {}
         for handle in self.credentials:
             handle.held = self._credentials_held
         # Owned ``rclone rcd`` transports, by endpoint name.
@@ -557,7 +559,9 @@ class Controller:
         self.next_app_scan = 0
         self.next_drive_scan = self.clock()
         self._tick_step("credentials", self._watch_credentials)
-        if self._tick_step("drives", self._reconcile_drives)[0]:
+        # A drive gone meanwhile is left for the first tick's scan.
+        succeeded, scan = self._tick_step("drives", self._reconcile_drives)
+        if succeeded and not scan[0]:
             self.next_drive_scan = self.clock() + (
                 config.daemon["poll_interval"] or 60
             )
@@ -687,15 +691,93 @@ class Controller:
         )
 
     def _reconcile_drives(self):
-        drives = list_drives(
-            self.directory, identity_resolver=self.drive_resolver
+        """Take the leases of mounted drives; find those that are gone.
+
+        Returns:
+            The identities of attached drives no longer mounted, and
+            whether a mounted one had no lease.
+        """
+        recorded = list_drives(
+            self.directory, remove_stale=False, include_stale=True
         )
-        names = {f"drive:{drive.identity}" for drive in drives}
-        for name, lease in list(self.leases.leases.items()):
-            if lease.kind == "drive" and name not in names:
-                self.leases.release(name)
-        for name in names:
-            self.leases.take(name, "drive")
+        mounted = {
+            drive.identity
+            for drive in list_drives(
+                self.directory,
+                remove_stale=False,
+                identity_resolver=self.drive_resolver,
+            )
+        }
+        leased = {
+            name.removeprefix("drive:")
+            for name, lease in self.leases.leases.items()
+            if lease.kind == "drive"
+        }
+        for identity in mounted:
+            self.leases.take(f"drive:{identity}", "drive")
+        gone = leased | {drive.identity for drive in recorded}
+        return gone - mounted, bool(mounted - leased)
+
+    def _depart(self, identity):
+        """Handle a drive found gone as the event that never came.
+
+        It undoes what the drive's arrival did, through the same steps
+        as ``drive-sync down``.
+        """
+        with self.guard:
+            if identity in self.found_gone:
+                return  # accepted already
+            command = "detach"
+            for drive in list_drives(
+                self.directory, remove_stale=False, include_stale=True
+            ):
+                if drive.identity == identity and drive.mode == "main":
+                    command = "down"
+            self.found_gone[identity] = command
+        info(f"drive {identity} is gone without an event; {command}")
+
+        self.accept(
+            {
+                "command": command,
+                "drive_id": identity,
+                "drive_event": True,
+                "found_gone": True,
+            }
+        )
+
+    def accept(self, request, owner=None):
+        """Handle a request in the background, for nobody waiting."""
+        release = self.hold_credentials(request)
+        try:
+            future = self.requests.submit(
+                log.carried(self.handle), request, None, owner
+            )
+        except BaseException:
+            release()
+            raise
+        future.add_done_callback(lambda _done: release())
+        future.add_done_callback(_report_background_error)
+        return future
+
+    def _outdated_event(self, request):
+        """Why a drive event must be ignored, or ``None``."""
+        identity = request["drive_id"]
+        if self._drive_present(request):
+            # Accepted before the drive came back but handled after it.
+            self.found_gone.pop(identity, None)
+            return "is mounted again"
+        with self.guard:
+            if not request.get("found_gone"):
+                if self.found_gone.get(identity) == request["command"]:
+                    return "was found gone already"
+                return None
+            known = f"drive:{identity}" in self.leases.leases or any(
+                drive.identity == identity
+                for drive in list_drives(
+                    self.directory, remove_stale=False, include_stale=True
+                )
+            )
+        return None if known else "has been released meanwhile"
 
     def _engine(self, ui):
         endpoints = list(
@@ -703,8 +785,12 @@ class Controller:
                 self.config,
                 self.directory,
                 rclone_daemons=self.rclone_daemons,
+                # Only the drive check may drop a record: it says how
+                # the drive arrived. Have it look soon.
+                remove_stale_drives=False,
             )
         )
+        self.next_drive_scan = min(self.next_drive_scan, self.clock())
         for endpoint in endpoints:
             credentials = getattr(endpoint, "credentials", None)
             if credentials is not None:
@@ -1300,7 +1386,14 @@ class Controller:
             release = self.hold_credentials(request)
             try:
                 with self.lifecycle_gate:
-                    return self._handle(request, connection, owner)
+                    try:
+                        return self._handle(request, connection, owner)
+                    except BaseException:
+                        if request.get("found_gone"):
+                            # The real event, if it comes, must be
+                            # handled: it waits for this gate.
+                            self.found_gone.pop(request["drive_id"], None)
+                        raise
             finally:
                 release()
         return self._handle(request, connection, owner)
@@ -1370,7 +1463,13 @@ class Controller:
                     "drive identity does not match the mounted filesystem"
                 )
             with self.guard:
-                drive = register_drive(self.directory, mount, identity)
+                drive = register_drive(
+                    self.directory,
+                    mount,
+                    identity,
+                    mode="main" if command == "up" else "secondary",
+                )
+                self.found_gone.pop(drive.identity, None)
                 self.leases.take(f"drive:{drive.identity}", "drive")
             with file_lock(
                 ensure_run_dir() / "keydisk.lock",
@@ -1381,13 +1480,14 @@ class Controller:
                 _fsync_directory(marker.parent)
         elif command == "attach":
             raise ProtocolError("attach requires a mountpoint")
-        if request.get("drive_event") and self._drive_present(request):
-            # Accepted before the drive came back but handled after it.
-            info(
-                f"{command} ignored: drive {request['drive_id']} is mounted "
-                "again"
-            )
-            return {"action": "drive still attached"}
+        if request.get("drive_event") and request.get("drive_id"):
+            outdated = self._outdated_event(request)
+            if outdated is not None:
+                info(
+                    f"{command} ignored: drive {request['drive_id']} "
+                    f"{outdated}"
+                )
+                return {"action": "drive event ignored"}
         if command in {"detach", "down", "eject"}:
             self._detach(request, eject=command == "eject")
             if command in {"down", "eject"}:
@@ -2255,26 +2355,17 @@ class Controller:
 
             def reconcile():
                 with self.guard:
-                    previous_drives = {
-                        name
-                        for name, lease in self.leases.leases.items()
-                        if lease.kind == "drive"
-                    }
-                    self._reconcile_drives()
-                    current_drives = {
-                        name
-                        for name, lease in self.leases.leases.items()
-                        if lease.kind == "drive"
-                    }
-                return previous_drives, current_drives
+                    gone, arrived = self._reconcile_drives()
+                for identity in sorted(gone):
+                    self._depart(identity)
+                return arrived
 
-            succeeded, drive_sets = self._tick_step("drives", reconcile)
+            succeeded, arrived = self._tick_step("drives", reconcile)
             if succeeded:
-                previous_drives, current_drives = drive_sets
                 self.next_drive_scan = self.clock() + (
                     self.config.daemon["poll_interval"] or 60
                 )
-                if previous_drives != current_drives:
+                if arrived:
                     self.triggers.trigger(immediate=True)
 
         def watch_hub():
@@ -2704,19 +2795,7 @@ class Server:
                         raise ProtocolError(
                             "terminal UI requires a waiting client"
                         )
-                    release = self.controller.hold_credentials(request)
-                    try:
-                        future = self.controller.requests.submit(
-                            log.carried(self.controller.handle),
-                            request,
-                            None,
-                            owner,
-                        )
-                    except BaseException:
-                        release()
-                        raise
-                    future.add_done_callback(lambda _done: release())
-                    future.add_done_callback(self._report_background_error)
+                    self.controller.accept(request, owner)
                     connection.send(
                         {"type": "accepted", "result": {"action": "accepted"}}
                     )
@@ -2779,14 +2858,14 @@ class Server:
                 connection.close()
                 self.slots.release()
 
-    @staticmethod
-    def _report_background_error(future):
-        try:
-            future.result()
-        except concurrent.futures.CancelledError:
-            info("background request cancelled during daemon stop")
-        except Exception as exc:
-            error(f"background request failed: {type(exc).__name__}: {exc}")
+
+def _report_background_error(future):
+    try:
+        future.result()
+    except concurrent.futures.CancelledError:
+        info("background request cancelled during daemon stop")
+    except Exception as exc:
+        error(f"background request failed: {type(exc).__name__}: {exc}")
 
 
 def run(config):

@@ -5,6 +5,19 @@ hold the details; design decisions live in the `design/` chapters.
 
 ## Unreleased
 
+### Added
+
+- `[drives] mode` in a profile says what a key drive does on that
+  machine, `main` or `secondary`; `drive-sync` needs no `--mode` any
+  more, and one given still wins. Nothing changes without it.
+
+### Changed
+
+- A key drive that disappears without an event, for example while
+  udevmon is stopped, is now handled as if it had been unplugged, at the
+  next periodic check: where a drive starts KeePassXC, that also closes
+  it. Until now it was only no longer shown as attached.
+
 ### Fixed
 
 - Unplugging a key drive that carries the cloud credentials while a

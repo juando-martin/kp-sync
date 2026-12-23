@@ -60,6 +60,7 @@ keep_days = 180
 [drives]
 directory = "kp"
 notify_stale = true
+mode = "main"                    # "secondary" by default with hub_persistent
 
 [drives.aliases]
 "1111222233334444:AB12-CD34" = "Daily key"

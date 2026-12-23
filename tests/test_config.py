@@ -12,6 +12,16 @@ from kp_sync.config import ConfigError, load_config, require_encrypted_hub
 
 
 class ConfigTest(unittest.TestCase):
+    def test_an_unknown_drive_mode_is_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "config.toml"
+            path.write_text('[drives]\nmode = "both"\n')
+            with self.assertRaisesRegex(ConfigError, "drives.mode"):
+                load_config(
+                    path,
+                    environ={"HOME": temporary, "XDG_RUNTIME_DIR": temporary},
+                )
+
     def test_keepassxc_url_opts_in_and_rejects_malformed_settings(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "config.toml"
@@ -59,6 +69,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(config.hub, Path("/run/user/1000/work/pass.kdbx"))
         self.assertTrue(config.require_encrypted)
         self.assertTrue(config.daemon["idle_sync"])
+        self.assertEqual(config.drives["mode"], "secondary")
         self.assertEqual(config.host, "test-host")
         self.assertEqual(config.verify["foreign_check"], "always")
         self.assertEqual(config.sync["max_restarts"], 3)

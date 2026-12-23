@@ -68,7 +68,7 @@ _TABLE_KEYS = {
         "progress",
     },
     "baseline": {"stores", "dir", "keep_days"},
-    "drives": {"notify_stale", "directory", "aliases"},
+    "drives": {"notify_stale", "directory", "aliases", "mode"},
     "backups": {"keep"},
     "verify": {"max_entry_drop", "min_entry_drop", "foreign_check"},
     "merge": {"engine", "review"},
@@ -768,6 +768,7 @@ def load_config(
             "notify_stale": bool,
             "directory": str,
             "aliases": dict,
+            "mode": str,
         },
         "backups": {"keep": int},
         "verify": {
@@ -818,7 +819,12 @@ def load_config(
             "dir": "kp-sync",
             "keep_days": 180,
         },
-        "drives": {"notify_stale": True, "directory": ".", "aliases": {}},
+        "drives": {
+            "notify_stale": True,
+            "directory": ".",
+            "aliases": {},
+            "mode": None,
+        },
         "backups": {"keep": 20},
         "verify": {
             "max_entry_drop": 0.10,
@@ -850,6 +856,11 @@ def load_config(
         defaults[name].update(values)
     if defaults["daemon"]["idle_sync"] is None:
         defaults["daemon"]["idle_sync"] = raw.get("hub_persistent", False)
+    if defaults["drives"]["mode"] is None:
+        # A persistent hub outlives its drives, which start nothing.
+        defaults["drives"]["mode"] = (
+            "secondary" if raw.get("hub_persistent", False) else "main"
+        )
     _validate_values(sections, defaults)
     if "stores" in sections["baseline"]:
         problems = baseline_store_problems(
@@ -966,6 +977,7 @@ def _validate_values(
             {"interactive", "auto-hub", "auto-other", "defer"},
         ),
         ("sessions", "default_mode", {"ro", "rw"}),
+        ("drives", "mode", {"main", "secondary"}),
     ):
         if values[section][key] not in allowed:
             raise ConfigError(

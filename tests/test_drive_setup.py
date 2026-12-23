@@ -40,7 +40,9 @@ class DriveSetupTest(unittest.TestCase):
         )
         self.lsblk = "SERIAL1:UUID-1"
 
-    def config(self, *, persistent=True, pendrive=True, name="beta"):
+    def config(
+        self, *, persistent=True, pendrive=True, name="beta", mode=None
+    ):
         profiles = self.home / ".config" / "kp-sync"
         profiles.mkdir(parents=True, exist_ok=True)
         text = (
@@ -55,8 +57,23 @@ class DriveSetupTest(unittest.TestCase):
                 'source = "runtime"\n'
             )
         text += '[drives]\ndirectory = "kp"\n'
+        if mode:
+            text += f'mode = "{mode}"\n'
         (profiles / f"{name}.toml").write_text(text)
         return load_config(profile=name, environ=self.environ)
+
+    def test_the_profile_s_mode_wins_over_the_hub_s_kind(self):
+        for persistent, mode in ((True, "main"), (False, "secondary")):
+            with self.subTest(mode):
+                self.udevmon.applied.clear()
+                status, _ = self.run_setup(
+                    self.config(persistent=persistent, mode=mode)
+                )
+                self.assertEqual(status, 0)
+                runs = [step for step in self.steps() if "--mode" in step]
+                self.assertEqual(
+                    {step[step.index("--mode") + 1] for step in runs}, {mode}
+                )
 
     def run_setup(self, config, name="key-daily", **kwargs):
         lines = []

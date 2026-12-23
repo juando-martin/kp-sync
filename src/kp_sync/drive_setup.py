@@ -180,7 +180,7 @@ def plan(
             "refuses, so nothing was changed"
         )
     database = mount / config.drives["directory"] / config.db_name
-    mode = "secondary" if config.hub_persistent else "main"
+    mode = config.drives["mode"]
     program = executable or installed_executable()
     result = Plan(device=name, identity=identity)
     lines, steps = result.lines, result.steps

@@ -18,7 +18,7 @@ from tests.udevmon_fake import FakeUdevmon
 from tests.udevmon_fake import action as udevmon_action
 from tests.udevmon_fake import device as udevmon_device
 from kp_sync.lock import LockTimeout, file_lock
-from kp_sync.config import EndpointConfig, load_config
+from kp_sync.config import ConfigError, EndpointConfig, load_config
 from kp_sync.credentials import CredentialError
 from kp_sync.paths import run_dir
 from kp_sync.integration import (
@@ -168,10 +168,38 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(hub.read_bytes(), b"unsynced hub")
         self.assertEqual(self._markers(), [])
 
-    def test_drive_sync_requires_explicit_mode(self):
-        with self.assertRaises(SystemExit):
-            with contextlib.redirect_stderr(io.StringIO()):
-                self._drive_sync("up", mode=None)
+    def test_drive_sync_takes_the_mode_from_the_profile(self):
+        (self.root / "drive").mkdir()
+        for text, given, expected in (
+            ("hub_persistent = false\n", None, "up"),
+            ("hub_persistent = true\n", None, "attach"),
+            ('[drives]\nmode = "secondary"\n', None, "attach"),
+            ('hub_persistent = true\n[drives]\nmode = "main"\n', None, "up"),
+            ('[drives]\nmode = "secondary"\n', "main", "up"),
+        ):
+            with self.subTest(text=text, given=given):
+                profile = self.home / ".config" / "kp-sync" / "p.toml"
+                profile.parent.mkdir(parents=True, exist_ok=True)
+                profile.write_text(text)
+                with patch.dict(os.environ, {"HOME": str(self.home)}):
+                    result, submitted, message = self._drive_sync(
+                        "up", mode=given, profile="p"
+                    )
+                self.assertEqual(result, 0, message)
+                self.assertEqual(submitted[0][3], expected)
+
+    def test_drive_sync_with_a_mode_needs_no_readable_profile(self):
+        (self.root / "drive").mkdir()
+        with patch(
+            "kp_sync.cli.load_config", side_effect=ConfigError("synthetic")
+        ):
+            for given, status in (("main", 0), (None, 1)):
+                result, submitted, _ = self._drive_sync(
+                    "down", mode=given, profile="p"
+                )
+                self.assertEqual(
+                    (result, len(submitted)), (status, 1 - status)
+                )
 
     def test_a_daemon_with_an_unreadable_profile_is_not_restarted(self):
         # Live check: a profile the daemon could not load restarted it

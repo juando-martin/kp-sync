@@ -324,9 +324,9 @@ def _build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument("event", choices=("up", "down"))
             command_parser.add_argument(
                 "--mode",
-                required=True,
                 choices=("main", "secondary"),
-                help="main: up/down; secondary: attach/detach",
+                help="main: up/down; secondary: attach/detach (default: "
+                "the profile's [drives] mode)",
             )
             command_parser.add_argument(
                 "--drive-id", required=True, metavar="SERIAL:FS_UUID"
@@ -900,9 +900,14 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         try:
             from kp_sync.drive_sync import drive_sync
 
+            mode = args.mode
+            if mode is None:
+                mode = load_config(args.config, profile=args.profile).drives[
+                    "mode"
+                ]
             return drive_sync(
                 args.event,
-                args.mode,
+                mode,
                 args.drive_id,
                 args.mountpoint,
                 profile=args.profile,
