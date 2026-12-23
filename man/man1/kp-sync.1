@@ -749,6 +749,11 @@ adds an existing bundle, and
 .B \-\-rclone
 the one that holds an rclone configuration; which computers can read
 them is decided in boundvault, and the preview shows it.
+If the drive publishes an rclone configuration that the profile does not
+use, the
+.B rclone_config
+line is shown and, on a terminal, written to the profile after a yes; an
+idle daemon is then restarted.
 .B \-\-udevmon
 uses udevmon all the same.
 .B \-\-seal\-only

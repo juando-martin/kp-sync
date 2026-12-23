@@ -262,8 +262,16 @@ and the shared history is
 rclone configuration file provided by another tool (for example copied
 from a key drive). kp-sync only reads it and runs rclone with its own
 private per-profile copy; while no copy exists the endpoint reports its
-credentials as unavailable. Without this key rclone uses its usual
-configuration file.
+credentials as unavailable. It uses only this file: the variables
+.B RCLONE_CONFIG
+and
+.B RCLONE_CONFIG_*
+are ignored then, except
+.BR RCLONE_CONFIG_PASS .
+Without this key rclone uses its usual configuration file. A drive sealed
+with boundvault normally publishes
+.IR $XDG_RUNTIME_DIR/boundvault/kp\-sync/rclone.conf ;
+write the path out, since variables are not expanded.
 .TP
 .BR download ", " upload " (array of strings)"
 Replace the transfer commands. Defaults:

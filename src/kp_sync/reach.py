@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from kp_sync.log import detail, logged
+from kp_sync.rclone_env import rclone_environment
 
 # Remote types whose server is fixed.
 FIXED_SERVERS = {
@@ -454,6 +455,8 @@ class ReachCheck:
         if self.explicit is not None:
             return self.explicit, ""
         env = os.environ if self.environ is None else self.environ
+        # As rclone itself is started: see rclone_environment.
+        env = rclone_environment(config_path, env) or env
         target, why = remote_target(
             self.remote, rclone_config_path(config_path, env), env
         )

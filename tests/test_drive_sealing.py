@@ -2,17 +2,23 @@
 # Copyright (C) 2026 Juan Domingo Martín
 """Tests for drive-setup through boundvault (all commands are faked)."""
 
+import importlib.util
 import json
+import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from kp_sync import boundvault
+from kp_sync import boundvault, cli
 from kp_sync.config import load_config
 from kp_sync.drive_setup import DriveSetupError, preview, setup
+from kp_sync.services import ServiceError
 from tests.udevmon_fake import FakeUdevmon, action
 
+HAVE_TOMLKIT = importlib.util.find_spec("tomlkit") is not None
 PROGRAM = "/opt/kp/bin/kp-sync"
 IDENTITY = "SERIAL1:UUID-1"
 
@@ -21,7 +27,9 @@ class FakeBoundvault:
     """Answers as boundvault does; keeps the source folder in memory."""
 
     def __init__(self):
-        self.features = list(boundvault.SETUP_FEATURES)
+        self.features = [*boundvault.SETUP_FEATURES, "inspect-files"]
+        self.this = ()  # this computer's names, if source show tells
+        self.locked = ""  # why this computer cannot open the bundles
         self.can_seal = True
         self.serial, self.fs_uuid = "SERIAL1", "UUID-1"
         self.listed = {}  # name -> {"actions", "bundles"}: the plan
@@ -32,13 +40,14 @@ class FakeBoundvault:
             {
                 "name": "cloud",
                 "hosts": ["alpha", "beta"],
-                "items": [{"type": "file", "env": "RCLONE_CONFIG"}],
+                "items": [{"type": "file", "dest": "kp-sync/rclone.conf"}],
                 "problem": "",
             }
         ]
         self.registered = {}
         self.failing = {}  # first word -> (status, result, error)
         self.known = False
+        self.served = {}  # what status says of the known drive
         self.target = True
         self.action_error = ""
         self.changes = []  # what really changed something, in order
@@ -83,6 +92,10 @@ class FakeBoundvault:
                 {
                     "result": "ok",
                     "can_seal": self.can_seal,
+                    "hosts": [
+                        {"name": name, "self": name in self.this}
+                        for name in ("alpha", "beta")
+                    ],
                     "bundles": self.bundles,
                     "drives": [
                         {
@@ -116,11 +129,25 @@ class FakeBoundvault:
                 {
                     "result": "ok",
                     "signer": "owner",
+                    "bundles": [
+                        {
+                            "name": bundle["name"],
+                            "state": "unusable" if self.locked else "ok",
+                            "problem": self.locked,
+                            "files": (
+                                []
+                                if self.locked
+                                else [i["dest"] for i in bundle["items"]]
+                            ),
+                        }
+                        for bundle in self.bundles
+                        if bundle["name"] in self.sealed["bundles"]
+                    ],
                     "actions": [{"name": n} for n in self.sealed["actions"]],
                 },
             )
         if words == ["status", "--json"]:
-            drives = [{"id": f"{self.serial}:{self.fs_uuid}"}]
+            drives = [{"id": f"{self.serial}:{self.fs_uuid}", **self.served}]
             drives = drives if self.known else []
             return self._done(argv, {"drives": drives, "target": self.target})
         assert words[0] == "start", words
@@ -550,3 +577,220 @@ class SealingTest(SealingCase):
         self.udevmon.actions.clear()
         self.assertEqual(self.set_up(), 0)
         self.assertIn("boundvault udevmon install", self.shown())
+
+
+@unittest.skipUnless(HAVE_TOMLKIT, "tomlkit is not installed")
+class RcloneOfferTest(SealingCase):
+    """``drive-setup`` offers the drive's rclone configuration."""
+
+    def setUp(self):
+        super().setUp()
+        home = patch.dict(os.environ, {"HOME": str(self.home)})
+        home.start()
+        self.addCleanup(home.stop)
+        self.asked = []
+        self.restarts = []
+        self.answer = 0
+        self.outcome = ("restarted", [])
+        self.path = (
+            f"{os.environ['XDG_RUNTIME_DIR']}/boundvault/kp-sync/rclone.conf"
+        )
+        self.line = f'rclone_config = "{self.path}"'
+        self.vault.listed = {
+            "key-daily": {"actions": ["kp-sync"], "bundles": ["cloud"]}
+        }
+        self.vault.sealed = self.vault.listed["key-daily"]
+
+    @property
+    def file(self):
+        return Path(self.config.source)
+
+    def ask(self, question, count):
+        # The drive is not served yet: that starts the daemon.
+        self.assertNotIn("start", self.vault.changes)
+        self.asked.append(count)
+        return self.answer
+
+    def restart(self, config, *, runner):
+        self.assertNotIn("start", self.vault.changes)
+        self.assertIn(self.line, self.file.read_text())
+        self.restarts.append(config.profile)
+        return self.outcome
+
+    def offered(self, **options):
+        """Run it; whether the profile now has the line."""
+        options = {"ask": self.ask, "restart": self.restart, **options}
+        self.assertEqual(self.set_up(**options), 0)
+        return self.line in self.file.read_text()
+
+    def edit(self, old, new):
+        text = self.file.read_text()
+        self.assertIn(old, text)
+        self.file.write_text(text.replace(old, new))
+        self.config = load_config(
+            profile="beta",
+            environ={"HOME": str(self.home), "XDG_RUNTIME_DIR": "/run/x"},
+        )
+
+    def test_a_yes_writes_the_line_and_makes_it_effective(self):
+        for can_seal in (True, False):
+            with self.subTest(can_seal=can_seal):
+                self.config = self.profile("beta")
+                self.vault.can_seal = can_seal
+                self.vault.changes.clear()
+                self.asked.clear()
+                self.restarts.clear()
+                before = self.file.read_text()
+                self.assertTrue(self.offered())
+                self.assertEqual(self.asked, [1])
+                self.assertEqual(self.restarts, ["beta"])
+                self.assertIn("start", self.vault.changes)
+                self.assertIn(self.line, self.shown())
+                self.assertIn("restarted and uses it", self.shown())
+                # Nothing else changed, and it is the cloud's line.
+                text = self.file.read_text()
+                self.assertEqual(text.replace(self.line + "\n", ""), before)
+                self.edit("", "")
+                found = {
+                    e.name: e.rclone_config for e in self.config.endpoints
+                }
+                self.assertEqual(
+                    found, {"cloud": Path(self.path), "pendrive": None}
+                )
+                self.assertTrue(self.offered())  # not asked again
+                self.assertEqual(self.asked, [1])
+
+    def test_a_no_is_respected(self):
+        self.answer = None
+        self.assertFalse(self.offered())
+        self.assertEqual((self.asked, self.restarts), ([1], []))
+        self.assertIn("start", self.vault.changes)
+
+    def test_with_nobody_to_ask_the_line_is_shown(self):
+        self.assertFalse(self.offered(ask=None))
+        self.assertEqual(self.restarts, [])
+        self.assertIn(self.line, self.shown())
+        self.assertIn("start", self.vault.changes)
+
+    def test_a_busy_daemon_is_said_plainly(self):
+        self.outcome = ("not now", ["in use: app:keepassxc"])
+        self.assertTrue(self.offered())
+        self.assertIn("Not finished", self.shown())
+        self.assertIn("app:keepassxc", self.shown())
+        self.assertIn(
+            "kp-sync --profile beta service restart daemon", self.shown()
+        )
+
+    def test_a_failed_restart_does_not_stop_the_setup(self):
+        def broken(config, *, runner):
+            raise ServiceError("no systemd")
+
+        self.assertTrue(self.offered(restart=broken))
+        self.assertIn("no systemd", self.shown())
+        self.assertIn("service restart daemon", self.shown())
+        self.assertIn("start", self.vault.changes)
+
+    def test_another_configuration_is_replaced_only_after_a_yes(self):
+        self.edit('remote = "gd"', 'remote = "gd"\nrclone_config = "/my/own"')
+        self.answer = None
+        self.assertFalse(self.offered())
+        self.assertIn("(now /my/own)", self.shown())
+        self.answer = 0
+        self.vault.changes.clear()
+        self.assertTrue(self.offered())
+        self.assertNotIn("/my/own", self.file.read_text())
+
+    def test_several_are_never_guessed(self):
+        self.edit(
+            '[[endpoints]]\nname = "pendrive"',
+            '[[endpoints]]\nname = "second"\ntype = "rclone"\n'
+            'remote = "other"\n[[endpoints]]\nname = "pendrive"',
+        )
+        self.vault.bundles[0]["items"].append(
+            {"type": "file", "dest": "other/rclone.conf"}
+        )
+        self.answer = 2  # second, with the first of the two files
+        self.assertTrue(self.offered())
+        self.assertEqual(self.asked, [4])
+        self.assertIn(f"endpoint second: {self.line} [3]", self.shown())
+        self.edit("", "")
+        found = {e.name: e.rclone_config for e in self.config.endpoints}
+        self.assertIsNone(found["cloud"])
+        self.assertEqual(found["second"], Path(self.path))
+
+    def test_no_offer_where_there_is_nothing_to_decide(self):
+        self.vault.bundles[0]["items"] = [{"type": "file", "dest": "netrc"}]
+        self.assertFalse(self.offered())
+        self.vault.bundles[0]["items"][0]["dest"] = "kp-sync/rclone.conf"
+        self.vault.changes.clear()
+        self.edit('remote = "gd"', 'remote = "gd"\nenabled = false')
+        self.assertFalse(self.offered())
+        self.assertEqual(self.asked, [])
+        self.assertNotIn("rclone_config", self.shown())
+
+    def test_seal_only_leaves_the_profile_alone(self):
+        self.assertFalse(self.offered(seal_only=True))
+        self.assertFalse(self.offered(seal_only=True, dry_run=True))
+        self.assertEqual(self.asked, [])
+        self.assertNotIn("rclone_config", self.shown())
+
+    def test_a_boundvault_that_cannot_tell_is_said(self):
+        self.vault.features.remove("inspect-files")
+        for dry_run in (True, False):
+            self.assertFalse(self.offered(dry_run=dry_run))
+            self.assertIn("cannot tell which files", self.shown())
+        self.assertEqual(self.asked, [])
+        self.assertIn("start", self.vault.changes)
+
+    def test_a_bundle_that_cannot_be_opened_now_proves_nothing(self):
+        self.vault.locked = "key not available"
+        for dry_run in (True, False):
+            self.assertFalse(self.offered(dry_run=dry_run))
+            self.assertIn("not checked: bundle cloud: key", self.shown())
+        self.assertEqual(self.asked, [])
+
+    def test_a_profile_that_cannot_be_written_is_no_failure(self):
+        with patch.dict(sys.modules, {"tomlkit": None}):
+            self.assertFalse(self.offered())
+        self.assertIn("add the line by hand", self.shown())
+        self.assertEqual(self.restarts, [])
+        self.assertIn("start", self.vault.changes)
+
+    def test_a_dry_run_only_shows_the_line(self):
+        def check(*expected):
+            self.assertFalse(self.offered(dry_run=True))
+            shown = preview(
+                self.config, self.mount, "key-daily", **self.options({})
+            )
+            for text in expected:
+                self.assertIn(text, self.shown())
+                self.assertIn(text, "\n".join(shown["lines"]))
+            return self.shown()
+
+        check(self.line)
+        self.vault.can_seal = False
+        check(self.line)
+        self.vault.can_seal = self.vault.unsure = True
+        check(self.line, "if this computer may read it")
+        self.vault.this = ("beta",)
+        self.assertNotIn("may read it", check(self.line, "Once sealed"))
+        self.vault.bundles[0]["hosts"] = ["alpha"]
+        self.assertNotIn("rclone_config", check())
+        self.assertEqual((self.asked, self.restarts), ([], []))
+        self.assertEqual(self.vault.changes, [])
+
+    def test_the_question_on_the_terminal(self):
+        for typed, count, answer in (
+            ("y", 1, 0),
+            ("", 1, None),
+            ("1", 1, None),
+            ("2", 3, 1),
+            ("0", 3, None),
+            ("4", 3, None),
+            ("y", 3, None),
+            ("", 3, None),
+        ):
+            with patch("builtins.input", return_value=typed):
+                self.assertEqual(cli._ask_which("Which?", count), answer)
+        with patch("builtins.input", side_effect=EOFError):
+            self.assertIsNone(cli._ask_which("Which?", 1))

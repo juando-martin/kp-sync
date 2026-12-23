@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from kp_sync.rclone_env import rclone_environment
 from kp_sync.endpoints.base import (
     EndpointAbsent,
     EndpointError,
@@ -145,7 +146,13 @@ class RcloneEndpointTest(unittest.TestCase):
         for _, options in self.runner.calls:
             self.assertEqual(
                 options,
-                dict(check=True, capture_output=True, text=True, timeout=4),
+                dict(
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=4,
+                    env=rclone_environment("a file"),
+                ),
             )
         self.assertEqual(list(self.root.iterdir()), [destination])
 

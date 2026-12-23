@@ -36,6 +36,7 @@ from typing import Callable
 from kp_sync.lock import LockTimeout, acquire_lock
 from kp_sync.log import detail, info, logged
 from kp_sync.paths import ensure_private_directory
+from kp_sync.rclone_env import rclone_environment
 
 TRANSPORTS = ("cli", "auto")
 SOCKET_DIRECTORY = "rclone-rcd"
@@ -273,12 +274,15 @@ class RcloneDaemon:
             detail(f"{self.name}: rclone config in use; rcd not started")
             return False
         try:
+            options = {}
             if self.credentials is not None:
                 if not self.credentials.copy_exists():
                     return False
                 argv += ["--config", str(self.credentials.path)]
             elif self.rclone_config is not None:
                 argv += ["--config", self.rclone_config]
+            if "--config" in argv:
+                options["env"] = rclone_environment(argv[-1])
             try:
                 self.process = logged(self._popen)(
                     argv,
@@ -288,6 +292,7 @@ class RcloneDaemon:
                     # The child keeps the shared credentials lock.
                     pass_fds=() if lock is None else (lock,),
                     start_new_session=True,
+                    **options,
                 )
             except OSError as exc:
                 self._unsupported(f"cannot start ({type(exc).__name__})")

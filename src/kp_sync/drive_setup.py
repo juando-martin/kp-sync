@@ -515,8 +515,13 @@ def setup(
     out: Callable[[str], None] = print,
     enrol: Callable[[str], dict] | None = None,
     executable: str | None = None,
+    ask: Callable[[str, int], int | None] | None = None,
+    restart=None,
 ) -> int:
     """Plan and (unless ``dry_run``) run the drive setup.
+
+    ``ask`` answers whether to write the drive's ``rclone_config`` to
+    the profile (see :func:`kp_sync.rclone_choice.offer`).
 
     ``enrol`` lifts a decommissioning marker for the drive's identity
     (``SyncEngine.enrol_drive``) before udevmon attaches it; without
@@ -553,12 +558,21 @@ def setup(
         for line in sealed.lines:
             out(line)
         if dry_run:
+            for line in sealed.hints:
+                out(line)
             if not seal_only:
                 out(ENROLS_AGAIN)
             out("Dry run: nothing was changed.")
             return 0
         return drive_sealing.apply_sealed(
-            sealed, tool=tool, out=out, enrol=enrol, runner=runner
+            sealed,
+            tool=tool,
+            out=out,
+            enrol=enrol,
+            runner=runner,
+            config=config,
+            ask=ask,
+            restart=restart,
         )
     if bundles:
         raise DriveSetupError(

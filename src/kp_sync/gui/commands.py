@@ -600,9 +600,12 @@ def profile_exists(profile: str, *, home: Path | None = None) -> bool:
 def _rclone(
     answers: NewDatabase, *words: str, runner=subprocess.run, timeout=120
 ):
-    command = ["rclone"]
+    from kp_sync.rclone_env import rclone_environment
+
+    command, options = ["rclone"], {}
     if answers.rclone_config:
         command += ["--config", str(Path(answers.rclone_config).expanduser())]
+        options["env"] = rclone_environment(answers.rclone_config)
     try:
         return runner(
             [*command, *words],
@@ -612,6 +615,7 @@ def _rclone(
             errors="replace",
             timeout=timeout,
             check=False,
+            **options,
         )
     except subprocess.TimeoutExpired as exc:
         raise CommandError(f"rclone {words[0]} did not finish") from exc

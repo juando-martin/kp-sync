@@ -19,15 +19,21 @@ hold the details; design decisions live in the `design/` chapters.
   A profile that uses udevmon's actions stays with them; `--udevmon`
   chooses them. `--seal-only` prepares a drive for other computers and
   changes nothing else on the one that seals.
+  If the drive publishes an rclone configuration that the profile does
+  not use, it shows the `rclone_config` line and offers to write it.
 - `drive-retire` also has boundvault seal the drive again without
   kp-sync's action, and asks for each bundle, such as the cloud
   credentials, whether to take it off. The drive can stay plugged in.
 - `doctor` checks key drives that go through boundvault, fails if
-  udevmon's actions also run them, and says which drives must be sealed
-  again. `upgrade` keeps kp-sync's registered action up to date.
+  udevmon's actions also run them, says which drives must be sealed
+  again, and warns when the drive and the profile do not name the same
+  rclone configuration. `upgrade` keeps kp-sync's registered action up to date.
 
 ### Changed
 
+- With `rclone_config`, rclone runs without the variables `RCLONE_CONFIG`
+  and `RCLONE_CONFIG_*`, which could replace the account in that file.
+  `RCLONE_CONFIG_PASS`, the password of an encrypted file, still applies.
 - A key drive that disappears without an event, for example while
   udevmon is stopped, is now handled as if it had been unplugged, at the
   next periodic check: where a drive starts KeePassXC, that also closes

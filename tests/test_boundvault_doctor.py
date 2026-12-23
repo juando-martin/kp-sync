@@ -138,6 +138,59 @@ class DoctorTest(SealingCase):
         self.assertTrue(found["boundvault:cloud"].ok)
         self.assertIn("WARNING", found["boundvault:cloud"].message)
 
+    def rclone_warnings(self, path, files, **served):
+        """What doctor says with ``files`` served to this profile."""
+        self.vault.known = True
+        self.vault.served = {
+            "running": True,
+            "ready": True,
+            "files": files,
+            **served,
+        }
+        endpoints = tuple(
+            (
+                dataclasses.replace(e, rclone_config=path and Path(path))
+                if e.type == "rclone"
+                else e
+            )
+            for e in self.config.endpoints
+        )
+        found = self.checks(
+            dataclasses.replace(self.config, endpoints=endpoints)
+        )
+        self.assertTrue(all(check.ok for check in found.values()))
+        return [
+            name
+            for name in ("boundvault:rclone", "boundvault:cloud")
+            if name in found and "WARNING" in found[name].message
+        ]
+
+    def test_drive_and_profile_should_agree_on_the_rclone_config(self):
+        folder = "/run/user/1/boundvault"
+        ours = "kp-sync/rclone.conf"
+        unused, missing = ["boundvault:rclone"], ["boundvault:cloud"]
+        for path, files, warned in (
+            (f"{folder}/{ours}", [ours], []),
+            (f"{folder}/rclone.conf", ["rclone.conf"], []),  # as before
+            (f"{folder}/cloud.conf", ["cloud.conf"], []),
+            (None, [ours], unused),
+            ("/home/me/rclone.conf", [ours], unused),
+            (f"{folder}/rclone.conf", [ours], unused),
+            (f"{folder}/{ours}", ["other"], missing),
+            (f"{folder}/{ours}", [], missing),
+            (None, ["other"], []),
+        ):
+            with self.subTest(path=path, files=files):
+                self.assertEqual(self.rclone_warnings(path, files), warned)
+
+    def test_a_drive_not_yet_or_no_longer_served_proves_nothing(self):
+        path = "/run/user/1/boundvault/kp-sync/rclone.conf"
+        self.assertEqual(self.rclone_warnings(path, [], ready=False), [])
+        for file in ([], ["rclone.conf"]):
+            self.assertEqual(
+                self.rclone_warnings(path, file, running=False), []
+            )
+
     def test_a_retired_drive_that_still_names_the_action_is_told(self):
         self.vault.can_seal = True
         for listed, sealed, told in (

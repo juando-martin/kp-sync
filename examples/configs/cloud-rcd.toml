@@ -21,7 +21,9 @@ rclone_transport = "auto"
 # rcd) with its own private copy, which it removes once this file goes
 # away (key drive removed). Without this key, rclone's own default config
 # (~/.config/rclone/rclone.conf) is used.
-rclone_config = "/run/user/1000/rclone/rclone.conf"
+# From a drive sealed with boundvault; udevmon's rclone-config publishes
+# /run/user/1000/rclone/rclone.conf instead.
+rclone_config = "/run/user/1000/boundvault/kp-sync/rclone.conf"
 # Per-operation limit, also for rcd jobs; a timed-out job is stopped.
 timeout = 60
 

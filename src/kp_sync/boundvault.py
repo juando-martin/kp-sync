@@ -244,17 +244,3 @@ def update(current: dict, wanted: dict) -> dict | None:
     ):
         return None
     return {**wanted, "timeout": current.get("timeout", wanted["timeout"])}
-
-
-def rclone_bundles(shown: dict, rclone_config: Path | None) -> list[str]:
-    """The bundles of ``source show`` that hold an rclone config."""
-    name = rclone_config.name if rclone_config else "rclone.conf"
-    return [
-        bundle["name"]
-        for bundle in shown.get("bundles") or ()
-        if any(
-            item.get("env") == "RCLONE_CONFIG"
-            or str(item.get("dest", "")).rpartition("/")[2] == name
-            for item in bundle.get("items") or ()
-        )
-    ]

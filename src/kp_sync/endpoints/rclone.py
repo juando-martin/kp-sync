@@ -26,6 +26,7 @@ from kp_sync.endpoints.base import (
 )
 from kp_sync.log import debug_command, detail, info, logged
 from kp_sync.paths import atomic_write
+from kp_sync.rclone_env import rclone_environment
 
 
 class EndpointMissing(EndpointUnavailable):
@@ -351,8 +352,10 @@ class RcloneEndpoint(Endpoint):
         self, command: Sequence[str], config: str | None
     ) -> subprocess.CompletedProcess:
         argv = list(command)
+        options = {}
         if config is not None:
             argv.extend(("--config", config))
+            options["env"] = rclone_environment(config)
         started = time.monotonic()
         succeeded = False
         try:
@@ -362,6 +365,7 @@ class RcloneEndpoint(Endpoint):
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,
+                **options,
             )
             if result.returncode:
                 raise subprocess.CalledProcessError(result.returncode, argv)

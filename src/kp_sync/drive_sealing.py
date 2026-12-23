@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from kp_sync import boundvault, udevmon
+from kp_sync import boundvault, rclone_choice, udevmon
 from kp_sync.drive_setup import (
     DriveSetupError,
     _profile_args,
@@ -55,6 +55,8 @@ class SealedPlan:
     register: bool = False
     #: Prepare the drive for other computers; this one is not to use it.
     seal_only: bool = False
+    #: About ``rclone_config``: for a dry run, which asks nothing.
+    hints: list[str] = field(default_factory=list)
 
 
 def _udevmon_actions(runner: Runner) -> list[dict]:
@@ -147,11 +149,7 @@ def _choose_bundles(
         )
     chosen = list(dict.fromkeys(bundles))
     if rclone:
-        external = next(
-            (e.rclone_config for e in config.endpoints if e.rclone_config),
-            None,
-        )
-        found = boundvault.rclone_bundles(shown, external)
+        found = rclone_choice.rclone_bundles(shown, config)
         if not set(found) & set(chosen):
             if len(found) != 1:
                 raise DriveSetupError(
@@ -234,6 +232,85 @@ def _plan_seal(result, tool, shown, config, name, bundles, rclone) -> None:
         )
     else:
         lines.append("boundvault: the drive need not be sealed again.")
+    if not result.seal_only:
+        result.hints = (
+            _hints_after_seal(config, shown, drive["after"] or {})
+            if result.seal
+            else _hints(config, tool, result.mount)
+        )
+
+
+def _places_here(tool, mount: Path) -> list[str] | None:
+    """The files a sealed drive has for this computer.
+
+    Returns:
+        ``None`` if this boundvault cannot tell.
+
+    Raises:
+        BoundvaultError: Also if a bundle for this computer cannot be
+            opened now, as without its key: no file proves nothing then.
+    """
+    if rclone_choice.FEATURE not in tool.features():
+        return None
+    found = tool.inspect(mount)
+    for bundle in found.get("bundles") or ():
+        if bundle.get("problem") and bundle.get("state") != "other-computer":
+            raise boundvault.BoundvaultError(
+                f"bundle {bundle['name']}: {bundle['problem']}"
+            )
+    return rclone_choice.inspected_places(found)
+
+
+NOT_TOLD = (
+    "This boundvault cannot tell which files the drive publishes, so "
+    "whether the profile's rclone_config fits was not checked; kp-sync "
+    "doctor does while the drive is plugged in."
+)
+
+
+def _hints(config, tool, mount: Path) -> list[str]:
+    """What a dry run says about a drive that is sealed as it stays."""
+    folder = rclone_choice.runtime_folder()
+    if folder is None or not rclone_choice.rclone_endpoints(config):
+        return []
+    try:
+        places = _places_here(tool, mount)
+    except boundvault.BoundvaultError as exc:
+        return [f"Whether rclone_config fits was not checked: {exc}."]
+    if places is None:
+        return [NOT_TOLD]
+    return rclone_choice.explain(
+        config, rclone_choice.choices(config, places, folder)
+    )
+
+
+def _hints_after_seal(config, shown: dict, after: dict) -> list[str]:
+    """The same for a drive that is to be sealed first."""
+    folder = rclone_choice.runtime_folder()
+    if folder is None:
+        return []
+    # Several if its keys are listed more than once; none if not known.
+    this = {h["name"] for h in shown.get("hosts") or () if h.get("self")}
+    carried = {
+        bundle["name"]
+        for bundle in after.get("bundles") or ()
+        if not this or this & set(bundle.get("hosts") or ())
+    }
+    places = [
+        place
+        for bundle in shown["bundles"]
+        if bundle["name"] in carried
+        for place in rclone_choice.bundle_places(bundle)
+    ]
+    return rclone_choice.explain(
+        config,
+        rclone_choice.choices(config, places, folder),
+        when=(
+            "Once sealed, the"
+            if this
+            else "Once sealed, and if this computer may read it, the"
+        ),
+    )
 
 
 def _plan_sealed_elsewhere(result, tool, bundles, rclone) -> None:
@@ -356,6 +433,7 @@ def plan_sealed(
             result.lines.append(database_line(config, mount))
         result.lines += serial_warning(serial)
         if shown["can_seal"]:
+            result.seal_only = seal_only
             _plan_seal(result, tool, shown, config, name, bundles, rclone)
         elif seal_only:
             raise DriveSetupError(
@@ -365,8 +443,8 @@ def plan_sealed(
             )
         else:
             _plan_sealed_elsewhere(result, tool, bundles, rclone)
+            result.hints = _hints(config, tool, mount)
         if seal_only:
-            result.seal_only = True
             result.lines.append(
                 "Only the seal: this computer's configuration stays as it "
                 "is and the drive is not attached. Run kp-sync drive-setup "
@@ -418,7 +496,7 @@ def preview_sealed(planned: SealedPlan) -> dict:
     return {
         "device": planned.device,
         "identity": planned.identity,
-        "lines": list(planned.lines),
+        "lines": planned.lines + planned.hints,
         "steps": [],
         "udevmon": None,
         "rclone": False,
@@ -466,8 +544,15 @@ def apply_sealed(
     out: Callable[[str], None] = print,
     enrol: Callable[[str], dict] | None = None,
     runner: Runner = subprocess.run,
+    config=None,
+    ask: rclone_choice.Ask | None = None,
+    restart=None,
 ) -> int:
     """Carry out a plan: enrol, register, list, seal and serve.
+
+    Before it is served, ``ask`` may let the user name the drive's
+    rclone configuration in ``config``'s file (``restart`` replaces how
+    a running daemon takes that up).
 
     The drive is enrolled and the action registered before the seal, so
     that whatever starts the drive's service then finds both.
@@ -500,6 +585,8 @@ def apply_sealed(
             out("Done. Nothing else was changed on this computer.")
             return 0
         done = "run the command again to attach it"
+        if config is not None:
+            _offer_rclone(planned, tool, config, out, ask, runner, restart)
         # A drive that is served already gets its action again only if
         # something changed, and then as "resealed", which starts
         # nothing: attach it here instead.
@@ -525,6 +612,33 @@ def apply_sealed(
         "with kp-sync status."
     )
     return 0
+
+
+def _offer_rclone(planned, tool, config, out, ask, runner, restart) -> None:
+    """Offer the drive's rclone configuration before it is served.
+
+    Serving starts the daemon, which reads the profile only then.
+    """
+    folder = rclone_choice.runtime_folder()
+    if folder is None or not rclone_choice.rclone_endpoints(config):
+        return
+    try:
+        places = _places_here(tool, planned.mount)
+    except boundvault.BoundvaultError as exc:
+        # Serving the drive, next, fails for what matters.
+        out(f"Whether rclone_config fits was not checked: {exc}.")
+        return
+    if places is None:
+        out(NOT_TOLD)
+        return
+    rclone_choice.offer(
+        config,
+        rclone_choice.choices(config, places, folder),
+        out=out,
+        ask=ask,
+        runner=runner,
+        restart=restart,
+    )
 
 
 def _check_attached(served: dict) -> None:

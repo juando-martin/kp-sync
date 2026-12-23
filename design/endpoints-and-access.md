@@ -210,9 +210,8 @@
       action of the profile remains beside it; udevmon calls boundvault
       and systemd knows `boundvault.target`. If udevmon's actions cannot be
       listed, both are said to be unknown (the udevmon check fails then).
-      An `rclone_config` outside
-      boundvault's runtime folder is a warning, as another provider may
-      publish it. On a computer that seals, whichever way it uses, the
+      Disagreement about the rclone configuration is a warning ("Whose
+      rclone configuration"). On a computer that seals, whichever way it uses, the
       drives to be sealed again are a warning; one boundvault is not
       sure about is said to be unknown, never up to date. A
       drive that the cached history has retired but that still names the
@@ -221,6 +220,33 @@
       if this release's differs, keeping the time limit. It never
       registers a new one, touches another profile's, or fails because
       of boundvault.
+    - *Whose rclone configuration (owner, 2026-12).* The profile alone
+      decides which one kp-sync uses. Without `rclone_config`: rclone's
+      own lookup, the user's. With it: only that file, never the user's
+      as a fallback. The drive's bundle decides only the file's name
+      below `$XDG_RUNTIME_DIR/boundvault/`; `kp-sync/rclone.conf` is
+      recommended, any `rclone.conf` is recognised, and the bundle sets
+      no `RCLONE_CONFIG`.
+      1. With `rclone_config`, rclone (commands and rcd) and the reach
+         check run without `RCLONE_CONFIG` and `RCLONE_CONFIG_*`:
+         `--config` beats the first, but `RCLONE_CONFIG_NAME_KEY` beats
+         the file (`rclone_env.py`). `RCLONE_CONFIG_PASS`, exactly, stays:
+         it is the password of an encrypted file, not a remote's setting.
+         Other `RCLONE_*` stay; a backend's own variable, such as
+         `RCLONE_DRIVE_TOKEN`, still beats the file.
+      2. `drive-setup` offers the line when no enabled rclone endpoint
+         uses a configuration that the drive publishes here: after the
+         seal and before serving, from the `files` of `inspect --json`
+         (feature `inspect-files`; without it, it says that it did not
+         look). It writes only after a yes, asks which when there are
+         several endpoints or files, and only shows the line in a dry run
+         or with nobody to ask. A no is no error. Not with `--seal-only`.
+         After a yes an idle daemon is restarted, since it reads the
+         profile only at its start; for a busy one it says what is left.
+      3. `doctor` warns when a served drive publishes one that no enabled
+         rclone endpoint uses, and when `rclone_config` names a path
+         outside boundvault's folder, or one in it that the served drives
+         together do not publish.
     - The signing passphrase goes to the SSH agent or its window, never
       through kp-sync; `seal` may wait ten minutes for it.
     - boundvault gives the serial as the drive reports it; kp-sync

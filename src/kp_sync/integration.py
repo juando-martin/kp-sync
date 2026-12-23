@@ -590,7 +590,8 @@ def boundvault_checks(
         return checks + _sealing_checks(tool, retired, required=False)
     try:
         tool.require(*boundvault.SETUP_FEATURES)
-        serves = tool.json("status", "--json").get("target")
+        status = tool.json("status", "--json")
+        serves = status.get("target")
     except boundvault.BoundvaultError as exc:
         return [Check("boundvault", False, str(exc))]
     problems = []
@@ -679,24 +680,59 @@ def boundvault_checks(
             ),
         )
     )
-    runtime = runtime_dir or os.environ.get("XDG_RUNTIME_DIR")
-    if runtime:
-        folder = Path(runtime) / "boundvault"
-        checks += [
+    checks += _published_checks(config, status, runtime_dir)
+    return checks + _sealing_checks(tool, retired, required=True)
+
+
+def _published_checks(
+    config: Config, status: dict, runtime_dir: str | None
+) -> list[Check]:
+    """Whether profile and drive agree on the rclone configuration."""
+    from kp_sync import rclone_choice
+
+    folder = rclone_choice.runtime_folder(runtime_dir)
+    if folder is None:
+        return []
+    running = [d for d in status.get("drives") or () if d.get("running")]
+    # A drive still being served has not published everything yet.
+    ready = bool(running) and all(d.get("ready") for d in running)
+    places = [p for d in running for p in d.get("files") or ()]
+    published = rclone_choice.rclone_places(config, places)
+    endpoints = rclone_choice.rclone_endpoints(config)
+    paths = [folder / place for place in places]
+    if published and not any(e.rclone_config in paths for e in endpoints):
+        return [
+            Check(
+                "boundvault:rclone",
+                True,
+                "WARNING: boundvault publishes an rclone configuration that "
+                "no enabled rclone endpoint of this profile uses: "
+                + ", ".join(str(folder / place) for place in published)
+                + "; to use it, set rclone_config (kp-sync drive-setup "
+                "offers to); if the profile uses another on purpose, "
+                "nothing is wrong",
+            )
+        ]
+    checks = []
+    for endpoint in endpoints:
+        path = endpoint.rclone_config
+        if path is None or path in paths:
+            continue
+        if not path.is_relative_to(folder):
+            text = f"boundvault does not publish; its files are in {folder}"
+        elif ready:
+            text = "the key drive now served does not publish"
+        else:
+            continue
+        checks.append(
             Check(
                 f"boundvault:{endpoint.name}",
                 True,
-                f"WARNING: rclone_config of {endpoint.name} is "
-                f"{endpoint.rclone_config}, which boundvault does not "
-                f"publish; its files are in {folder}",
+                f"WARNING: rclone_config of {endpoint.name} is {path}, "
+                f"which {text}",
             )
-            for endpoint in config.endpoints
-            if endpoint.type == "rclone"
-            and endpoint.enabled
-            and endpoint.rclone_config is not None
-            and not endpoint.rclone_config.is_relative_to(folder)
-        ]
-    return checks + _sealing_checks(tool, retired, required=True)
+        )
+    return checks
 
 
 def _profile_words(config: Config) -> list[str]:
@@ -2028,7 +2064,12 @@ def _rclone_checks(
                     continue
                 argv.extend(("--config", config_path))
             try:
-                listing = _run(runner, argv, timeout=endpoint.timeout)
+                listing = _run(
+                    runner,
+                    argv,
+                    timeout=endpoint.timeout,
+                    rclone_config=config_path,
+                )
                 remotes = {
                     line.strip()
                     for line in listing.stdout.splitlines()
@@ -2100,7 +2141,9 @@ def _rclone_probe_check(
         ]
         if config_path is not None:
             argv.extend(("--config", config_path))
-        probed = _run(runner, argv, timeout=endpoint.timeout)
+        probed = _run(
+            runner, argv, timeout=endpoint.timeout, rclone_config=config_path
+        )
         if probed.returncode:
             raise RuntimeError(
                 f"remote probe failed (exit status {probed.returncode})"
@@ -2142,14 +2185,20 @@ def _rclone_probe_check(
 
 
 def _run(
-    runner: Callable, argv: list[str], *, timeout: float
+    runner: Callable, argv: list[str], *, timeout: float, rclone_config=None
 ) -> subprocess.CompletedProcess:
+    from kp_sync.rclone_env import rclone_environment
+
+    options = {}
+    if rclone_config is not None:
+        options["env"] = rclone_environment(rclone_config)
     return logged(runner)(
         argv,
         capture_output=True,
         text=True,
         timeout=timeout,
         check=False,
+        **options,
     )
 
 

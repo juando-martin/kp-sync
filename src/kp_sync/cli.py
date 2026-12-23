@@ -838,6 +838,20 @@ def _ask_bundle(bundle: dict) -> bool:
     return answer.strip().lower() in {"y", "yes"}
 
 
+def _ask_which(question: str, count: int) -> int | None:
+    """Ask for a yes, or which of several; ``None`` for no."""
+    hint = "[y/N]" if count == 1 else f"[1-{count}, Enter for none]"
+    try:
+        answer = input(f"{question} {hint} ").strip().lower()
+    except EOFError:
+        return None
+    if count == 1:
+        return 0 if answer in {"y", "yes"} else None
+    if answer.isascii() and answer.isdecimal() and 1 <= int(answer) <= count:
+        return int(answer) - 1
+    return None
+
+
 def _move_drive(config, what: str, drive) -> None:
     """Have the daemon detach or attach a drive that stays mounted."""
     from kp_sync.daemon.client import Client
@@ -1041,6 +1055,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 seal_only=args.seal_only,
                 dry_run=args.dry_run,
                 enrol=enrol,
+                ask=_ask_which if sys.stdin.isatty() else None,
             )
         except _OPERATIONAL_ERRORS as exc:
             error(str(exc))

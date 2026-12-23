@@ -15,7 +15,9 @@ key_file = "~/data/Personal/kp/pass.keyx"
 name = "cloud"
 type = "rclone"
 remote = "GoogleDrive:kp"
-rclone_config = "/run/user/1000/rclone/rclone.conf"
+# From a drive sealed with boundvault; udevmon's rclone-config publishes
+# /run/user/1000/rclone/rclone.conf instead.
+rclone_config = "/run/user/1000/boundvault/kp-sync/rclone.conf"
 rclone_transport = "auto"   # default: persistent rcd; "cli" = commands
 timeout = 60
 
