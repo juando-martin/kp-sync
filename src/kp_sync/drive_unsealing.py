@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from kp_sync import boundvault
-from kp_sync.drive_setup import selects_profile
+from kp_sync.drive_setup import action_names, own_actions, runs
 from kp_sync.drives import DriveError, drive_identity, list_drives
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -31,6 +31,10 @@ class Listing:
     can_seal: bool = False
     #: The profile's key drives go through boundvault on this computer.
     registered: bool = False
+    #: What drives call this profile; retiring takes these names off.
+    actions: list[str] = field(default_factory=list)
+    #: The option to give again, if the user named the action.
+    option: str = ""
     drives: dict[str, dict] = field(default_factory=dict)
     problem: str | None = None
 
@@ -47,17 +51,33 @@ class Listing:
         return result
 
 
-def listing(config, runner: Runner = subprocess.run) -> Listing | None:
+def listing(
+    config, runner: Runner = subprocess.run, action: str | None = None
+) -> Listing | None:
     """Ask boundvault, or return ``None`` where it is not installed.
 
     A problem is kept in the result: it never stops a retirement.
+    ``action`` names the profile's action where it is not registered.
+
+    Raises:
+        ValueError: If ``action`` is not this profile's here.
     """
     result = Listing(boundvault.Boundvault(runner))
     try:
-        action = boundvault.own_action(result.tool.actions()) or {}
-        result.registered = selects_profile(
-            action.get("arrived") or action.get("withdrawing"), config
-        )
+        actions = result.tool.actions()
+        own = own_actions(actions, config)
+        result.registered = bool(own)
+        result.option = f" --action {action}" if action else ""
+        result.actions = [action] if action else action_names(actions, config)
+        if (
+            action
+            and action not in own
+            and (own or runs(actions.get(action, {})))
+        ):
+            raise ValueError(
+                f"--action {action}: that is not this profile's action here"
+                + (f" ({', '.join(own)} is)" if own else "")
+            )
         result.tool.require(*boundvault.SETUP_FEATURES)
         shown = result.tool.source_show()
         result.can_seal = shown["can_seal"] is True
@@ -124,10 +144,10 @@ def readers(bundle: dict) -> str:
     return ", ".join(bundle.get("hosts") or ()) or "no listed computer"
 
 
-def _again(name: str, identity: str) -> str:
+def _again(name: str, identity: str, option: str) -> str:
     return (
         "to seal it, plug it in and run kp-sync drive-retire "
-        f"{name} --confirm {identity}"
+        f"{name} --confirm {identity}{option}"
     )
 
 
@@ -185,10 +205,25 @@ def plan(
         if bundle["name"] not in kept
     ]
     result.mount = mount()
-    lines.append(
-        f"boundvault: drive {result.name!r} no longer names the action "
-        f"{boundvault.ACTION}; it stays listed, so that it can be sealed."
-    )
+    now = (drive.get("now") or {}).get("actions") or ()
+    named = list(dict.fromkeys([*(after.get("actions") or ()), *now]))
+    others = [name for name in named if name not in known.actions]
+    if known.actions:
+        lines.append(
+            f"boundvault: drive {result.name!r} no longer names the action "
+            f"{', '.join(known.actions)}; it stays listed, so that it can be "
+            "sealed."
+        )
+    if others:
+        lines.append(
+            f"boundvault: it still names the action {', '.join(others)}, "
+            "which is not known here as this profile's"
+            + (
+                "."
+                if known.registered or set(named) & set(known.actions)
+                else "; if one is, add --action NAME."
+            )
+        )
     if drive.get("problem"):
         lines.append(f"boundvault: {result.name!r}: {drive['problem']}.")
     lines += [
@@ -200,7 +235,7 @@ def plan(
     if result.mount is None:
         lines += [
             "boundvault: the drive is not plugged in, so it is not sealed "
-            f"now; {_again(result.name, identity)}.",
+            f"now; {_again(result.name, identity, known.option)}.",
             _left(identity),
         ]
     else:
@@ -269,7 +304,7 @@ def apply(
     change = {
         "do": "drive-set",
         "name": planned.name,
-        "remove_actions": [boundvault.ACTION],
+        "remove_actions": planned.listing.actions,
     }
     if drop:
         change["remove_bundles"] = drop
@@ -285,27 +320,29 @@ def apply(
             },
         )
     kept = [b for b in planned.bundles if b["name"] not in drop]
+    names = ", ".join(planned.listing.actions)
+    again = _again(planned.name, identity, planned.listing.option)
     try:
         reply = tool.source_apply(steps, dry_run=False)
         if planned.mount is None:
             out(
                 "boundvault: the drive is not plugged in, so it is not "
-                f"sealed again; {_again(planned.name, identity)}."
+                f"sealed again; {again}."
             )
             out(_left(identity))
         else:
             if reply["drives"][0]["seal_needed"] is not False:
                 tool.seal(planned.mount)
             out(
-                f"boundvault: drive {planned.name!r} is sealed without the "
-                f"action {boundvault.ACTION}."
+                f"boundvault: drive {planned.name!r} is sealed"
+                + (f" without the action {names}." if names else ".")
             )
             if tool.known(f"{drive['serial']}:{drive['fs_uuid']}"):
                 # Its service then withdraws what the drive lost.
                 tool.start(planned.mount)
     except boundvault.BoundvaultError as exc:
         out(_left(identity))
-        return f"{exc}; {_again(planned.name, identity)}"
+        return f"{exc}; {again}"
     except (KeyError, IndexError, TypeError) as exc:
         return f"boundvault gave an unusable answer ({exc!r})"
     finally:

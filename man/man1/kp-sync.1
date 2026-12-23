@@ -634,7 +634,7 @@ removed at any moment. Used on machines whose drive is a secondary copy.
 Release a drive's lease, usually after it has already been removed, and
 warn if it missed a synchronization that was due.
 .TP
-\fBdrive\-retire\fR [\fB\-\-confirm\fR \fISERIAL:FS_UUID\fR | \fB\-\-json\fR] [\fB\-\-keep\-device\fR] [\fB\-\-last\-history\-drive\fR] [\fB\-\-drop\-bundle\fR \fINAME\fR]... [\fB\-\-keep\-bundle\fR \fINAME\fR]... \fIDRIVE\fR
+\fBdrive\-retire\fR [\fB\-\-confirm\fR \fISERIAL:FS_UUID\fR | \fB\-\-json\fR] [\fB\-\-keep\-device\fR] [\fB\-\-last\-history\-drive\fR] [\fB\-\-drop\-bundle\fR \fINAME\fR]... [\fB\-\-keep\-bundle\fR \fINAME\fR]... [\fB\-\-action\fR \fINAME\fR] \fIDRIVE\fR
 Decommission a key drive; the drive need not be present and its contents
 are not touched.
 .I DRIVE
@@ -670,7 +670,10 @@ to take it off;
 .B \-\-drop\-bundle
 and
 .B \-\-keep\-bundle
-answer beforehand, and with nobody to ask it stays. If the drive is not
+answer beforehand, and with nobody to ask it stays. Names of other profiles
+stay on the drive; where this profile has none here,
+.B \-\-action
+gives the one to take off. If the drive is not
 plugged in or the seal fails, it is retired all the same; plug it in and
 run the command again to seal it.
 .TP
@@ -703,7 +706,7 @@ and no other drive attached, also does what
 .B down
 does.
 .TP
-\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-bundle\fR \fINAME\fR]... [\fB\-\-udevmon\fR | \fB\-\-seal\-only\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
+\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-bundle\fR \fINAME\fR]... [\fB\-\-action\fR \fINAME\fR] [\fB\-\-udevmon\fR | \fB\-\-seal\-only\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
 Prepare a plugged key drive for this profile (needs udevmon 0.9.0 or
 later): check that udevmon and
 .B lsblk
@@ -754,6 +757,11 @@ use, the
 .B rclone_config
 line is shown and, on a terminal, written to the profile after a yes; an
 idle daemon is then restarted.
+.B \-\-action
+gives the name by which the drive calls this profile, so that several
+profiles of one computer can use boundvault; by default the one the profile
+has here already, else
+.BR kp\-sync .
 .B \-\-udevmon
 uses udevmon all the same.
 .B \-\-seal\-only

@@ -366,6 +366,13 @@ def _build_parser() -> argparse.ArgumentParser:
                 "carries (repeatable)",
             )
             command_parser.add_argument(
+                "--action",
+                dest="action_name",
+                metavar="NAME",
+                help="with boundvault: the name by which drives call this "
+                "profile (default: the one it has here, else kp-sync)",
+            )
+            command_parser.add_argument(
                 "--udevmon",
                 action="store_true",
                 help="register the drive with udevmon even if boundvault "
@@ -564,6 +571,13 @@ def _build_parser() -> argparse.ArgumentParser:
                 metavar="NAME",
                 help="leave this boundvault bundle on the drive without "
                 "asking (repeatable)",
+            )
+            command_parser.add_argument(
+                "--action",
+                dest="action_name",
+                metavar="NAME",
+                help="with boundvault: the action to take off the drive, if "
+                "this computer does not know this profile's",
             )
             command_parser.add_argument(
                 "--json",
@@ -1031,6 +1045,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                             bundles=tuple(args.bundle),
                             force_udevmon=args.udevmon,
                             seal_only=args.seal_only,
+                            action=args.action_name,
                         ),
                         sort_keys=True,
                     )
@@ -1053,6 +1068,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 bundles=tuple(args.bundle),
                 force_udevmon=args.udevmon,
                 seal_only=args.seal_only,
+                action=args.action_name,
                 dry_run=args.dry_run,
                 enrol=enrol,
                 ask=_ask_which if sys.stdin.isatty() else None,
@@ -1109,7 +1125,11 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             )
             if args.json:
                 report = retire_preview(
-                    config, engine, args.drive, keep_device=args.keep_device
+                    config,
+                    engine,
+                    args.drive,
+                    keep_device=args.keep_device,
+                    action=args.action_name,
                 )
                 print(json.dumps(report, sort_keys=True))
                 return 1 if report["blockers"] else 0
@@ -1120,6 +1140,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 confirm=args.confirm,
                 keep_device=args.keep_device,
                 last_history_drive=args.last_history_drive,
+                action=args.action_name,
                 drop_bundles=tuple(args.drop_bundle),
                 keep_bundles=tuple(args.keep_bundle),
                 ask=_ask_bundle if sys.stdin.isatty() else None,

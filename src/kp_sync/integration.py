@@ -567,17 +567,23 @@ def boundvault_checks(
     when they cannot be listed).
     """
     from kp_sync import boundvault
-    from kp_sync.drive_setup import selects_profile
+    from kp_sync.drive_setup import (
+        action_names,
+        own_actions,
+        runs,
+        selects_profile,
+    )
 
     tool = boundvault.Boundvault(runner)
     try:
-        action = boundvault.own_action(tool.actions())
+        actions = tool.actions()
     except boundvault.NotInstalled:
         return []
     except boundvault.BoundvaultError as exc:
         return [Check("boundvault", False, str(exc))]
-    run = action and (action.get("arrived") or action.get("withdrawing"))
-    if action is None or not selects_profile(run, config):
+    own = own_actions(actions, config)
+    names = action_names(actions, config)
+    if not own:
         checks = [
             Check(
                 "boundvault",
@@ -587,7 +593,7 @@ def boundvault_checks(
                 "it once udevmon's actions are removed)",
             )
         ]
-        return checks + _sealing_checks(tool, retired, required=False)
+        return checks + _sealing_checks(tool, retired, names, required=False)
     try:
         tool.require(*boundvault.SETUP_FEATURES)
         status = tool.json("status", "--json")
@@ -595,22 +601,26 @@ def boundvault_checks(
     except boundvault.BoundvaultError as exc:
         return [Check("boundvault", False, str(exc))]
     problems = []
-    if action.get("problem"):
-        problems.append(str(action["problem"]))
     program = executable or installed_executable()
-    if os.path.isabs(program):
+    for name, action in own.items():
+        run = runs(action)
+        if action.get("problem"):
+            problems.append(f"{name}: {action['problem']}")
+        if not os.path.isabs(program):
+            continue
         if os.path.realpath(run[0]) != os.path.realpath(program):
             problems.append(
-                f"it runs {run[0]}, not this kp-sync ({program}); run "
-                "kp-sync drive-setup or post-install again"
+                f"{name}: it runs {run[0]}, not this kp-sync ({program}); "
+                "run kp-sync drive-setup or post-install again"
             )
         elif boundvault.update(
             action, boundvault.registration(run[0], _profile_words(config))
         ):
             problems.append(
-                "it is not what this kp-sync registers; run kp-sync "
-                "drive-setup or post-install again"
+                f"{name}: it is not what this kp-sync registers; run "
+                "kp-sync drive-setup or post-install again"
             )
+    named = ", ".join(own)
     # The udevmon check has failed then, and says why.
     unknown = "udevmon's actions cannot be listed, so it is not known"
     both = [
@@ -624,10 +634,17 @@ def boundvault_checks(
             "boundvault",
             not problems,
             (
-                f"boundvault's action {boundvault.ACTION}: "
-                + "; ".join(problems)
+                "boundvault's action " + "; ".join(problems)
                 if problems
-                else "boundvault runs this profile's key drives"
+                else (
+                    f"WARNING: boundvault's actions {named} all run this "
+                    "profile, so a drive that names several brings each "
+                    "event more than once; keep one (boundvault action "
+                    "remove NAME)"
+                    if len(own) > 1
+                    else "boundvault runs this profile's key drives "
+                    f"(action {named})"
+                )
             ),
         ),
         Check(
@@ -681,7 +698,7 @@ def boundvault_checks(
         )
     )
     checks += _published_checks(config, status, runtime_dir)
-    return checks + _sealing_checks(tool, retired, required=True)
+    return checks + _sealing_checks(tool, retired, names, required=True)
 
 
 def _published_checks(
@@ -755,10 +772,10 @@ def _retired_drives(run_directory: Path) -> frozenset[str]:
 
 
 def _sealing_checks(
-    tool, retired: frozenset[str], *, required: bool
+    tool, retired: frozenset[str], names: list[str], *, required: bool
 ) -> list[Check]:
     """Which drives must be sealed again, on a computer that seals."""
-    from kp_sync.boundvault import ACTION, BoundvaultError
+    from kp_sync.boundvault import BoundvaultError
     from kp_sync.drives import DriveError, drive_identity
 
     name = "boundvault:sealing"
@@ -778,8 +795,9 @@ def _sealing_checks(
         except (DriveError, KeyError):
             identity = None
         if identity in retired and any(
-            ACTION in ((drive.get(when) or {}).get("actions") or ())
+            name in ((drive.get(when) or {}).get("actions") or ())
             for when in ("now", "after")
+            for name in names
         ):
             unfinished.append(str(drive.get("name")))
             continue

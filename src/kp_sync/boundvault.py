@@ -20,7 +20,8 @@ from typing import Callable
 
 from kp_sync.log import logged
 
-#: The name that a sealed drive gives to kp-sync's action.
+#: The name that a sealed drive gives to kp-sync's action unless the
+#: user chose another. A profile's own is the one that runs it.
 ACTION = "kp-sync"
 #: boundvault's rule for the names of drives, bundles and actions.
 NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?\Z")
@@ -225,11 +226,6 @@ def registration(program: str, selection: list[str]) -> dict:
         "withdrawing": [*words, "down", *event],
         "timeout": 120,
     }
-
-
-def own_action(actions: dict[str, dict]) -> dict | None:
-    """kp-sync's registered action, or ``None``."""
-    return actions.get(ACTION)
 
 
 def update(current: dict, wanted: dict) -> dict | None:

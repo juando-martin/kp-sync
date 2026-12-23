@@ -25,6 +25,8 @@ from kp_sync.drive_setup import (
     check_mount,
     database_line,
     identify_mount,
+    own_actions,
+    runs,
     selects_profile,
     serial_warning,
 )
@@ -34,6 +36,14 @@ from kp_sync.log import logged
 #: What prepares a drive on the computer that seals, whatever way that
 #: computer uses for its own drives.
 SEAL_COMMAND = "kp-sync drive-setup --seal-only MOUNTPOINT NAME"
+
+
+def _seal_command(name: str) -> str:
+    """``SEAL_COMMAND`` for a drive that names the action ``name``."""
+    if name == boundvault.ACTION:
+        return SEAL_COMMAND
+    return SEAL_COMMAND.replace("--seal-only", f"--seal-only --action {name}")
+
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -50,6 +60,10 @@ class SealedPlan:
     lines: list[str] = field(default_factory=list)
     steps: list[dict] = field(default_factory=list)
     seal: bool = False
+    #: The action's name on the drive and here.
+    action_name: str = boundvault.ACTION
+    #: Every action that the drive will name.
+    carries: list[str] = field(default_factory=list)
     #: kp-sync's action, and whether it must be registered or replaced.
     action: dict = field(default_factory=dict)
     register: bool = False
@@ -82,16 +96,14 @@ def route(
     """
     tool = boundvault.Boundvault(runner)
     try:
-        registered = boundvault.own_action(tool.actions())
+        registered = own_actions(tool.actions(), config)
     except boundvault.NotInstalled:
         return None, None
     except boundvault.BoundvaultError as exc:
-        registered, problem = None, exc
+        registered, problem = {}, exc
     else:
         problem = None
-    ours = registered is not None and selects_profile(
-        registered.get("arrived") or registered.get("withdrawing"), config
-    )
+    ours = bool(registered)
     try:
         legacy = any(
             action.get("enabled", True)
@@ -113,7 +125,9 @@ def route(
                 if legacy
                 else "; to use udevmon instead, first run "
             )
-            + f"boundvault action remove {boundvault.ACTION}"
+            + " and ".join(
+                f"boundvault action remove {name}" for name in registered
+            )
         )
     if force_udevmon:
         return None, None
@@ -195,7 +209,7 @@ def _plan_seal(result, tool, shown, config, name, bundles, rclone) -> None:
     change = {
         "do": "drive-set",
         "name": result.device,
-        "add_actions": [boundvault.ACTION],
+        "add_actions": [result.action_name],
     }
     if chosen:
         change["add_bundles"] = chosen
@@ -214,6 +228,7 @@ def _plan_seal(result, tool, shown, config, name, bundles, rclone) -> None:
         if item.get("changed")
     ]
     drive = next(d for d in preview["drives"] if d["name"] == result.device)
+    result.carries = list((drive["after"] or {}).get("actions") or ())
     # Unknown is not "up to date": it is sealed then too.
     result.seal = drive["seal_needed"] is not False
     if drive["now"]:
@@ -315,7 +330,8 @@ def _hints_after_seal(config, shown: dict, after: dict) -> list[str]:
 
 def _plan_sealed_elsewhere(result, tool, bundles, rclone) -> None:
     """Plan on a computer that only receives drives."""
-    seal = f"run {SEAL_COMMAND} on the computer that seals your drives"
+    name = result.action_name
+    seal = f"run {_seal_command(name)} on the computer that seals your drives"
     if bundles or rclone:
         raise DriveSetupError(
             "this computer does not seal drives, so it cannot choose what "
@@ -328,13 +344,12 @@ def _plan_sealed_elsewhere(result, tool, bundles, rclone) -> None:
         raise DriveSetupError(
             f"{exc}; {seal}, or use --udevmon to register it with udevmon"
         ) from exc
-    if not any(
-        action.get("name") == boundvault.ACTION
-        for action in found.get("actions") or ()
-    ):
+    result.carries = [action["name"] for action in found.get("actions") or ()]
+    if name not in result.carries:
         raise DriveSetupError(
-            f"the drive is sealed without the action {boundvault.ACTION}; "
-            f"{seal}"
+            f"the drive is sealed without the action {name} (it names: "
+            f"{_names(result.carries)}); {seal}, or choose the one that "
+            "means this profile with --action"
         )
     result.lines.append(
         f"boundvault: the drive is sealed by {found.get('signer')}; this "
@@ -347,7 +362,121 @@ def _plan_sealed_elsewhere(result, tool, bundles, rclone) -> None:
         )
 
 
-def _plan_registration(result, tool, config, program) -> None:
+def _choose_action(
+    actions: dict[str, dict], config, wanted: str | None, seal_only: bool
+) -> str:
+    """The name of the action, on the drive and on this computer.
+
+    The user's choice, else the one the profile has here, else
+    the usual one. A second action for the profile is refused, not
+    exchanged: drives sealed for the first would stop working here.
+    """
+    if wanted is not None and not boundvault.NAME.match(wanted):
+        raise DriveSetupError(
+            f"boundvault cannot use the action name {wanted!r}: "
+            f"{boundvault.NAME_RULE}"
+        )
+    own = own_actions(actions, config)
+    if seal_only and wanted:
+        return wanted  # for other computers: it may mean anything here
+    if wanted is None and len(own) == 1:
+        return next(iter(own))
+    name = wanted or boundvault.ACTION
+    if set(own) - {name}:
+        remove = " or ".join(f"boundvault action remove {n}" for n in own)
+        raise DriveSetupError(
+            f"this profile has the action {_names(own)} here already, and "
+            "with two each event would come twice; "
+            + (
+                "leave out --action to use it, or, if its drives are to be "
+                f"sealed for {name} instead, first run {remove}"
+                if len(own) == 1
+                else f"keep one: run {remove}"
+            )
+        )
+    current = actions.get(name)
+    if (
+        not seal_only
+        and current is not None
+        and name not in own
+        and not current.get("problem")
+    ):
+        raise DriveSetupError(
+            f"boundvault's action {name} runs something else on this "
+            f"computer ({' '.join(map(str, runs(current) or ()))}); choose "
+            "another name for this profile with --action NAME"
+        )
+    return name
+
+
+def _other_profile(run):
+    """Another action's configuration, or why it cannot be read."""
+    from kp_sync.config import load_config
+    from kp_sync.integration import _kp_sync_target
+
+    kind, value = _kp_sync_target(run) or (None, None)
+    if kind is None or "drive-sync" not in run:
+        return None
+    try:
+        if kind == "profile":
+            return load_config(profile=value)
+        return load_config(value if kind == "config" else None)
+    except (OSError, ValueError) as exc:
+        return str(exc)
+
+
+def _drive_files(config) -> dict[str, str]:
+    """What a profile writes on a key drive, by what it is."""
+    folder = Path(config.drives["directory"])
+    return {
+        "the database": str(folder / config.db_name),
+        "the history folder": str(Path(config.baseline["dir"])),
+    }
+
+
+def _beside_others(result, actions: dict[str, dict], config) -> list[str]:
+    """What to say of other profiles here that the drive names too.
+
+    Each has its daemon, leases and markers, so both can use the drive,
+    but not the same files on it.
+    """
+    lines = []
+    for name in result.carries:
+        if name == result.action_name or name not in actions:
+            continue
+        other = _other_profile(runs(actions[name]) or [])
+        if other is None:
+            continue  # not kp-sync's
+        if isinstance(other, str):
+            lines.append(
+                f"Warning: the drive also runs the action {name} here, whose "
+                f"profile cannot be read ({other}), so whether both would "
+                "write the same files on the drive is not known."
+            )
+            continue
+        mine, theirs = _drive_files(config), _drive_files(other)
+        same = [what for what in mine if mine[what] == theirs[what]]
+        if same:
+            raise DriveSetupError(
+                f"the drive also runs the action {name} here, and that "
+                f"profile ({other.profile or 'the default one'}) uses "
+                f"{' and '.join(same)} at the same place on it; give one of "
+                "them another [drives] directory and [baseline] dir"
+            )
+        lines.append(
+            f"The drive also runs the action {name} here (profile "
+            f"{other.profile or 'default'}): both profiles are told when it "
+            "comes and goes."
+        )
+        if config.drives["mode"] == other.drives["mode"] == "main":
+            lines.append(
+                "Warning: both profiles have [drives] mode = main, so both "
+                "start and quit their applications with this drive."
+            )
+    return lines
+
+
+def _plan_registration(result, actions, config, program) -> None:
     if not os.path.isabs(program):
         raise DriveSetupError(
             "this kp-sync's path is unknown, and boundvault needs it; run "
@@ -355,16 +484,8 @@ def _plan_registration(result, tool, config, program) -> None:
         )
     wanted = boundvault.registration(program, _profile_args(config))
     result.action = wanted
-    current = boundvault.own_action(tool.actions())
-    runs = current and (current.get("arrived") or current.get("withdrawing"))
-    if current is not None and not (
-        current.get("problem") or selects_profile(runs, config)
-    ):
-        raise DriveSetupError(
-            f"boundvault's action {boundvault.ACTION} belongs to another "
-            "profile on this computer, and only one can use boundvault; use "
-            "--udevmon for this one"
-        )
+    name = result.action_name
+    current = actions.get(name)
     if current is not None:
         update = boundvault.update(current, wanted)
         if update is None:
@@ -373,7 +494,7 @@ def _plan_registration(result, tool, config, program) -> None:
     result.register = True
     result.lines.append(
         f"boundvault: {'register' if current is None else 'replace'} this "
-        f"computer's action {boundvault.ACTION}: {program} "
+        f"computer's action {name}: {program} "
         f"{' '.join(_profile_args(config) + ['drive-sync'])}."
     )
 
@@ -401,6 +522,7 @@ def plan_sealed(
     bundles: tuple[str, ...] = (),
     rclone: bool = False,
     seal_only: bool = False,
+    action: str | None = None,
     runner: Runner = subprocess.run,
     identify: Callable[[Path], str] | None = None,
     executable: str | None = None,
@@ -428,6 +550,8 @@ def plan_sealed(
         result = SealedPlan(
             name, identity, mount, f"{serial}:{shown['drive']['fs_uuid']}"
         )
+        actions = tool.actions()
+        result.action_name = _choose_action(actions, config, action, seal_only)
         result.lines.append(f"Drive {identity} at {mount}.")
         if not seal_only:
             result.lines.append(database_line(config, mount))
@@ -452,8 +576,9 @@ def plan_sealed(
             )
             return result
         _plan_registration(
-            result, tool, config, executable or installed_executable()
+            result, actions, config, executable or installed_executable()
         )
+        result.lines += _beside_others(result, actions, config)
     except (boundvault.BoundvaultError, DriveError) as exc:
         raise DriveSetupError(f"{exc}; nothing was changed") from exc
     except (KeyError, TypeError, StopIteration) as exc:
@@ -503,6 +628,7 @@ def preview_sealed(planned: SealedPlan) -> dict:
         "boundvault": {
             "steps": [dict(step) for step in planned.steps],
             "seal": planned.seal,
+            "action": planned.action_name,
             "register": planned.register,
             "seal_only": planned.seal_only,
         },
@@ -571,7 +697,7 @@ def apply_sealed(
     done = "the drive is as it was; run the command again"
     try:
         if planned.register:
-            tool.register(boundvault.ACTION, planned.action)
+            tool.register(planned.action_name, planned.action)
         if planned.steps:
             tool.source_apply(planned.steps, dry_run=False)
         if planned.seal:
@@ -606,7 +732,7 @@ def apply_sealed(
     if known:
         _attach(planned, runner)
     else:
-        _check_attached(served)
+        _check_attached(served, planned.action_name)
     out(
         "Done. The drive is being synchronized in the background; check "
         "with kp-sync status."
@@ -641,13 +767,13 @@ def _offer_rclone(planned, tool, config, out, ask, runner, restart) -> None:
     )
 
 
-def _check_attached(served: dict) -> None:
+def _check_attached(served: dict, name: str) -> None:
     """Raise unless boundvault ran kp-sync's action without an error."""
     ours = next(
         (
             action
             for action in served.get("actions") or ()
-            if action.get("name") == boundvault.ACTION
+            if action.get("name") == name
         ),
         {},
     )

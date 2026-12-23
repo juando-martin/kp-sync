@@ -7,11 +7,11 @@ import subprocess
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from kp_sync import cli, drive_unsealing
+from kp_sync import boundvault, cli, drive_unsealing
 from kp_sync.drive_retire import DriveRetireError, retire, retire_preview
 from kp_sync.drives import register_drive
 from kp_sync.engine import SyncError
-from tests.test_drive_sealing import IDENTITY, SealingCase
+from tests.test_drive_sealing import IDENTITY, PROGRAM, SealingCase
 from tests.udevmon_fake import device
 
 
@@ -118,6 +118,50 @@ class RetireTest(SealingCase):
         self.assertIn("revoke the rclone token", self.shown())
         # It stays listed, or it could not be sealed again.
         self.assertIn("key-daily", self.vault.listed)
+
+    def test_only_this_profile_s_name_is_taken_off(self):
+        mine = boundvault.registration(PROGRAM, ["--profile", "beta"])
+        other = boundvault.registration(PROGRAM, ["--profile", "gamma"])
+        both = ["kp-sync", "kp-test"]
+        for registered, action, left in (
+            ({"kp-sync": other, "kp-test": mine}, None, ["kp-sync"]),
+            ({"kp-test": other, "kp-sync": mine}, None, ["kp-test"]),
+            ({}, None, ["kp-test"]),  # the usual name
+            ({}, "kp-test", ["kp-sync"]),
+            ({"kp-sync": other}, None, both),  # not known: none
+        ):
+            with self.subTest(registered=list(registered), action=action):
+                self.vault.registered = registered
+                for carried in ("listed", "sealed"):
+                    state = {"actions": list(both), "bundles": []}
+                    setattr(
+                        self.vault,
+                        carried,
+                        state if carried == "sealed" else {"key-daily": state},
+                    )
+                self.assertEqual(self.retire(confirm=None, action=action), 0)
+                shown = self.shown()
+                self.assertIn("still names the action", shown)
+                self.assertEqual(
+                    "add --action NAME" in shown, left == both, shown
+                )
+                self.assertEqual(self.retire(action=action), 0)
+                self.assertEqual(self.vault.sealed["actions"], left)
+
+    def test_an_action_of_another_profile_cannot_be_named(self):
+        self.vault.registered = {
+            "kp-sync": boundvault.registration(PROGRAM, ["--profile", "g"])
+        }
+        with self.assertRaisesRegex(ValueError, "not this profile's action"):
+            self.retire(action="kp-sync")
+        self.assertEqual(self.events, [])
+
+    def test_the_repeated_command_names_the_action_again(self):
+        self.vault.registered = {}
+        self.mounted = None
+        self.retire(confirm=None, action="kp-test")
+        again = f"--confirm {IDENTITY} --action kp-test"
+        self.assertEqual(self.shown().count(again), 2)
 
     def test_each_bundle_is_asked_for_before_anything_changes(self):
         self.vault.bundles.append(

@@ -138,6 +138,39 @@ class DoctorTest(SealingCase):
         self.assertTrue(found["boundvault:cloud"].ok)
         self.assertIn("WARNING", found["boundvault:cloud"].message)
 
+    def test_the_action_is_found_by_what_it_runs(self):
+        mine = self.vault.registered.pop("kp-sync")
+        other = boundvault.registration(PROGRAM, ["--profile", "gamma"])
+        self.vault.registered = {"kp-sync": other, "kp-test": mine}
+        self.assertEqual(self.failed(), ([], ""))
+        self.assertIn("(action kp-test)", self.checks()["boundvault"].message)
+        mine["arrived"][0] = "/old/kp-sync"
+        self.assertIn("kp-test: it runs /old", self.failed()[1])
+        del self.vault.registered["kp-test"]
+        self.assertIn("does not run", self.checks()["boundvault"].message)
+
+    def test_two_actions_for_one_profile_are_a_warning(self):
+        mine = self.vault.registered["kp-sync"]
+        self.vault.registered["kp-test"] = mine
+        self.assertEqual(self.failed(), ([], ""))
+        text = self.checks()["boundvault"].message
+        self.assertRegex(text, "WARNING.*kp-sync, kp-test all run")
+
+    def test_another_profile_s_name_is_not_this_one_s_to_retire(self):
+        self.vault.can_seal = True
+        carried = {"actions": ["kp-sync"], "bundles": []}
+        self.vault.listed = {"key-daily": carried}
+        self.vault.sealed = carried
+        mine = self.vault.registered["kp-sync"]
+        other = boundvault.registration(PROGRAM, ["--profile", "gamma"])
+        for registered in (
+            {"kp-sync": other, "kp-test": mine},
+            {"kp-sync": other},
+        ):
+            self.vault.registered = registered
+            found = self.checks(retired=[IDENTITY])["boundvault:sealing"]
+            self.assertNotIn("drive-retire", found.message)
+
     def rclone_warnings(self, path, files, **served):
         """What doctor says with ``files`` served to this profile."""
         self.vault.known = True

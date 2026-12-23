@@ -21,6 +21,10 @@ hold the details; design decisions live in the `design/` chapters.
   changes nothing else on the one that seals.
   If the drive publishes an rclone configuration that the profile does
   not use, it shows the `rclone_config` line and offers to write it.
+- `drive-setup --action NAME` chooses the name by which key drives call
+  this profile through boundvault (default `kp-sync`), so several
+  profiles of one computer can use it. `drive-retire --action` takes such
+  a name off a drive where the profile has none.
 - `drive-retire` also has boundvault seal the drive again without
   kp-sync's action, and asks for each bundle, such as the cloud
   credentials, whether to take it off. The drive can stay plugged in.

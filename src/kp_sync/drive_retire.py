@@ -211,9 +211,9 @@ def _record_lines(report: dict) -> list[str]:
     return lines
 
 
-def _look(config, engine, drive: str, runner):
+def _look(config, engine, drive: str, runner, action=None):
     """The drive as udevmon, the profile and boundvault know it."""
-    known = drive_unsealing.listing(config, runner)
+    known = drive_unsealing.listing(config, runner, action)
     resolved = resolve(
         config, drive, listed=known.named() if known else None, runner=runner
     )
@@ -297,6 +297,7 @@ def retire_preview(
     drive: str,
     *,
     keep_device: bool = False,
+    action: str | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> dict:
     """What ``drive-retire`` without ``--confirm`` shows, as data.
@@ -311,7 +312,7 @@ def retire_preview(
     ``plugged_in``, ``bundles`` and ``lines``, or ``None`` where it is
     not installed).
     """
-    resolved, unsealing = _look(config, engine, drive, runner)
+    resolved, unsealing = _look(config, engine, drive, runner, action)
     report = _history_preview(engine, resolved.identity, unsealing)
     info = resolved.device_info or {}
     return {
@@ -354,6 +355,7 @@ def retire(
     confirm: str | None = None,
     keep_device: bool = False,
     last_history_drive: bool = False,
+    action: str | None = None,
     drop_bundles: tuple[str, ...] = (),
     keep_bundles: tuple[str, ...] = (),
     ask: Callable[[dict], bool] | None = None,
@@ -373,7 +375,7 @@ def retire(
     Returns 0 on success, 3 when shared publication is incomplete and
     1 when blocked.
     """
-    resolved, unsealing = _look(config, engine, drive, runner)
+    resolved, unsealing = _look(config, engine, drive, runner, action)
     identity = resolved.identity
     tool = udevmon.Udevmon(runner)
     command = _device_command(resolved, keep_device)
@@ -413,6 +415,7 @@ def retire(
             )
             + (" --keep-device" if keep_device else "")
             + (" --last-history-drive" if last_history_drive else "")
+            + (f" --action {action}" if action else "")
             + "".join(f" --drop-bundle {name}" for name in drop_bundles)
             + "".join(f" --keep-bundle {name}" for name in keep_bundles)
         )

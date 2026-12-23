@@ -1311,20 +1311,17 @@ def _refresh_boundvault(config: Config, command: str, runner) -> None:
         return
     tool = boundvault.Boundvault(runner)
     try:
-        current = boundvault.own_action(tool.actions())
-        if current is None or not drive_setup.selects_profile(
-            current.get("arrived") or current.get("withdrawing"), config
-        ):
-            return
-        update = boundvault.update(
-            current,
-            boundvault.registration(
-                command, drive_setup._profile_args(config)
-            ),
+        wanted = boundvault.registration(
+            command, drive_setup._profile_args(config)
         )
-        if update is not None:
-            tool.register(boundvault.ACTION, update)
-            print(f"registered boundvault's action {boundvault.ACTION} again")
+        # All, if there are several: doctor tells the user to choose.
+        for name, current in drive_setup.own_actions(
+            tool.actions(), config
+        ).items():
+            update = boundvault.update(current, wanted)
+            if update is not None:
+                tool.register(name, update)
+                print(f"registered boundvault's action {name} again")
     except boundvault.NotInstalled:
         return
     except boundvault.BoundvaultError as exc:

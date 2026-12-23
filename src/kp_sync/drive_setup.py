@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from kp_sync import udevmon
+from kp_sync import boundvault, udevmon
 from kp_sync.drives import (
     DriveError,
     drive_identity,
@@ -80,6 +80,36 @@ def selects_profile(run, config) -> bool:
         and config.source is not None
         and Path(value).expanduser().resolve() == config.source.resolve()
     )
+
+
+def runs(action: dict):
+    """The command that tells whose a boundvault action is."""
+    return action.get("arrived") or action.get("withdrawing")
+
+
+def own_actions(actions: dict[str, dict], config) -> dict[str, dict]:
+    """The registered boundvault actions that run this profile.
+
+    There should be one at most; its name is the user's choice.
+    """
+    return {
+        name: action
+        for name, action in sorted(actions.items())
+        if selects_profile(runs(action), config)
+    }
+
+
+def action_names(actions: dict[str, dict], config) -> list[str]:
+    """The names by which drives call this profile, as far as known.
+
+    Without a registered action the usual name, unless it runs
+    something else here.
+    """
+    own = own_actions(actions, config)
+    if own:
+        return list(own)
+    usual = actions.get(boundvault.ACTION)
+    return [] if usual and runs(usual) else [boundvault.ACTION]
 
 
 def _key_drive_tag(actions: list[dict], config) -> str:
@@ -426,6 +456,7 @@ def preview(
     bundles: tuple[str, ...] = (),
     force_udevmon: bool = False,
     seal_only: bool = False,
+    action: str | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     identify: Callable[[Path], str] | None = None,
     executable: str | None = None,
@@ -439,8 +470,9 @@ def preview(
         ``udevmon apply`` steps, argument lists; empty when udevmon's
         configuration is already complete), ``udevmon`` (udevmon's own
         dry-run text, or ``None`` without steps) and ``rclone``.
-        Through boundvault also ``boundvault`` (its ``steps``, and
-        whether to ``seal`` and ``register``).
+        Through boundvault also ``boundvault`` (its ``steps``,
+        the ``action``'s name, and whether to ``seal`` and
+        ``register``).
 
     Raises:
         DriveSetupError: As for :func:`setup`.
@@ -464,6 +496,7 @@ def preview(
             bundles=tuple(bundles),
             rclone=rclone,
             seal_only=seal_only,
+            action=action,
             runner=runner,
             identify=identify,
             executable=executable,
@@ -472,6 +505,10 @@ def preview(
     if bundles:
         raise DriveSetupError(
             "--bundle is for boundvault, which this profile does not use here"
+        )
+    if action:
+        raise DriveSetupError(
+            "--action is for boundvault, which this profile does not use here"
         )
     planned = plan(
         config,
@@ -509,6 +546,7 @@ def setup(
     bundles: tuple[str, ...] = (),
     force_udevmon: bool = False,
     seal_only: bool = False,
+    action: str | None = None,
     dry_run: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     identify: Callable[[Path], str] | None = None,
@@ -551,6 +589,7 @@ def setup(
             bundles=tuple(bundles),
             rclone=rclone,
             seal_only=seal_only,
+            action=action,
             runner=runner,
             identify=identify,
             executable=executable,
@@ -577,6 +616,10 @@ def setup(
     if bundles:
         raise DriveSetupError(
             "--bundle is for boundvault, which this profile does not use here"
+        )
+    if action:
+        raise DriveSetupError(
+            "--action is for boundvault, which this profile does not use here"
         )
     planned = plan(
         config,

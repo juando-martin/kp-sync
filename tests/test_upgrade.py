@@ -1445,6 +1445,18 @@ class PostInstallTest(Base):
             boundvault.registration(COMMAND, chosen),
         )
 
+    def test_every_action_of_the_profile_is_renewed_by_its_name(self):
+        vault = self.system.boundvault = FakeBoundvault()
+        chosen = ["--profile", "t"]
+        old = boundvault.registration("/old/kp-sync", chosen)
+        other = boundvault.registration("/old/kp-sync", ["--profile", "o"])
+        vault.registered = {"kp-sync": other, "one": old, "two": old}
+        self.assertEqual(self.post_install(), 0)
+        new = boundvault.registration(COMMAND, chosen)
+        self.assertEqual(
+            vault.registered, {"kp-sync": other, "one": new, "two": new}
+        )
+
     def test_no_other_boundvault_action_is_touched(self):
         vault = self.system.boundvault = FakeBoundvault()
         other = {"arrived": ["/b/kp-sync", "--profile", "o", "drive-sync"]}

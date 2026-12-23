@@ -151,10 +151,34 @@
     - *Registration.* `arrived` is `KP_SYNC --profile P drive-sync up
       --drive-id {drive_id} --reason {reason} {mountpoint}`,
       `withdrawing` the same with `down` and no mount point; kp-sync by
-      absolute path, no `--mode` (the profile says it). A drive has one
-      action name for all computers, so one profile per computer can use
-      boundvault; another's registration is never replaced. An outdated
-      one of this profile is.
+      absolute path, no `--mode` (the profile says it). An outdated one of
+      this profile is replaced, never another's.
+    - *Names of actions (owner, 2026-12).* A drive is the same for all
+      computers, profiles are not: the drive says what it is for, each
+      computer which profile that means. So the drive names an action,
+      never a profile, and several profiles of one computer can use
+      boundvault, each by its own name (`--action`, default `kp-sync`).
+      - A profile's action is the registered one whose commands run it;
+        the profile does not store the name. Without `--action` that name
+        is used, else `kp-sync`.
+      - A name that runs anything else here is refused. So is a second
+        name for a profile: two would bring each event twice, and
+        exchanging them would silently stop the drives sealed for the
+        first. The message says which one to remove. Two made by hand:
+        `doctor` warns, `post-install` renews both.
+      - `--seal-only` accepts any name: it is for other computers.
+      - Sealing adds the name and keeps the others; retiring takes off
+        only this profile's. Where the profile has no action, that is
+        `kp-sync`, unless it runs something else here; `drive-retire
+        --action` says otherwise.
+      - One drive may name actions of two profiles of a computer. Both
+        run, one after the other; each only tells its own daemon, and
+        markers and leases are per profile (a hub waits while any
+        profile's attachment is pending). Refused when both profiles
+        would use the same database file or history folder on the drive.
+        Told when both are `main`, as both start and quit applications.
+        `eject` does the final sync of its own profile only; the other
+        one is told when the drive has gone, as if it were unplugged.
     - *On the computer that seals* (`source show` says `can_seal`):
       enrol the drive, register the action, list the drive and add the
       action and the bundles asked for (`source apply`, previewed with

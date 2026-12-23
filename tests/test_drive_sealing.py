@@ -458,7 +458,7 @@ class SealingTest(SealingCase):
         self.set_up()
         self.vault.changes.clear()
         before = json.dumps(self.vault.registered)
-        self.refused("belongs to another profile", config=self.profile("c"))
+        self.refused("runs something else", config=self.profile("c"))
         self.assertEqual(json.dumps(self.vault.registered), before)
 
     def test_an_outdated_registration_is_replaced(self):
@@ -577,6 +577,156 @@ class SealingTest(SealingCase):
         self.udevmon.actions.clear()
         self.assertEqual(self.set_up(), 0)
         self.assertIn("boundvault udevmon install", self.shown())
+
+
+class ActionNameTest(SealingCase):
+    """Several profiles of one computer, each by its own name."""
+
+    def setUp(self):
+        super().setUp()
+        home = patch.dict(os.environ, {"HOME": str(self.home)})
+        home.start()
+        self.addCleanup(home.stop)
+        self.main = boundvault.registration(PROGRAM, ["--profile", "gamma"])
+        self.mine = boundvault.registration(PROGRAM, ["--profile", "beta"])
+
+    def write(self, name, **places):
+        """A profile file with other places on the drive."""
+        config = self.profile(name)
+        text = Path(config.source).read_text()
+        for key, value in places.items():
+            text += f"[{key}]\n{value}\n"
+        Path(config.source).write_text(text)
+        return load_config(
+            profile=name,
+            environ={"HOME": str(self.home), "XDG_RUNTIME_DIR": "/run/x"},
+        )
+
+    def test_the_chosen_name_is_used_everywhere(self):
+        self.vault.registered = {"kp-sync": self.main}
+        self.assertEqual(self.set_up(action="kp-test"), 0)
+        self.assertEqual(self.vault.sealed["actions"], ["kp-test"])
+        self.assertEqual(
+            self.vault.registered, {"kp-sync": self.main, "kp-test": self.mine}
+        )
+        self.assertIn("action kp-test: ", self.shown())
+        self.assertNotIn("action kp-sync", self.shown())
+        # From now on it is found by what it runs.
+        self.vault.changes.clear()
+        self.assertEqual(self.set_up(), 0)
+        self.assertEqual(self.vault.sealed["actions"], ["kp-test"])
+        self.assertNotIn("register", self.vault.changes)
+        shown = preview(self.config, self.mount, "x", **self.options({}))
+        self.assertEqual(shown["boundvault"]["action"], "kp-test")
+
+    def test_a_name_that_is_taken_is_refused(self):
+        for run in (self.main["arrived"], ["/usr/bin/backup", "{mountpoint}"]):
+            for name in (None, "kp-sync"):
+                with self.subTest(run=run, name=name):
+                    self.vault.registered = {"kp-sync": {"arrived": run}}
+                    text = self.refused("runs something else", action=name)
+                    self.assertIn("--action NAME", text)
+        self.refused("cannot use the action name", action="Not good")
+
+    def test_a_second_name_for_the_profile_is_refused(self):
+        self.vault.registered = {"kp-test": self.mine}
+        text = self.refused("has the action kp-test", action="other")
+        self.assertIn("boundvault action remove kp-test", text)
+        self.assertEqual(self.set_up(action="kp-test"), 0)
+        self.vault.changes.clear()
+        self.vault.registered = {"one": self.mine, "two": self.mine}
+        for name in (None, "one", "kp-sync"):
+            self.refused("keep one: run .*remove one or .*two", action=name)
+
+    def test_another_name_is_added_to_a_sealed_drive(self):
+        self.vault.listed = {
+            "key-daily": {"actions": ["backup"], "bundles": ["cloud"]}
+        }
+        self.vault.sealed = self.vault.listed["key-daily"]
+        self.set_up(action="kp-test")
+        self.assertEqual(self.vault.sealed["actions"], ["backup", "kp-test"])
+        self.assertIn(
+            "after sealing: action backup; action kp-test; bundle",
+            self.shown(),
+        )
+
+    def test_seal_only_puts_any_name_on_the_drive(self):
+        # Also one that means something else, or nothing, here.
+        self.vault.registered = {"kp-sync": self.main, "kp-test": self.mine}
+        before = dict(self.vault.registered)
+        for name, sealed in (("kp-sync", "kp-sync"), (None, "kp-test")):
+            with self.subTest(name=name):
+                self.vault.listed, self.vault.sealed = {}, None
+                self.assertEqual(self.set_up(action=name, seal_only=True), 0)
+                self.assertEqual(self.vault.sealed["actions"], [sealed])
+                self.assertEqual(self.vault.registered, before)
+
+    def test_elsewhere_the_drive_must_have_the_name(self):
+        self.vault.can_seal = False
+        self.vault.sealed = {"actions": ["kp-sync"], "bundles": []}
+        text = self.refused(
+            "without the action kp-test .it names: kp-sync", action="kp-test"
+        )
+        self.assertIn("--seal-only --action kp-test MOUNTPOINT", text)
+        self.vault.sealed["actions"].append("kp-test")
+        self.assertEqual(self.set_up(action="kp-test"), 0)
+        self.assertEqual(self.vault.registered, {"kp-test": self.mine})
+
+    def test_only_with_boundvault(self):
+        self.legacy()
+        self.refused("--action is for boundvault", action="kp-test")
+
+    def test_two_profiles_share_a_drive_but_no_files(self):
+        self.vault.registered = {"kp-sync": self.main}
+        self.vault.listed = {
+            "key-daily": {"actions": ["kp-sync"], "bundles": []}
+        }
+        self.vault.sealed = self.vault.listed["key-daily"]
+        own = {"drives": 'directory = "test"'}
+        for places, problem in (
+            ({}, "the database and the history folder at the same"),
+            (own, "uses the history folder at the same"),
+            ({"baseline": 'dir = "test-history"'}, "uses the database at"),
+        ):
+            with self.subTest(places=places):
+                self.write("gamma", **places)
+                self.refused(problem, action="kp-test")
+        self.write("gamma", **own, baseline='dir = "test-history"')
+        self.assertEqual(self.set_up(action="kp-test"), 0)
+        self.assertIn(
+            "also runs the action kp-sync here (profile gamma)", self.shown()
+        )
+        self.assertNotIn("both start and quit", self.shown())
+        self.assertEqual(self.vault.sealed["actions"], ["kp-sync", "kp-test"])
+
+    def test_two_profiles_that_both_start_applications_are_told(self):
+        self.vault.registered = {"kp-sync": self.main}
+        self.vault.can_seal = False
+        self.vault.sealed = {"actions": ["kp-sync", "kp-test"], "bundles": []}
+        main = 'mode = "main"\n'
+        self.write(
+            "gamma", drives=main + 'directory = "g"', baseline='dir = "h"'
+        )
+        config = self.write("beta", drives=main)
+        self.assertEqual(self.set_up(config=config, action="kp-test"), 0)
+        self.assertIn("both start and quit", self.shown())
+
+    def test_a_profile_that_cannot_be_read_is_told(self):
+        self.vault.registered = {
+            "kp-sync": self.main,
+            "backup": {"arrived": ["/usr/bin/backup"]},
+        }
+        self.vault.listed = {
+            "key-daily": {"actions": ["kp-sync", "backup"], "bundles": []}
+        }
+        self.assertEqual(self.set_up(action="kp-test"), 0)
+        self.assertIn("kp-sync here, whose profile cannot", self.shown())
+        self.assertNotIn("action backup here", self.shown())
+
+    def test_two_active_ways_name_the_real_action(self):
+        self.vault.registered = {"kp-test": self.mine}
+        self.legacy()
+        self.refused("boundvault action remove kp-test")
 
 
 @unittest.skipUnless(HAVE_TOMLKIT, "tomlkit is not installed")
