@@ -26,10 +26,11 @@ from kp_sync.config import load_config
 from kp_sync.daemon.client import Client
 from kp_sync.daemon.server import Controller, Server
 from kp_sync.engine import SyncResult
+from kp_sync.integration import qt_checks
 from kp_sync.ui.base import UIUnavailable
 from kp_sync.ui.factory import create_ui
 from kp_sync.ui.progress import TEXT, SyncProgress
-from kp_sync.ui.qt import QtUI, helper_command
+from kp_sync.ui.qt import AutoQtUI, QtUI, failure_cause, helper_command
 from tests.test_gui import (
     CONFLICTS,
     HAVE_QT,
@@ -38,6 +39,18 @@ from tests.test_gui import (
     helper_environ,
     helper_environment,
 )
+
+NO_FILE = "cannot open shared object file: No such file or directory\n"
+#: What Qt 6 prints without libxcb-cursor0, then with QT_DEBUG_PLUGINS.
+NO_CURSOR = (
+    "qt.qpa.plugin: From 6.5.0, xcb-cursor0 or libxcb-cursor0 is needed to "
+    "load the Qt xcb platform plugin.\n"
+)
+NO_CURSOR_DEBUG = (
+    "qt.core.library: cannot load: Cannot load library "
+    f"/x/platforms/libqxcb.so: libxcb-cursor.so.0: {NO_FILE}{NO_CURSOR}"
+)
+NO_EGL = f"ERROR: PySide6 cannot be loaded: libEGL.so.1: {NO_FILE}"
 
 _find_spec = importlib.util.find_spec
 
@@ -174,6 +187,180 @@ class QtBackendTest(unittest.TestCase):
             with self.assertRaisesRegex(UIUnavailable, "gui extra"):
                 QtUI(command=command).confirm("Merge?")
         self.assertFalse(self.record.exists())
+
+    def crash(self, stderr, end="os.abort()"):
+        return self.stub(f"sys.stderr.write({stderr!r}); {end}")
+
+    @contextlib.contextmanager
+    def programs(self, *names):
+        """Stand-in zenity and kdialog; ``asked`` lists their calls."""
+        asked = []
+
+        def answer(argv, **options):
+            if argv[0] in ("zenity", "kdialog"):
+                asked.append(argv)
+                if "--menu" in argv:  # kdialog's answer is an index
+                    return subprocess.CompletedProcess(argv, 0, "0\n", "")
+                return subprocess.CompletedProcess(argv, 0, "typed\n", "")
+            return real(argv, **options)
+
+        real = subprocess.run
+        with (
+            patch(
+                "kp_sync.ui.qt.shutil.which",
+                lambda name: f"/usr/bin/{name}" if name in names else None,
+            ),
+            patch("kp_sync.ui.gui.subprocess.run", answer),
+        ):
+            yield asked
+
+    def test_auto_asks_with_another_program_when_qt_cannot_start(self):
+        for stderr, end, names, used, cause in (
+            (NO_CURSOR, "os.abort()", ("zenity", "kdialog"), "zenity", "xcb"),
+            (NO_CURSOR, "os.abort()", ("kdialog",), "kdialog", "xcb"),
+            (NO_EGL, "sys.exit(3)", ("zenity",), "zenity", "libEGL.so.1"),
+        ):
+            with self.subTest(names=names, end=end):
+                output = io.StringIO()
+                with self.programs(*names) as asked:
+                    ui = AutoQtUI(command=self.crash(stderr, end), timeout=30)
+                    with contextlib.redirect_stderr(output):
+                        self.assertTrue(ui.confirm("Merge?"))
+                        self.record.unlink()
+                        self.assertEqual(ui.password("Password"), "typed")
+                        ui.warn("Careful")
+                        self.assertTrue(ui.file_path("Key file"))
+                        ui.choose("Which?", iter(["typed", "b"]))
+                self.assertEqual({argv[0] for argv in asked}, {used})
+                self.assertEqual(len(asked), 5)
+                self.assertFalse(self.record.exists())  # Qt tried once
+                self.assertEqual(output.getvalue().count("INFO:"), 1)
+                self.assertIn(f"using {used} instead", output.getvalue())
+                self.assertIn(cause, output.getvalue())
+
+    def test_auto_keeps_every_other_outcome_of_qt(self):
+        kill = "import signal; os.kill(os.getpid(), signal.{})"
+        with self.programs("zenity") as asked:
+            for body in ("print('null')", "sys.exit(1)"):
+                ui = AutoQtUI(command=self.stub(body), timeout=30)
+                self.assertIsNone(ui.confirm("Merge?"))
+            for body in (
+                "sys.exit(2)",
+                "print('{')",
+                # Ended from outside, as at logout: not asked again.
+                kill.format("SIGTERM"),
+                kill.format("SIGHUP"),
+                kill.format("SIGKILL"),
+            ):
+                with self.subTest(body=body):
+                    ui = AutoQtUI(command=self.stub(body), timeout=30)
+                    with self.assertRaises(UIUnavailable):
+                        ui.confirm("Merge?")
+            # An explicit choice of qt is kept, and the cause said.
+            with self.assertRaisesRegex(UIUnavailable, "libxcb-cursor0"):
+                QtUI(command=self.crash(NO_CURSOR)).confirm("Merge?")
+            with self.assertRaisesRegex(UIUnavailable, "resolve in a term"):
+                AutoQtUI(command=self.crash(NO_CURSOR)).review(CONFLICTS)
+        self.assertEqual(asked, [])
+        with self.programs(), self.assertRaisesRegex(UIUnavailable, "cursor"):
+            AutoQtUI(command=self.crash(NO_CURSOR)).confirm("Merge?")
+
+    def test_the_cause_quotes_only_a_library_name(self):
+        for stderr, cause in (
+            ("", "^$"),
+            (f"boom {SECRET}", "^$"),
+            (NO_CURSOR, "probably libxcb-cursor0"),
+            (
+                NO_CURSOR_DEBUG,
+                "library libxcb-cursor.so.0 is missing .package",
+            ),
+            (NO_EGL, "library libEGL.so.1 is missing$"),
+            # Qt suggests the library here too.
+            (
+                "qt.qpa.xcb: could not connect to display \n" + NO_CURSOR,
+                "open",
+            ),
+            # Other plugins may miss what they like.
+            ("/x/libqsqlodbc.so: libodbc.so.2: " + NO_FILE, "^$"),
+        ):
+            with self.subTest(stderr=stderr):
+                found = failure_cause(stderr)
+                self.assertRegex(found, cause)
+                self.assertNotIn(SECRET, found)
+
+    def test_the_waiting_window_becomes_zenitys_when_qt_cannot_start(self):
+        for end, names, backend in (
+            ("os.abort()", ("zenity",), "zenity"),
+            ("os.abort()", (), "qt"),
+            ("sys.exit(0)", ("zenity",), "qt"),  # hidden by the user
+        ):
+            command = self.crash(NO_CURSOR, end)
+            started = []
+
+            def popen(argv, **options):
+                started.append(argv[0])
+                if argv[0] == "zenity":
+                    argv = [sys.executable, "-c", "import time; time.sleep(9)"]
+                return real(argv, **options)
+
+            real = subprocess.Popen
+            with (
+                self.subTest(backend=backend, names=names),
+                self.programs(*names),
+                patch("kp_sync.ui.qt.helper_command", lambda: command),
+                patch("kp_sync.ui.progress.subprocess.Popen", popen),
+                patch("kp_sync.ui.progress.error"),
+                SyncProgress(enabled=True, delay=0, backend="qt") as progress,
+            ):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and not (
+                    progress.process and progress.process.poll() is not None
+                ):
+                    time.sleep(0.05)
+                # Checked every second.
+                wait = 10 if backend == "zenity" else 1.5
+                deadline = time.monotonic() + wait
+                while time.monotonic() < deadline and "zenity" not in started:
+                    time.sleep(0.05)
+                self.assertEqual(progress.backend, backend)
+            self.assertEqual("zenity" in started, backend == "zenity")
+
+    def test_doctor_says_whether_qt_can_start(self):
+        display = {"DISPLAY": ":9"}
+
+        self.assertEqual(qt_checks({}), [])
+        script = self.root / "check.py"
+        for body, good, text in (
+            ("sys.exit(0)", True, "can start"),
+            (
+                f"sys.stderr.write({NO_CURSOR_DEBUG!r}); os.abort()",
+                False,
+                "libxcb-cursor.so.0 is missing.*do not open",
+            ),
+        ):
+            script.write_text(
+                "import os, sys\n"
+                "assert sys.argv[1:] == ['--check']\n"
+                "assert os.environ['QT_DEBUG_PLUGINS'] == '1'\n" + body
+            )
+            command = [sys.executable, str(script)]
+            with (
+                self.subTest(good=good),
+                patch("kp_sync.ui.qt.helper_command", lambda: command),
+            ):
+                (check,) = qt_checks({**os.environ, **display})
+                self.assertEqual((check.name, check.ok), ("gui:qt", good))
+                self.assertRegex(check.message, text)
+        with patch(
+            "kp_sync.ui.qt.importlib.util.find_spec", return_value=None
+        ):
+            self.assertEqual(qt_checks(display), [])
+
+    @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+    def test_real_helper_check_starts_qt_without_a_request(self):
+        environ = {**helper_environment(), "DISPLAY": ":none"}
+        (check,) = qt_checks(environ)
+        self.assertTrue(check.ok, check.message)
 
     @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
     def test_real_helper_through_the_backend(self):

@@ -17,8 +17,9 @@ def gui_backend(gui: str | Sequence[str]) -> str | Sequence[str]:
     """Resolve ``[ui].gui``'s default, ``auto``.
 
     ``auto`` is ``qt`` when PySide6 is installed and ``zenity``
-    otherwise; looking PySide6 up does not import Qt. Any other value is
-    returned unchanged.
+    otherwise; looking PySide6 up does not import Qt. Whether Qt can
+    start shows only at the first window (``AutoQtUI``). Any other value
+    is returned unchanged.
     """
     if gui == "auto":
         return "qt" if importlib.util.find_spec("PySide6") else "zenity"
@@ -69,15 +70,16 @@ def create_ui(
     if selected == "tty":
         return TTYUI(timeout=timeout)
     if selected == "gui":
+        automatic = gui == "auto"
         gui = gui_backend(gui)
         if gui == "zenity":
             return ZenityUI(timeout=timeout)
         if gui == "kdialog":
             return KDialogUI(timeout=timeout)
         if gui == "qt":
-            from kp_sync.ui.qt import QtUI
+            from kp_sync.ui.qt import AutoQtUI, QtUI
 
-            return QtUI(timeout=timeout)
+            return (AutoQtUI if automatic else QtUI)(timeout=timeout)
         command = [gui] if isinstance(gui, str) else gui
         return CustomCommandUI(command, timeout=timeout)
     return NoneUI()

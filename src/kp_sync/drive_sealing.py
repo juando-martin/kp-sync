@@ -242,7 +242,8 @@ def _plan_sealed_elsewhere(result, tool, bundles, rclone) -> None:
     if bundles or rclone:
         raise DriveSetupError(
             "this computer does not seal drives, so it cannot choose what "
-            f"one carries; {seal}"
+            f"one carries; {seal}, or use --udevmon to register it with "
+            "udevmon"
         )
     try:
         found = tool.inspect(result.mount)

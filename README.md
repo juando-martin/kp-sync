@@ -72,7 +72,8 @@ sends the same daemon requests and runs the same kp-sync commands as the
 command line, which stays equivalent; destructive steps ask first, with
 No as the default. Only its New database wizard goes further: it can
 create the database itself, with the password typed twice. Install the optional dependencies
-with `pip install 'kp-sync[gui]'` (or the equivalent pipx command), then
+with `pip install 'kp-sync[gui]'` (or the equivalent pipx command; Qt also
+needs the system library libxcb-cursor0), then
 add it to your applications menu with `kp-sync --profile P service
 install gui` (`--autostart` also starts it in the tray at login), or
 from its Profile menu; see `man kp-sync` (`gui`) for each page.

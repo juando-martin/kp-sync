@@ -266,6 +266,17 @@ def _application():
     return app
 
 
+def _start() -> int:
+    """Start Qt; the exit status is not 0 when it cannot be loaded."""
+    try:
+        _application()
+    except ImportError as exc:
+        # Also a system library that PySide6 needs; the text names it.
+        print(f"ERROR: PySide6 cannot be loaded: {exc}", file=sys.stderr)
+        return EXIT_UNAVAILABLE
+    return 0
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -275,26 +286,28 @@ def main(
     """Answer one request; see the module documentation.
 
     Args:
-        argv: Arguments after ``gui-dialog``; none are accepted.
+        argv: Arguments after ``gui-dialog``: none, or ``--check``,
+            which only starts Qt, without a request or a window.
         stdin: Request stream (default ``sys.stdin``).
         stdout: Answer stream (default ``sys.stdout``).
     """
     stdin = sys.stdin if stdin is None else stdin
     stdout = sys.stdout if stdout is None else stdout
-    if argv:
+    check = argv == ["--check"]
+    if argv and not check:
         print("ERROR: gui-dialog takes no arguments", file=sys.stderr)
         return EXIT_INVALID
+    if check:
+        return _start()
     try:
         request = parse_request(stdin.read(MAX_REQUEST + 1))
     except RequestError as exc:
         # The message names the problem, never the request's content.
         print(f"ERROR: invalid dialog request: {exc}", file=sys.stderr)
         return EXIT_INVALID
-    try:
-        _application()
-    except ImportError:
-        print("ERROR: PySide6 is not installed", file=sys.stderr)
-        return EXIT_UNAVAILABLE
+    status = _start()
+    if status:
+        return status
     window = build_window(request)
     window.exec()
     answer = window.answer

@@ -2000,6 +2000,11 @@ class Controller:
             )
             return {**outcome, "action": "drive is retired"}
         if not self.config.hub.is_file():
+            if outcome.get("pending"):
+                raise RuntimeError(
+                    "no database copy yet: the synchronization waits for an "
+                    "answer; run kp-sync resolve"
+                )
             raise RuntimeError(
                 "no database copy available; insert a pendrive or check "
                 "the cloud"

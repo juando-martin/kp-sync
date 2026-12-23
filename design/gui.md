@@ -34,7 +34,8 @@ their owning chapters ([user interaction](interaction.md#user-interaction),
 - **One look for questions:** with `[ui].gui = "qt"`, the daemon's
   questions and the conflict review are Qt windows shown by the dialog
   helper. The default `auto` (G1b) is `qt` when PySide6 is installed
-  (found without importing Qt, at each question) and zenity otherwise;
+  (found without importing Qt, at each question) and zenity otherwise
+  (also when Qt then cannot start, see "Qt that cannot start" below);
   an explicit backend is kept. The other backends review in the same
   Qt window (G1c, owner 2026-12-02: the tkinter window is removed);
   without PySide6 the review defers, and `kp-sync resolve` in a
@@ -173,6 +174,22 @@ engine turns into a deferral.
   raises `UIUnavailable("... install the gui extra ...")` at each
   question, never at construction, so configuration loading and syncs
   that ask nothing are unaffected.
+
+- **Qt that cannot start.** PySide6 can be installed where Qt aborts at
+  the first window, as from Qt 6.5 without the system library
+  libxcb-cursor0. When the helper ends with status 3 or a crash signal,
+  or cannot be run, nothing was asked: with `auto` the question goes to
+  zenity, else kdialog, if installed, as do the later ones of the same
+  run. An explicit `qt` is kept and the question defers, and so does the
+  conflict review, which has no other window. SIGHUP, SIGINT, SIGKILL
+  and SIGTERM mean that someone ended the helper, as at logout: the
+  decision defers. The waiting window is looked at each second for its
+  first ten and replaced with zenity's, with `qt` too. The log line
+  names the likely cause: the display, or a library. From the helper's
+  stderr only the library's name is quoted. `doctor` runs the helper
+  with `--check` (`gui:qt`; only with PySide6 and a display), which
+  starts Qt without a request or a window, with `QT_DEBUG_PLUGINS=1` so
+  that Qt names the missing library.
 
 ## Conflict review window
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
+import concurrent.futures
 import contextlib
 import errno
 import hashlib
@@ -1230,7 +1231,15 @@ class DaemonTest(unittest.TestCase):
                 raise AssertionError("must not launch on missing hub")
 
         controller.apps = Apps()
-        with self.assertRaisesRegex(RuntimeError, "no database copy"):
+        with self.assertRaisesRegex(RuntimeError, "check the cloud"):
+            controller.handle({"command": "run"})
+        # A question nobody could answer is not a missing copy.
+        done = concurrent.futures.Future()
+        done.set_result({"action": "pending", "pending": "password needed"})
+        with (
+            patch.object(controller, "queue_sync", return_value=done),
+            self.assertRaisesRegex(RuntimeError, "run kp-sync resolve"),
+        ):
             controller.handle({"command": "run"})
 
     def test_run_activates_existing_instance_without_hub_or_presync(self):

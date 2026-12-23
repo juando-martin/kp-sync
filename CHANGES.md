@@ -43,6 +43,12 @@ hold the details; design decisions live in the `design/` chapters.
   released by the older event: KeePassXC was closed and the drive
   ignored until the next plug. An event for a drive that is mounted
   again is now ignored.
+- With the `gui` extra installed but a system library that Qt needs
+  missing (from Qt 6.5 libxcb-cursor0), no window appeared and every
+  question was deferred. With the default `[ui].gui`, zenity or kdialog
+  now asks, the log names the likely cause, and `doctor` names the
+  missing library. When the first synchronization waits for an answer,
+  starting KeePassXC says so instead of "no database copy available".
 - At shutdown, KeePassXC and kp-sync were stopped at the same time, so a
   save made while KeePassXC closed could miss the final synchronization.
   KeePassXC now stops first. Takes effect for a KeePassXC started after

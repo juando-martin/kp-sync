@@ -132,7 +132,8 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
     before serialization, not merely masked by the receiving terminal;
   - `gui`: shown by the daemon. Simple dialogs (password, questions,
     and file/choice dialogs) use Qt (`auto`, the default, when PySide6
-    is installed), zenity (`auto` without PySide6) or kdialog. A custom
+    is installed), zenity (`auto` without PySide6) or kdialog; with
+    `auto`, zenity or kdialog also asks when Qt cannot start. A custom
     command is an argv array; each invocation receives one newline-terminated
     JSON request on stdin with `operation` and operation fields (`prompt`,
     `default`, or `options`) and returns one JSON scalar on stdout (boolean

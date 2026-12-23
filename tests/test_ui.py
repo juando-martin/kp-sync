@@ -193,11 +193,11 @@ class UITest(unittest.TestCase):
 
     def test_the_default_gui_is_qt_with_pyside6_and_zenity_without(self):
         from kp_sync.config import load_config
-        from kp_sync.ui.qt import QtUI
+        from kp_sync.ui.qt import AutoQtUI, QtUI
 
         self.assertEqual(load_config().ui["gui"], "auto")
         for spec, backend, kind in (
-            (object(), "qt", QtUI),
+            (object(), "qt", AutoQtUI),
             (None, "zenity", ZenityUI),
         ):
             with (
@@ -215,6 +215,7 @@ class UITest(unittest.TestCase):
                 for name in ("zenity", "kdialog", "qt", ["my-dialog"]):
                     self.assertEqual(gui_backend(name), name)
                 self.assertIsInstance(create_ui("gui", gui="zenity"), ZenityUI)
+                self.assertIs(type(create_ui("gui", gui="qt")), QtUI)
 
     def test_the_waiting_window_follows_the_backend(self):
         for gui, spec, window in (

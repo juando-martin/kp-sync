@@ -9,6 +9,7 @@ starts and ends and never waits on.
 
 import json
 import os
+import shutil
 import subprocess
 import threading
 from contextlib import contextmanager
@@ -82,6 +83,28 @@ class SyncProgress:
             f"--text={zenity_text(text)}",
         ], None
 
+    def _watch(self, checks: int = 10) -> None:
+        """Look again in a second whether Qt could start (lock held)."""
+        self.timer = threading.Timer(1, self._check, args=(checks,))
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _check(self, checks):
+        """Replace a Qt window that could not start with zenity's."""
+        from kp_sync.ui.qt import did_not_start
+
+        with self.lock:
+            if self.timer is None or self.process is None:
+                return
+            status = self.process.poll()
+            if status is None and checks > 1:
+                self._watch(checks - 1)
+            if not did_not_start(status) or not shutil.which("zenity"):
+                return
+            self.process = None
+            self.backend = "zenity"
+        self._show()
+
     def _show(self):
         with self.lock:
             if self.timer is None:
@@ -101,6 +124,8 @@ class SyncProgress:
                     # The helper reads its request to the end of input.
                     self.process.stdin.write(request)
                     self.process.stdin.close()
+                if self.backend == "qt":
+                    self._watch()
             except OSError as exc:
                 error(f"sync progress dialog failed: {exc}")
 

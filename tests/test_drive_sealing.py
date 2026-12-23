@@ -419,7 +419,10 @@ class SealingTest(SealingCase):
         self.vault.can_seal = False
         self.vault.sealed = {"actions": ["other"], "bundles": []}
         self.refused("without the action.*computer that seals")
-        self.refused("cannot choose what one carries", rclone=True)
+        self.refused(
+            "cannot choose what one carries.*computer that seals.*--udevmon",
+            rclone=True,
+        )
         self.vault.failing["inspect"] = (3, "not-sealed", "not sealed")
         self.refused("not sealed.*computer that seals.*--udevmon")
 

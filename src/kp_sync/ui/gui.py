@@ -12,6 +12,10 @@ from kp_sync.log import logged
 from kp_sync.ui.base import UI, UIUnavailable
 
 
+class DialogNotStarted(UIUnavailable):
+    """The dialog's program could not start, so nothing was asked."""
+
+
 class _QtReviewMixin:
     """Conflict review for the other desktop backends: the Qt window."""
 
@@ -79,9 +83,8 @@ def _run_dialog(
         return None
     except (OSError, UnicodeDecodeError) as exc:
         # Without the exception's text, which can quote an answer.
-        raise UIUnavailable(
-            f"GUI dialog failed: {exc.__class__.__name__}"
-        ) from None
+        kind = DialogNotStarted if isinstance(exc, OSError) else UIUnavailable
+        raise kind(f"GUI dialog failed: {exc.__class__.__name__}") from None
     if (
         dialog
         and result.returncode == 1
@@ -331,6 +334,12 @@ class CustomCommandUI(_QtReviewMixin, UI):
             )
         return Path(value) if value else None
 
+    def _failure(self, result) -> UIUnavailable:
+        """The error for a command that ended without an answer."""
+        return UIUnavailable(
+            f"custom GUI command exited with status {result.returncode}"
+        )
+
     def _wait(self) -> float:
         """Seconds to wait for the command before killing it."""
         return self.timeout
@@ -348,9 +357,7 @@ class CustomCommandUI(_QtReviewMixin, UI):
         if result is None or result.returncode == 1:
             return None
         if result.returncode != 0:
-            raise UIUnavailable(
-                f"custom GUI command exited with status {result.returncode}"
-            )
+            raise self._failure(result)
         try:
             value = json.loads(result.stdout)
         except json.JSONDecodeError as exc:

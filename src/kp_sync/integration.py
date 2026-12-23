@@ -1130,6 +1130,52 @@ def session_checks(
     return checks
 
 
+def qt_checks(environ, runner: Callable = subprocess.run) -> list[Check]:
+    """Whether the Qt helper can start; shows no window.
+
+    Empty without PySide6, and without a display, which Qt needs.
+    """
+    import importlib.util
+
+    from kp_sync.ui.qt import helper_command, start_failure
+
+    if importlib.util.find_spec("PySide6") is None or not (
+        environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY")
+    ):
+        return []
+    try:
+        result = runner(
+            [*helper_command(), "--check"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=20,
+            check=False,
+            # Qt then names the library that a plugin misses.
+            env={**environ, "QT_DEBUG_PLUGINS": "1"},
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        problem = f"Qt cannot be checked: {exc.__class__.__name__}"
+    else:
+        problem = (
+            start_failure(result.returncode, result.stderr)
+            if result.returncode
+            else None
+        )
+    return [
+        Check(
+            "gui:qt",
+            problem is None,
+            (
+                f"{problem}; kp-sync's windows do not open"
+                if problem
+                else "the Qt windows can start"
+            ),
+        )
+    ]
+
+
 def doctor(
     config: Config,
     *,
@@ -1576,6 +1622,7 @@ def doctor(
         from kp_sync.relay.doctor import relay_checks
 
         checks.extend(Check(*item) for item in relay_checks(config))
+    checks.extend(qt_checks(environ, runner))
     from kp_sync.desktop_entries import (
         gui_entry_paths,
         gui_entry_problem,
