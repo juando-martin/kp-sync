@@ -31,6 +31,10 @@ from kp_sync.drive_setup import (
 from kp_sync.drives import DriveError, drive_identity
 from kp_sync.log import logged
 
+#: What prepares a drive on the computer that seals, whatever way that
+#: computer uses for its own drives.
+SEAL_COMMAND = "kp-sync drive-setup --seal-only MOUNTPOINT NAME"
+
 Runner = Callable[..., subprocess.CompletedProcess]
 
 
@@ -49,6 +53,8 @@ class SealedPlan:
     #: kp-sync's action, and whether it must be registered or replaced.
     action: dict = field(default_factory=dict)
     register: bool = False
+    #: Prepare the drive for other computers; this one is not to use it.
+    seal_only: bool = False
 
 
 def _udevmon_actions(runner: Runner) -> list[dict]:
@@ -112,7 +118,9 @@ def route(
     if legacy:
         return None, (
             "boundvault is installed, but this profile still uses udevmon's "
-            "actions here, so this drive is registered with udevmon."
+            "actions here, so this drive is registered with udevmon. To "
+            "prepare a drive for computers that use boundvault, run "
+            f"{SEAL_COMMAND} on the computer that seals."
         )
     if problem is not None:
         raise DriveSetupError(
@@ -230,7 +238,7 @@ def _plan_seal(result, tool, shown, config, name, bundles, rclone) -> None:
 
 def _plan_sealed_elsewhere(result, tool, bundles, rclone) -> None:
     """Plan on a computer that only receives drives."""
-    seal = "run kp-sync drive-setup on the computer that seals your drives"
+    seal = f"run {SEAL_COMMAND} on the computer that seals your drives"
     if bundles or rclone:
         raise DriveSetupError(
             "this computer does not seal drives, so it cannot choose what "
@@ -290,6 +298,20 @@ def _plan_registration(result, tool, config, program) -> None:
     )
 
 
+def sealing_tool(runner: Runner = subprocess.run) -> boundvault.Boundvault:
+    """boundvault for ``--seal-only``, whatever way this computer uses.
+
+    Raises:
+        DriveSetupError: If it is not installed or not usable.
+    """
+    tool = boundvault.Boundvault(runner)
+    try:
+        tool.features()
+    except boundvault.BoundvaultError as exc:
+        raise DriveSetupError(f"--seal-only: {exc}") from exc
+    return tool
+
+
 def plan_sealed(
     config,
     mountpoint: str | os.PathLike[str],
@@ -298,6 +320,7 @@ def plan_sealed(
     tool: boundvault.Boundvault,
     bundles: tuple[str, ...] = (),
     rclone: bool = False,
+    seal_only: bool = False,
     runner: Runner = subprocess.run,
     identify: Callable[[Path], str] | None = None,
     executable: str | None = None,
@@ -325,15 +348,28 @@ def plan_sealed(
         result = SealedPlan(
             name, identity, mount, f"{serial}:{shown['drive']['fs_uuid']}"
         )
-        result.lines += [
-            f"Drive {identity} at {mount}.",
-            database_line(config, mount),
-            *serial_warning(serial),
-        ]
+        result.lines.append(f"Drive {identity} at {mount}.")
+        if not seal_only:
+            result.lines.append(database_line(config, mount))
+        result.lines += serial_warning(serial)
         if shown["can_seal"]:
             _plan_seal(result, tool, shown, config, name, bundles, rclone)
+        elif seal_only:
+            raise DriveSetupError(
+                "this computer does not seal drives ("
+                f"{shown.get('problem') or 'boundvault cannot seal here'}); "
+                "nothing was changed"
+            )
         else:
             _plan_sealed_elsewhere(result, tool, bundles, rclone)
+        if seal_only:
+            result.seal_only = True
+            result.lines.append(
+                "Only the seal: this computer's configuration stays as it "
+                "is and the drive is not attached. Run kp-sync drive-setup "
+                "with it on each computer that uses boundvault."
+            )
+            return result
         _plan_registration(
             result, tool, config, executable or installed_executable()
         )
@@ -387,6 +423,7 @@ def preview_sealed(planned: SealedPlan) -> dict:
             "steps": [dict(step) for step in planned.steps],
             "seal": planned.seal,
             "register": planned.register,
+            "seal_only": planned.seal_only,
         },
     }
 
@@ -436,6 +473,8 @@ def apply_sealed(
         DriveSetupError: When a step failed; the message says what is
             done already. Running the command again completes it.
     """
+    if planned.seal_only:
+        enrol = None
     if enrol is not None and enrol(planned.identity).get("changed"):
         out(
             "The drive was decommissioned; it is enrolled again in the "
@@ -454,6 +493,9 @@ def apply_sealed(
             )
             tool.seal(planned.mount)
             out("The drive is sealed.")
+        if planned.seal_only:
+            out("Done. Nothing else was changed on this computer.")
+            return 0
         done = "run the command again to attach it"
         # A drive that is served already gets its action again only if
         # something changed, and then as "resealed", which starts

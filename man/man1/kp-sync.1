@@ -689,7 +689,7 @@ and no other drive attached, also does what
 .B down
 does.
 .TP
-\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-bundle\fR \fINAME\fR]... [\fB\-\-udevmon\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
+\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-bundle\fR \fINAME\fR]... [\fB\-\-udevmon\fR | \fB\-\-seal\-only\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
 Prepare a plugged key drive for this profile (needs udevmon 0.9.0 or
 later): check that udevmon and
 .B lsblk
@@ -737,6 +737,10 @@ the one that holds an rclone configuration; which computers can read
 them is decided in boundvault, and the preview shows it.
 .B \-\-udevmon
 uses udevmon all the same.
+.B \-\-seal\-only
+lists and seals the drive for use on other computers, also where this
+profile still uses udevmon's actions; it registers and attaches nothing
+here.
 .TP
 \fBdrive\-sync\fR \fBup\fR|\fBdown\fR \fB\-\-mode\fR \fBmain\fR|\fBsecondary\fR \fB\-\-drive\-id\fR \fISERIAL:FS_UUID\fR [\fB\-\-reason\fR \fIREASON\fR] [\fIMOUNTPOINT\fR]
 Action for

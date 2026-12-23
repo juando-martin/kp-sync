@@ -437,6 +437,59 @@ class SealingTest(unittest.TestCase):
         self.assertIn("still uses udevmon", self.shown())
         self.refused_bundle()
 
+    def test_seal_only_prepares_a_drive_for_other_computers(self):
+        # The computer that seals moves last: it still uses udevmon.
+        self.legacy()
+        before = json.dumps(self.udevmon.actions)
+        self.set_up(dry_run=True, seal_only=True, rclone=True)
+        self.assertEqual(self.vault.changes, [])
+        self.assertIn("readable on alpha, beta", self.shown())
+        self.assertNotIn("enrols", self.shown())
+        status = self.set_up(seal_only=True, rclone=True, enrol=self.fail)
+        self.assertEqual(status, 0)
+        self.assertEqual(self.vault.changes, ["apply", "seal"])
+        self.assertEqual(
+            self.vault.sealed, {"actions": ["kp-sync"], "bundles": ["cloud"]}
+        )
+        # Nothing of this computer's own way changed or ran.
+        self.assertEqual(self.vault.registered, {})
+        self.assertEqual(self.udevmon.edits(), [])
+        self.assertEqual(self.udevmon.applied, [])
+        self.assertEqual(json.dumps(self.udevmon.actions), before)
+        self.assertEqual(self.ran(), [])
+        # Then the other computer takes the drive as it is.
+        self.udevmon.actions.pop()
+        self.vault.can_seal = False
+        self.vault.changes.clear()
+        self.assertEqual(self.set_up(), 0)
+        self.assertEqual(self.vault.changes, ["register", "start"])
+
+    def test_seal_only_leaves_an_existing_registration_alone(self):
+        self.vault.registered = {"kp-sync": {"arrived": ["/other"]}}
+        self.assertEqual(self.set_up(seal_only=True), 0)
+        self.assertEqual(
+            self.vault.registered, {"kp-sync": {"arrived": ["/other"]}}
+        )
+
+    def test_seal_only_needs_a_computer_that_seals(self):
+        self.vault.can_seal = False
+        self.refused("does not seal drives", seal_only=True)
+        self.refused("exclude", seal_only=True, force_udevmon=True)
+        self.udevmon.boundvault = None
+        self.refused("--seal-only: .*not installed", seal_only=True)
+
+    def test_the_messages_name_the_command_that_prepares_a_drive(self):
+        command = "kp-sync drive-setup --seal-only MOUNTPOINT NAME"
+        self.vault.can_seal = False
+        self.vault.sealed = {"actions": [], "bundles": []}
+        self.assertIn(command, self.refused("without the action"))
+        self.legacy()
+        self.udevmon.identity[str(self.mount.resolve())] = tuple(
+            IDENTITY.split(":")
+        )
+        self.set_up()
+        self.assertIn(command, self.shown())
+
     def refused_bundle(self):
         with self.assertRaisesRegex(DriveSetupError, "--bundle is for"):
             self.set_up(bundles=("cloud",))

@@ -372,6 +372,12 @@ def _build_parser() -> argparse.ArgumentParser:
                 "is installed",
             )
             command_parser.add_argument(
+                "--seal-only",
+                action="store_true",
+                help="with boundvault: only seal the drive, for use on "
+                "other computers; change nothing else here",
+            )
+            command_parser.add_argument(
                 "--dry-run",
                 action="store_true",
                 help="show what would be done, change nothing",
@@ -966,6 +972,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                             rclone=args.rclone,
                             bundles=tuple(args.bundle),
                             force_udevmon=args.udevmon,
+                            seal_only=args.seal_only,
                         ),
                         sort_keys=True,
                     )
@@ -987,6 +994,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 rclone=args.rclone,
                 bundles=tuple(args.bundle),
                 force_udevmon=args.udevmon,
+                seal_only=args.seal_only,
                 dry_run=args.dry_run,
                 enrol=enrol,
             )

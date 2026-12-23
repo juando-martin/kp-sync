@@ -167,6 +167,12 @@
       names a bundle that exists and `--rclone` the only one holding an
       rclone configuration; the preview shows which computers can read
       each.
+    - *Only sealing.* The computer that seals may move to boundvault
+      last. `--seal-only` prepares a drive there for the others,
+      whatever way that computer uses: list, preview and seal as above,
+      but no enrolment, registration, udevmon change or attach.
+      boundvault runs no action that is not registered, so nothing comes
+      twice there.
     - *Elsewhere* a drive sealed with the action is registered, enrolled
       and served as it is; any other is refused, naming what to run on
       the computer that seals.

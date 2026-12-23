@@ -425,6 +425,7 @@ def preview(
     rclone: bool = False,
     bundles: tuple[str, ...] = (),
     force_udevmon: bool = False,
+    seal_only: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     identify: Callable[[Path], str] | None = None,
     executable: str | None = None,
@@ -446,9 +447,14 @@ def preview(
     """
     from kp_sync import drive_sealing
 
-    tool, remark = drive_sealing.route(
-        config, force_udevmon=force_udevmon, runner=runner
-    )
+    if seal_only and force_udevmon:
+        raise DriveSetupError("--seal-only and --udevmon exclude each other")
+    if seal_only:
+        tool, remark = drive_sealing.sealing_tool(runner), None
+    else:
+        tool, remark = drive_sealing.route(
+            config, force_udevmon=force_udevmon, runner=runner
+        )
     if tool is not None:
         sealed = drive_sealing.plan_sealed(
             config,
@@ -457,6 +463,7 @@ def preview(
             tool=tool,
             bundles=tuple(bundles),
             rclone=rclone,
+            seal_only=seal_only,
             runner=runner,
             identify=identify,
             executable=executable,
@@ -501,6 +508,7 @@ def setup(
     rclone: bool = False,
     bundles: tuple[str, ...] = (),
     force_udevmon: bool = False,
+    seal_only: bool = False,
     dry_run: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     identify: Callable[[Path], str] | None = None,
@@ -521,9 +529,14 @@ def setup(
     """
     from kp_sync import drive_sealing
 
-    tool, remark = drive_sealing.route(
-        config, force_udevmon=force_udevmon, runner=runner
-    )
+    if seal_only and force_udevmon:
+        raise DriveSetupError("--seal-only and --udevmon exclude each other")
+    if seal_only:
+        tool, remark = drive_sealing.sealing_tool(runner), None
+    else:
+        tool, remark = drive_sealing.route(
+            config, force_udevmon=force_udevmon, runner=runner
+        )
     if tool is not None:
         sealed = drive_sealing.plan_sealed(
             config,
@@ -532,6 +545,7 @@ def setup(
             tool=tool,
             bundles=tuple(bundles),
             rclone=rclone,
+            seal_only=seal_only,
             runner=runner,
             identify=identify,
             executable=executable,
@@ -539,7 +553,8 @@ def setup(
         for line in sealed.lines:
             out(line)
         if dry_run:
-            out(ENROLS_AGAIN)
+            if not seal_only:
+                out(ENROLS_AGAIN)
             out("Dry run: nothing was changed.")
             return 0
         return drive_sealing.apply_sealed(

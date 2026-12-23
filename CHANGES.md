@@ -17,7 +17,8 @@ hold the details; design decisions live in the `design/` chapters.
   installed: the drive itself then carries, signed, what to run and,
   with `--rclone` or `--bundle NAME`, the encrypted cloud credentials.
   A profile that uses udevmon's actions stays with them; `--udevmon`
-  chooses them.
+  chooses them. `--seal-only` prepares a drive for other computers and
+  changes nothing else on the one that seals.
 
 ### Changed
 
