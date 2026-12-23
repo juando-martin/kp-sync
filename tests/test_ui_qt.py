@@ -73,6 +73,12 @@ def pyside_present(test):
     test.addCleanup(patcher.stop)
 
 
+#: End by SIGABRT as Qt does, but leave no crash report on the computer:
+#: the kernel dumps nothing of a process that is not dumpable
+#: (PR_SET_DUMPABLE is 4).
+ABORT = "import ctypes, os; ctypes.CDLL(None).prctl(4, 0, 0, 0, 0); os.abort()"
+
+
 class QtBackendTest(unittest.TestCase):
     def setUp(self):
         pyside_present(self)
@@ -166,7 +172,7 @@ class QtBackendTest(unittest.TestCase):
         self.assertIsNone(ui.confirm("Merge?"))
         ui = QtUI(command=self.stub("sys.exit(1)"), timeout=30)
         self.assertIsNone(ui.review(CONFLICTS))
-        for body in ("sys.exit(3)", "os.abort()", "print('{')"):
+        for body in ("sys.exit(3)", ABORT, "print('{')"):
             with self.subTest(body=body):
                 ui = QtUI(command=self.stub(body), timeout=30)
                 with self.assertRaises(UIUnavailable):
@@ -188,7 +194,7 @@ class QtBackendTest(unittest.TestCase):
                 QtUI(command=command).confirm("Merge?")
         self.assertFalse(self.record.exists())
 
-    def crash(self, stderr, end="os.abort()"):
+    def crash(self, stderr, end=ABORT):
         return self.stub(f"sys.stderr.write({stderr!r}); {end}")
 
     @contextlib.contextmanager
@@ -216,8 +222,8 @@ class QtBackendTest(unittest.TestCase):
 
     def test_auto_asks_with_another_program_when_qt_cannot_start(self):
         for stderr, end, names, used, cause in (
-            (NO_CURSOR, "os.abort()", ("zenity", "kdialog"), "zenity", "xcb"),
-            (NO_CURSOR, "os.abort()", ("kdialog",), "kdialog", "xcb"),
+            (NO_CURSOR, ABORT, ("zenity", "kdialog"), "zenity", "xcb"),
+            (NO_CURSOR, ABORT, ("kdialog",), "kdialog", "xcb"),
             (NO_EGL, "sys.exit(3)", ("zenity",), "zenity", "libEGL.so.1"),
         ):
             with self.subTest(names=names, end=end):
@@ -290,8 +296,8 @@ class QtBackendTest(unittest.TestCase):
 
     def test_the_waiting_window_becomes_zenitys_when_qt_cannot_start(self):
         for end, names, backend in (
-            ("os.abort()", ("zenity",), "zenity"),
-            ("os.abort()", (), "qt"),
+            (ABORT, ("zenity",), "zenity"),
+            (ABORT, (), "qt"),
             ("sys.exit(0)", ("zenity",), "qt"),  # hidden by the user
         ):
             command = self.crash(NO_CURSOR, end)
@@ -333,7 +339,7 @@ class QtBackendTest(unittest.TestCase):
         for body, good, text in (
             ("sys.exit(0)", True, "can start"),
             (
-                f"sys.stderr.write({NO_CURSOR_DEBUG!r}); os.abort()",
+                f"sys.stderr.write({NO_CURSOR_DEBUG!r}); {ABORT}",
                 False,
                 "libxcb-cursor.so.0 is missing.*do not open",
             ),

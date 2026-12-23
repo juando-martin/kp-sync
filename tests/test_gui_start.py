@@ -73,12 +73,18 @@ class ShowFailureTest(unittest.TestCase):
 class FatalTest(unittest.TestCase):
     def run_qt(self, body, **environ):
         script = textwrap.dedent("""
+            import resource
             import sys
             from unittest.mock import patch
-            from PySide6.QtCore import qWarning
+            # The check that explains it makes the real Qt abort. With a
+            # limit of 1 the kernel writes no crash report for it.
+            resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
+            from PySide6.QtCore import qInstallMessageHandler, qWarning
             from kp_sync.gui import start
             from kp_sync.gui.app import application
             shown = lambda text: print("SHOWN", text, flush=True)
+            before = lambda kind, context, text: print("BEFORE", text)
+            qInstallMessageHandler(before)
             with patch.object(start, "show_failure", shown):
                 with start.explained():
                     application()
@@ -100,8 +106,10 @@ class FatalTest(unittest.TestCase):
 
     def test_one_that_starts_is_left_as_it_was(self):
         result = self.run_qt("qWarning('later'); print('after')")
-        self.assertEqual((result.returncode, result.stdout), (0, "after\n"))
-        self.assertEqual(result.stderr.count("later"), 1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Qt's messages go again where they went before.
+        self.assertEqual(result.stdout, "BEFORE later\nafter\n")
+        self.assertNotIn("later", result.stderr)
 
 
 if __name__ == "__main__":
