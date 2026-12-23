@@ -232,7 +232,8 @@ class RetireTest(SealingCase):
         self.vault.failing["seal"] = (9, "no-passphrase", "no passphrase")
         with self.assertRaisesRegex(
             DriveRetireError,
-            "no passphrase; to seal it, plug it in and run kp-sync "
+            "no passphrase; to type it .*; to seal it, plug it in and "
+            "run kp-sync "
             f"drive-retire key-daily --confirm {IDENTITY}.*committed",
         ):
             self.retire()
@@ -240,6 +241,12 @@ class RetireTest(SealingCase):
         self.assertIn("still carries its credentials", self.shown())
         self.vault.failing.clear()
         self.assertEqual(self.retire(), 0)
+        self.assertEqual(self.vault.sealed["actions"], [])
+
+    def test_without_a_window_the_passphrase_is_typed(self):
+        self.vault.failing["seal"] = (9, "no-passphrase", "missing")
+        self.assertEqual(self.retire(ask=lambda _: False), 0)
+        self.assertEqual(self.vault.typed, [["seal", str(self.mount)]])
         self.assertEqual(self.vault.sealed["actions"], [])
 
     def test_the_same_command_finishes_a_failed_seal(self):

@@ -676,6 +676,8 @@ def apply_sealed(
 ) -> int:
     """Carry out a plan: enrol, register, list, seal and serve.
 
+    ``ask`` is given only with a user at the terminal, who can then also
+    type the signing key's passphrase there.
     Before it is served, ``ask`` may let the user name the drive's
     rclone configuration in ``config``'s file (``restart`` replaces how
     a running daemon takes that up).
@@ -705,7 +707,7 @@ def apply_sealed(
                 "boundvault's source folder has the change, but the drive is "
                 "not sealed with it; run the command again"
             )
-            tool.seal(planned.mount)
+            tool.seal(planned.mount, terminal=ask is not None)
             out("The drive is sealed.")
         if planned.seal_only:
             out("Done. Nothing else was changed on this computer.")

@@ -52,6 +52,8 @@ class FakeBoundvault:
         self.action_error = ""
         self.changes = []  # what really changed something, in order
         self.timeouts = {}
+        self.typed = []  # seals that may ask on the terminal
+        self.typed_status = 0
 
     def _done(self, argv, data, status=0):
         return subprocess.CompletedProcess(argv, status, json.dumps(data), "")
@@ -68,6 +70,13 @@ class FakeBoundvault:
 
     def __call__(self, argv, **kwargs):
         words = argv[1:]
+        if words[0] == "seal" and "--json" not in words:
+            # The user's terminal: nothing is captured, no time limit.
+            assert kwargs == {"check": False}, kwargs
+            self.typed.append(words)
+            if not self.typed_status:
+                [self.sealed] = self.listed.values()
+            return subprocess.CompletedProcess(argv, self.typed_status)
         self.timeouts[words[0]] = kwargs["timeout"]
         if words[0] in self.failing and "--dry-run" not in words:
             status, result, error = self.failing[words[0]]
@@ -402,6 +411,37 @@ class SealingTest(SealingCase):
         self.vault.failing.clear()
         self.assertEqual(self.set_up(), 0)
         self.assertEqual(self.vault.sealed["actions"], ["kp-sync"])
+
+    def test_without_a_window_the_passphrase_is_typed(self):
+        missing = "the program that asks for it is missing"
+        self.vault.failing["seal"] = (9, "no-passphrase", missing)
+        self.assertEqual(self.set_up(ask=lambda *_: None), 0)
+        self.assertEqual(self.vault.typed, [["seal", str(self.mount)]])
+        self.assertEqual(self.vault.sealed["actions"], ["kp-sync"])
+        self.assertIn("start", self.vault.changes)
+
+    def test_a_passphrase_not_typed_either_is_a_failed_seal(self):
+        self.vault.failing["seal"] = (9, "no-passphrase", "missing")
+        self.vault.typed_status = 9
+        with self.assertRaisesRegex(DriveSetupError, "status 9.*not sealed"):
+            self.set_up(ask=lambda *_: None)
+        self.assertNotIn("start", self.vault.changes)
+
+    def test_nobody_at_a_terminal_is_told_where_to_type_it(self):
+        self.vault.failing["seal"] = (9, "no-passphrase", "missing")
+        with self.assertRaises(DriveSetupError) as caught:
+            self.set_up()
+        self.assertIn(
+            f"in a terminal, run there boundvault seal {self.mount}",
+            str(caught.exception),
+        )
+        self.assertEqual(self.vault.typed, [])
+
+    def test_only_a_missing_passphrase_is_asked_for_again(self):
+        self.vault.failing["seal"] = (1, "refused", "read-only drive")
+        with self.assertRaisesRegex(DriveSetupError, "read-only drive"):
+            self.set_up(ask=lambda *_: None)
+        self.assertEqual(self.vault.typed, [])
 
     def test_a_failed_action_is_reported(self):
         self.vault.action_error = "exit status 1"

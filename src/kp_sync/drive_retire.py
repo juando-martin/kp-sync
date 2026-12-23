@@ -478,7 +478,9 @@ def retire(
                     + (f": {detail}" if detail else "")
                 )
     if unsealing is not None:
-        problem = drive_unsealing.apply(unsealing, drop, out)
+        problem = drive_unsealing.apply(
+            unsealing, drop, out, terminal=ask is not None
+        )
         if problem:
             problems.append(problem)
     if problems:

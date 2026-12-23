@@ -272,7 +272,11 @@
          outside boundvault's folder, or one in it that the served drives
          together do not publish.
     - The signing passphrase goes to the SSH agent or its window, never
-      through kp-sync; `seal` may wait ten minutes for it.
+      through kp-sync; `seal` may wait ten minutes for it. That window
+      needs an askpass program, which not every system has: with a user at
+      the terminal, kp-sync then runs `boundvault seal` again without
+      `--json`, and boundvault asks there. From the window, whose commands
+      have no terminal, the message gives that command to run.
     - boundvault gives the serial as the drive reports it; kp-sync
       compares its own encoded identity ("Serials kp-sync cannot write
       as they are"). A drive without a serial is refused.

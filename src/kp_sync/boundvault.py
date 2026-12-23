@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import Callable
 
-from kp_sync.log import logged
+from kp_sync.log import info, logged
 
 #: The name that a sealed drive gives to kp-sync's action unless the
 #: user chose another. A profile's own is the one that runs it.
@@ -173,11 +174,40 @@ class Boundvault:
             words.append("--dry-run")
         return self.json(*words, input=json.dumps(steps))
 
-    def seal(self, mountpoint: Path) -> dict:
-        """Seal the drive; its passphrase window can take minutes."""
-        return self.json(
-            "seal", "--json", str(mountpoint), timeout=SEAL_TIMEOUT
-        )
+    def seal(self, mountpoint: Path, *, terminal: bool = False) -> None:
+        """Seal the drive; its passphrase window can take minutes.
+
+        With ``--json`` boundvault asks only in a window, which needs an
+        askpass program and a desktop.
+
+        Args:
+            mountpoint: Where the drive is mounted.
+            terminal: Someone is at this process's terminal: if the
+                window gave no passphrase, boundvault asks there.
+        """
+        command = ["seal", str(mountpoint)]
+        try:
+            self.json(command[0], "--json", command[1], timeout=SEAL_TIMEOUT)
+            return
+        except BoundvaultError as exc:
+            if exc.result != "no-passphrase":
+                raise
+            if not terminal:
+                raise BoundvaultError(
+                    f"{exc}; to type it in a terminal, run there "
+                    + shlex.join(["boundvault", *command]),
+                    exc.result,
+                ) from exc
+            info(f"{exc}; asking on this terminal instead")
+        try:
+            done = self.runner(["boundvault", *command], check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise BoundvaultError(f"cannot run boundvault: {exc}") from exc
+        if done.returncode != 0:
+            # It has said why on the terminal.
+            raise BoundvaultError(
+                f"boundvault seal: exit status {done.returncode}"
+            )
 
     def inspect(self, mountpoint: Path) -> dict:
         """What a trusted drive has for this computer."""

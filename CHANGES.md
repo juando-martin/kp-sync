@@ -45,6 +45,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- `drive-setup` and `drive-retire` could not seal a drive where no program
+  is installed that asks for the signing key's passphrase in a window. In
+  a terminal they now ask there.
 - `service restart daemon` could report "could not verify shutdown result"
   though it had worked, when something started the daemon again at once.
   `service stop daemon`, `upgrade` and `post-install` could fail the same

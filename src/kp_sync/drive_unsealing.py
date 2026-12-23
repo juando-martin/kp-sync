@@ -288,8 +288,12 @@ def apply(
     planned: Unsealing,
     drop: list[str],
     out: Callable[[str], None] = print,
+    *,
+    terminal: bool = False,
 ) -> str | None:
     """Change the source and seal the drive if it is there.
+
+    ``terminal`` says that a user is there to type the passphrase.
 
     Returns:
         What went wrong, or ``None``. The drive is retired already.
@@ -332,7 +336,7 @@ def apply(
             out(_left(identity))
         else:
             if reply["drives"][0]["seal_needed"] is not False:
-                tool.seal(planned.mount)
+                tool.seal(planned.mount, terminal=terminal)
             out(
                 f"boundvault: drive {planned.name!r} is sealed"
                 + (f" without the action {names}." if names else ".")
