@@ -134,6 +134,51 @@
     - *Not used:* `retry_backoff` (`drive-sync` returns at once), the
       control socket's `subscribe` (kp-sync keeps the CLI as its
       interface) and `shutdown` retries.
+  - *Key drives through boundvault.* boundvault seals a key drive: signed
+    data on it names the actions it wants and carries encrypted bundles,
+    such as the cloud credentials, for chosen computers. udevmon then
+    only calls boundvault, which publishes the bundles and runs the
+    action `kp-sync` as this computer registered it. kp-sync uses its
+    command line and `--json` output only (`boundvault.py`), tests its
+    feature names, and never writes its files.
+    - *Which way.* Chosen per computer and profile, since computers
+      share drives and move at different times. `drive-setup` uses
+      boundvault when it is installed, unless the profile has enabled
+      `drive-sync` actions in udevmon: then it stays with udevmon and
+      says so. `--udevmon` chooses udevmon. It refuses when both are
+      active, or would be, and names the command that removes one.
+      Without boundvault nothing changes.
+    - *Registration.* `arrived` is `KP_SYNC --profile P drive-sync up
+      --drive-id {drive_id} --reason {reason} {mountpoint}`,
+      `withdrawing` the same with `down` and no mount point; kp-sync by
+      absolute path, no `--mode` (the profile says it). A drive has one
+      action name for all computers, so one profile per computer can use
+      boundvault; another's registration is never replaced. An outdated
+      one of this profile is.
+    - *On the computer that seals* (`source show` says `can_seal`):
+      enrol the drive, register the action, list the drive and add the
+      action and the bundles asked for (`source apply`, previewed with
+      its `--dry-run`), seal it unless boundvault is sure that nothing
+      changed, and serve it (`start --wait`). A listed drive keeps its
+      name; a name boundvault cannot use is refused, never rewritten.
+      A failure leaves the steps before it done; running the command
+      again completes it.
+    - *Who can read the credentials* is never decided here. `--bundle`
+      names a bundle that exists and `--rclone` the only one holding an
+      rclone configuration; the preview shows which computers can read
+      each.
+    - *Elsewhere* a drive sealed with the action is registered, enrolled
+      and served as it is; any other is refused, naming what to run on
+      the computer that seals.
+    - *A drive already served.* boundvault does not run an action again
+      when nothing changed, and otherwise gives the reason `resealed`,
+      which never starts a daemon. `drive-setup` then runs the arrival
+      command itself, as for `mounted`.
+    - The signing passphrase goes to the SSH agent or its window, never
+      through kp-sync; `seal` may wait ten minutes for it.
+    - boundvault gives the serial as the drive reports it; kp-sync
+      compares its own encoded identity ("Serials kp-sync cannot write
+      as they are"). A drive without a serial is refused.
   - Actions are clients only: they send a request to the daemon and return
     at once (`--no-wait`), so the action's `timeout = 120` and udevmon
     restarts no longer matter. The daemon and the applications run in

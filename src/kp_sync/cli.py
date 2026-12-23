@@ -358,6 +358,20 @@ def _build_parser() -> argparse.ArgumentParser:
                 help="the drive also carries rclone credentials",
             )
             command_parser.add_argument(
+                "--bundle",
+                action="append",
+                default=[],
+                metavar="NAME",
+                help="with boundvault: an existing bundle that the drive "
+                "carries (repeatable)",
+            )
+            command_parser.add_argument(
+                "--udevmon",
+                action="store_true",
+                help="register the drive with udevmon even if boundvault "
+                "is installed",
+            )
+            command_parser.add_argument(
                 "--dry-run",
                 action="store_true",
                 help="show what would be done, change nothing",
@@ -950,6 +964,8 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                             args.mountpoint,
                             args.name,
                             rclone=args.rclone,
+                            bundles=tuple(args.bundle),
+                            force_udevmon=args.udevmon,
                         ),
                         sort_keys=True,
                     )
@@ -969,6 +985,8 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 args.mountpoint,
                 args.name,
                 rclone=args.rclone,
+                bundles=tuple(args.bundle),
+                force_udevmon=args.udevmon,
                 dry_run=args.dry_run,
                 enrol=enrol,
             )

@@ -689,7 +689,7 @@ and no other drive attached, also does what
 .B down
 does.
 .TP
-\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
+\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-bundle\fR \fINAME\fR]... [\fB\-\-udevmon\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
 Prepare a plugged key drive for this profile (needs udevmon 0.9.0 or
 later): check that udevmon and
 .B lsblk
@@ -718,6 +718,25 @@ holds a database is synchronized (merged if it differs), never
 overwritten. The command itself writes no database.
 .B \-\-dry\-run
 shows the plan and udevmon's diff and changes nothing.
+.IP
+When
+.B boundvault
+is installed and the profile has no
+.B drive\-sync
+actions in udevmon, the drive is set up through boundvault instead. On
+the computer that seals drives it is listed as
+.IR NAME ,
+sealed with the action
+.B kp\-sync
+(a window may ask for the signing key's passphrase) and attached; on any
+other, a drive sealed that way is registered and attached.
+.B \-\-bundle
+adds an existing bundle, and
+.B \-\-rclone
+the one that holds an rclone configuration; which computers can read
+them is decided in boundvault, and the preview shows it.
+.B \-\-udevmon
+uses udevmon all the same.
 .TP
 \fBdrive\-sync\fR \fBup\fR|\fBdown\fR \fB\-\-mode\fR \fBmain\fR|\fBsecondary\fR \fB\-\-drive\-id\fR \fISERIAL:FS_UUID\fR [\fB\-\-reason\fR \fIREASON\fR] [\fIMOUNTPOINT\fR]
 Action for

@@ -135,6 +135,7 @@ class FakeUdevmon:
         self.version = "0.9.0"
         self.features = list(FEATURES_0_9)
         self.installed = True
+        self.boundvault = None  # a runner for it, when installed
         self.json_version = True  # False: older than 0.9.0
         self.devices = []
         self.actions = []
@@ -169,6 +170,10 @@ class FakeUdevmon:
 
     def __call__(self, argv, **kwargs):
         self.calls.append((list(argv), kwargs))
+        if argv[0] == "boundvault":
+            if self.boundvault is None:
+                raise FileNotFoundError("boundvault")
+            return self.boundvault(argv, **kwargs)
         if argv[0] != "udevmon":
             return _done(argv)
         if not self.installed:

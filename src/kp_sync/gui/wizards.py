@@ -203,7 +203,7 @@ def preview_text(preview: dict) -> str:
         )
     if preview.get("udevmon"):
         lines += ["", "udevmon will change:", str(preview["udevmon"])]
-    elif not preview.get("steps"):
+    elif not preview.get("steps") and not preview.get("boundvault"):
         lines += ["", "udevmon's configuration is already complete."]
     return "\n".join(lines)
 
@@ -307,9 +307,9 @@ class NamePage(QWizardPage):
         self.setTitle(tr("Name the drive"))
         self.setSubTitle(
             tr(
-                "udevmon knows each key drive by a name, such as key-daily. "
-                "It appears in udevmon's configuration and in kp-sync's "
-                "messages."
+                "udevmon or boundvault knows each key drive by a name, such "
+                "as key-daily. It appears in its configuration and in "
+                "kp-sync's messages."
             )
         )
         layout = QVBoxLayout(self)
@@ -341,9 +341,9 @@ class PreviewPage(QWizardPage):
         self.setTitle(tr("What will be done"))
         self.setSubTitle(
             tr(
-                "Nothing has changed yet. Set up registers the drive with "
-                "udevmon as shown and fills it; it is then synchronized "
-                "whenever it is plugged in."
+                "Nothing has changed yet. Set up registers the drive as "
+                "shown and fills it; it is then synchronized whenever it "
+                "is plugged in."
             )
         )
         self.setCommitPage(True)

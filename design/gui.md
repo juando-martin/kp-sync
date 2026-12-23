@@ -524,10 +524,10 @@ command printed is shown.
 
 - **New key drive** (G4, Drives page): pick a mounted writable removable
   drive (the rescue's read-only `lsblk`/`findmnt` discovery), name it
-  for udevmon (and whether it carries rclone credentials), see
-  `drive-setup --dry-run --json` (kp-sync's explanation and udevmon's
-  own dry run), then **Set up** runs `drive-setup`; udevmon then
-  attaches the drive and the daemon synchronizes it.
+  for udevmon or boundvault (and whether it carries rclone
+  credentials), see `drive-setup --dry-run --json` (kp-sync's
+  explanation and udevmon's own dry run), then **Set up** runs
+  `drive-setup`; udevmon or boundvault then attaches the drive and the daemon synchronizes it.
 - **Retire** (Drives page, a selected drive): `drive-retire --json`
   (it reads the shared history, the cloud too, only when the dialog is
   opened), optionally keeping the udevmon device set to ignore; with

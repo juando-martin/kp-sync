@@ -13,6 +13,11 @@ hold the details; design decisions live in the `design/` chapters.
 - `drive-sync --reason` tells kp-sync why a key drive is reported, for
   programs that also do so while the drive stays plugged in, such as at
   logout: the drive then gets the last changes before it is released.
+- `drive-setup` can set up a key drive through boundvault, where that is
+  installed: the drive itself then carries, signed, what to run and,
+  with `--rclone` or `--bundle NAME`, the encrypted cloud credentials.
+  A profile that uses udevmon's actions stays with them; `--udevmon`
+  chooses them.
 
 ### Changed
 

@@ -28,6 +28,11 @@ from kp_sync.drives import (
     identify_drive,
 )
 
+ENROLS_AGAIN = (
+    "If the shared history has this drive decommissioned, setup enrols it "
+    "again."
+)
+
 
 class DriveSetupError(RuntimeError):
     """The drive cannot be set up safely; nothing was changed."""
@@ -108,6 +113,55 @@ def _same_program(one: str, other: str) -> bool:
     return os.path.realpath(one) == os.path.realpath(other)
 
 
+def check_mount(config, mountpoint: str | os.PathLike[str]) -> Path:
+    """Return the drive's mount point if this profile can use it."""
+    mount = Path(mountpoint).expanduser().resolve()
+    if not mount.is_dir():
+        raise DriveSetupError(f"not a mounted directory: {mount}")
+    if not any(
+        endpoint.type == "file" and endpoint.source == "runtime"
+        for endpoint in config.endpoints
+    ):
+        raise DriveSetupError(
+            "this profile has no pendrive endpoint "
+            '(type = "file", source = "runtime")'
+        )
+    if not os.access(mount, os.W_OK):
+        raise DriveSetupError(f"the drive is not writable: {mount}")
+    return mount
+
+
+def identify_mount(mount: Path, runner, identify=None) -> str:
+    """Return the drive's identity as ``drive-sync`` will check it."""
+    return (identify or (lambda m: identify_drive(m, runner=runner)))(mount)
+
+
+def database_line(config, mount: Path) -> str:
+    """What the first sync does with the drive's database."""
+    database = mount / config.drives["directory"] / config.db_name
+    relative = database.relative_to(mount)
+    if database.exists():
+        return (
+            f"It already holds {relative}: the first sync merges it with "
+            "the current database if they differ; it is never overwritten."
+        )
+    return (
+        f"The first sync writes the current database to {relative} and the "
+        "shared history next to it."
+    )
+
+
+def serial_warning(serial) -> list[str]:
+    """A warning line for a stick whose serial number is made up."""
+    if not has_no_serial(serial):
+        return []
+    return [
+        f"Warning: this drive has no serial number (it reports "
+        f"{serial.strip()!r}, as does every stick of its model); do not "
+        "clone it, format each key drive separately."
+    ]
+
+
 def plan(
     config,
     mountpoint: str | os.PathLike[str],
@@ -129,19 +183,7 @@ def plan(
     """
     from kp_sync.integration import installed_executable
 
-    mount = Path(mountpoint).expanduser().resolve()
-    if not mount.is_dir():
-        raise DriveSetupError(f"not a mounted directory: {mount}")
-    if not any(
-        endpoint.type == "file" and endpoint.source == "runtime"
-        for endpoint in config.endpoints
-    ):
-        raise DriveSetupError(
-            "this profile has no pendrive endpoint "
-            '(type = "file", source = "runtime")'
-        )
-    if not os.access(mount, os.W_OK):
-        raise DriveSetupError(f"the drive is not writable: {mount}")
+    mount = check_mount(config, mountpoint)
     tool = udevmon.Udevmon(runner)
     try:
         tool.require(*udevmon.SETUP_FEATURES)
@@ -150,9 +192,7 @@ def plan(
             f"{exc}; or register the drive by hand (examples/README.md) and "
             "attach it with kp-sync attach"
         ) from exc
-    identity = (identify or (lambda m: identify_drive(m, runner=runner)))(
-        mount
-    )
+    identity = identify_mount(mount, runner, identify)
     try:
         seen = tool.identify(str(mount))
         devices = {
@@ -179,29 +219,15 @@ def plan(
             f"as {identity}; its actions would pass an identity drive-sync "
             "refuses, so nothing was changed"
         )
-    database = mount / config.drives["directory"] / config.db_name
     mode = config.drives["mode"]
     program = executable or installed_executable()
     result = Plan(device=name, identity=identity)
     lines, steps = result.lines, result.steps
     lines += [
         f"Drive {identity} at {mount}.",
-        (
-            f"It already holds {database.relative_to(mount)}: the first "
-            "sync merges it with the current database if they differ; it "
-            "is never overwritten."
-            if database.exists()
-            else f"The first sync writes the current database to "
-            f"{database.relative_to(mount)} and the shared history next "
-            "to it."
-        ),
+        database_line(config, mount),
+        *serial_warning(serial),
     ]
-    if has_no_serial(serial):
-        lines.append(
-            f"Warning: this drive has no serial number (it reports "
-            f"{serial.strip()!r}, as does every stick of its model); do not "
-            "clone it, format each key drive separately."
-        )
     existing = next(
         (
             device_name
@@ -397,6 +423,8 @@ def preview(
     name: str,
     *,
     rclone: bool = False,
+    bundles: tuple[str, ...] = (),
+    force_udevmon: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     identify: Callable[[Path], str] | None = None,
     executable: str | None = None,
@@ -410,10 +438,34 @@ def preview(
         ``udevmon apply`` steps, argument lists; empty when udevmon's
         configuration is already complete), ``udevmon`` (udevmon's own
         dry-run text, or ``None`` without steps) and ``rclone``.
+        Through boundvault also ``boundvault`` (its ``steps``, and
+        whether to ``seal`` and ``register``).
 
     Raises:
         DriveSetupError: As for :func:`setup`.
     """
+    from kp_sync import drive_sealing
+
+    tool, remark = drive_sealing.route(
+        config, force_udevmon=force_udevmon, runner=runner
+    )
+    if tool is not None:
+        sealed = drive_sealing.plan_sealed(
+            config,
+            mountpoint,
+            name,
+            tool=tool,
+            bundles=tuple(bundles),
+            rclone=rclone,
+            runner=runner,
+            identify=identify,
+            executable=executable,
+        )
+        return drive_sealing.preview_sealed(sealed)
+    if bundles:
+        raise DriveSetupError(
+            "--bundle is for boundvault, which this profile does not use here"
+        )
     planned = plan(
         config,
         mountpoint,
@@ -434,7 +486,7 @@ def preview(
     return {
         "device": planned.device,
         "identity": planned.identity,
-        "lines": list(planned.lines),
+        "lines": ([remark] if remark else []) + planned.lines,
         "steps": [list(step) for step in planned.steps],
         "udevmon": dry_run,
         "rclone": rclone,
@@ -447,6 +499,8 @@ def setup(
     name: str,
     *,
     rclone: bool = False,
+    bundles: tuple[str, ...] = (),
+    force_udevmon: bool = False,
     dry_run: bool = False,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     identify: Callable[[Path], str] | None = None,
@@ -465,6 +519,36 @@ def setup(
             udevmon could not attach the drive (its configuration is
             then saved, as the message says).
     """
+    from kp_sync import drive_sealing
+
+    tool, remark = drive_sealing.route(
+        config, force_udevmon=force_udevmon, runner=runner
+    )
+    if tool is not None:
+        sealed = drive_sealing.plan_sealed(
+            config,
+            mountpoint,
+            name,
+            tool=tool,
+            bundles=tuple(bundles),
+            rclone=rclone,
+            runner=runner,
+            identify=identify,
+            executable=executable,
+        )
+        for line in sealed.lines:
+            out(line)
+        if dry_run:
+            out(ENROLS_AGAIN)
+            out("Dry run: nothing was changed.")
+            return 0
+        return drive_sealing.apply_sealed(
+            sealed, tool=tool, out=out, enrol=enrol, runner=runner
+        )
+    if bundles:
+        raise DriveSetupError(
+            "--bundle is for boundvault, which this profile does not use here"
+        )
     planned = plan(
         config,
         mountpoint,
@@ -474,6 +558,8 @@ def setup(
         identify=identify,
         executable=executable,
     )
+    if remark:
+        out(remark)
     for line in planned.lines:
         out(line)
     if rclone:
@@ -488,10 +574,7 @@ def setup(
                 out(tool.apply(planned.steps, dry_run=True))
             except udevmon.UdevmonError as exc:
                 raise DriveSetupError(str(exc)) from exc
-        out(
-            "If the shared history has this drive decommissioned, setup "
-            "enrols it again."
-        )
+        out(ENROLS_AGAIN)
         out("Dry run: nothing was changed.")
         return 0
     if enrol is not None:

@@ -39,6 +39,10 @@ Existing extension points
   output (:mod:`kp_sync.udevmon`, udevmon 0.9.0+ for ``drive-setup``,
   ``drive-retire`` and ``doctor``), testing feature names rather than
   versions; it never reads udevmon's files.
+* **boundvault:** a sealed key drive names the action ``kp-sync``, which
+  ``drive-setup`` registers as ``drive-sync up|down --reason``
+  (:mod:`kp_sync.boundvault`, :mod:`kp_sync.drive_sealing`), again only
+  through its command line and feature names.
 * **rclone credentials:** a separate provider publishes the rclone config;
   kp-sync only reads it and keeps a private per-profile copy
   (:mod:`kp_sync.rclone_credentials`). Run the provider's ``down`` after
