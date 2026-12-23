@@ -99,8 +99,19 @@ class DoctorTest(SealingCase):
         self.udevmon.actions[0]["enabled"] = True
         self.vault.target = False
         self.assertIn("at shutdown", self.failed()[1])
-        self.udevmon.actions = None
+        self.vault.target = True
+        self.udevmon.actions = []  # also without udevmon
         self.assertIn("does not call", self.failed()[1])
+
+    def test_actions_that_cannot_be_listed_are_not_known(self):
+        self.udevmon.actions = None
+        self.assertEqual(self.failed(), ([], ""))
+        found = self.checks()
+        for name in ("boundvault:one-way", "boundvault:udevmon"):
+            self.assertRegex(found[name].message, "^WARNING: .*not known")
+        # What is known is still said.
+        self.vault.target = False
+        self.assertIn("at shutdown", self.failed()[1])
 
     def test_an_old_or_broken_boundvault_fails(self):
         self.vault.features.remove("source-show")

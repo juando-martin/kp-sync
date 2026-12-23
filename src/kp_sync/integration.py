@@ -367,9 +367,9 @@ def udevmon_checks(
     """Check udevmon for this profile's drive actions.
 
     Returns the checks and udevmon's actions (None when they cannot be
-    listed), which the profile check of :func:`integration_check` uses.
-    Without udevmon there is nothing to check; one older than 0.9.0
-    fails with what to upgrade.
+    listed), which :func:`integration_check` and
+    :func:`boundvault_checks` use. Without udevmon there are none, and
+    nothing to check; one older than 0.9.0 fails with what to upgrade.
     """
     from kp_sync import udevmon
     from kp_sync.drive_setup import selects_profile
@@ -385,7 +385,7 @@ def udevmon_checks(
                 "udevmon is not installed (needed only for key drive "
                 "actions)",
             )
-        ], None
+        ], []
     except udevmon.UdevmonError as exc:
         return [
             Check(
@@ -610,6 +610,8 @@ def boundvault_checks(
                 "it is not what this kp-sync registers; run kp-sync "
                 "drive-setup or post-install again"
             )
+    # The udevmon check has failed then, and says why.
+    unknown = "udevmon's actions cannot be listed, so it is not known"
     both = [
         str(entry.get("name"))
         for entry in udevmon_actions or ()
@@ -635,31 +637,44 @@ def boundvault_checks(
                 "key drives too, so each event comes twice; remove them "
                 "(udevmon actions remove NAME)"
                 if both
-                else "no udevmon action runs them too"
+                else (
+                    f"WARNING: {unknown} whether they run them too"
+                    if udevmon_actions is None
+                    else "no udevmon action runs them too"
+                )
             ),
         ),
     ]
-    called = any(
-        isinstance(entry.get("run"), list)
-        and entry["run"]
-        and entry.get("enabled", True)
-        and Path(str(entry["run"][0])).name == "boundvault"
-        for entry in udevmon_actions or ()
+    called = (
+        None
+        if udevmon_actions is None
+        else any(
+            isinstance(entry.get("run"), list)
+            and entry["run"]
+            and entry.get("enabled", True)
+            and Path(str(entry["run"][0])).name == "boundvault"
+            for entry in udevmon_actions
+        )
     )
     checks.append(
         Check(
             "boundvault:udevmon",
-            called and serves is True,
+            called is not False and serves is True,
             (
                 "udevmon does not call boundvault, so key drives do "
                 "nothing; run boundvault udevmon install"
-                if not called
+                if called is False
                 else (
-                    "udevmon calls boundvault when a drive is plugged in"
-                    if serves is True
-                    else "systemd does not know boundvault.target, so the "
+                    "systemd does not know boundvault.target, so the "
                     "cloud credentials may go too early at shutdown; run "
                     "boundvault udevmon install"
+                    if serves is not True
+                    else (
+                        f"WARNING: {unknown} whether one calls boundvault"
+                        if called is None
+                        else "udevmon calls boundvault when a drive is "
+                        "plugged in"
+                    )
                 )
             ),
         )

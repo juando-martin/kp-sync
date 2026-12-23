@@ -208,7 +208,9 @@
       it: the features are there; the action is what this kp-sync
       registers and runs this program (by real path); no enabled udevmon
       action of the profile remains beside it; udevmon calls boundvault
-      and systemd knows `boundvault.target`. An `rclone_config` outside
+      and systemd knows `boundvault.target`. If udevmon's actions cannot be
+      listed, both are said to be unknown (the udevmon check fails then).
+      An `rclone_config` outside
       boundvault's runtime folder is a warning, as another provider may
       publish it. On a computer that seals, whichever way it uses, the
       drives to be sealed again are a warning; one boundvault is not

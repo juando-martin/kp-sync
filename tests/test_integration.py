@@ -1133,7 +1133,7 @@ class UdevmonDoctorTest(unittest.TestCase):
         checks, actions = self.checks()
         self.assertEqual(list(checks), ["udevmon"])
         self.assertTrue(checks["udevmon"].ok)
-        self.assertIsNone(actions)
+        self.assertEqual(actions, [])  # known: there are none
         self.udevmon.installed = True
         self.udevmon.json_version = False
         self.udevmon.version = "0.7.0"
