@@ -88,7 +88,9 @@ command is a short client that sends it a request over a Unix socket.
     profile or `--mode`. A record without it (written before this rule)
     is only detached. The real event is ignored if it still comes, and
     the check's if the real one came first or the drive is back. When
-    the system cannot say what is mounted, nothing is gone. Only this
+    the system cannot say what is mounted, or lists something at the
+    drive's mount point without a serial number or UUID, the drive is not
+    gone. Only this
     check removes a record; a sync of the daemon leaves stale ones;
   - an sshfs session, for the life of the `kp-sync session` client;
   - a relay ([relay chapter](relay.md)), from

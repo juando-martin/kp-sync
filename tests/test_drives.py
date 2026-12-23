@@ -14,6 +14,7 @@ from kp_sync.drives import (
     DriveError,
     DriveInspectionError,
     DriveNotMounted,
+    DriveUnidentified,
     detach_drive,
     identify_drive,
     list_drives,
@@ -259,8 +260,11 @@ class DriveTest(unittest.TestCase):
         self.assertEqual(
             identify_drive("/mnt/other", runner=runner), "SECOND:5678-efgh"
         )
-        with self.assertRaises(DriveError):
+        with self.assertRaises(DriveUnidentified):
             identify_drive("/mnt/no-serial", runner=runner)
+        with self.assertRaises(DriveNotMounted) as absent:
+            identify_drive("/mnt/absent", runner=runner)
+        self.assertNotIsInstance(absent.exception, DriveUnidentified)
 
     def test_stale_mount_record_with_a_different_device_is_removed(self):
         with tempfile.TemporaryDirectory() as temp_dir:

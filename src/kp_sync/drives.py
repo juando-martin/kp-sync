@@ -35,6 +35,12 @@ class DriveNotMounted(DriveError):
     pass
 
 
+class DriveUnidentified(DriveNotMounted):
+    """Something is mounted there, without a serial number or UUID."""
+
+    pass
+
+
 class DriveInspectionError(DriveError):
     """Raised when the system cannot inspect block-device metadata."""
 
@@ -154,7 +160,9 @@ def identify_drive(
 
     Raises:
         DriveInspectionError: If block-device metadata cannot be read.
-        DriveNotMounted: If no matching mounted filesystem is found.
+        DriveNotMounted: If no matching mounted filesystem is found
+            (``DriveUnidentified``: one is, but lsblk does not say
+            which).
     """
     mount = Path(mountpoint).expanduser().resolve()
     try:
@@ -176,22 +184,24 @@ def identify_drive(
         raise DriveInspectionError(
             f"cannot identify drive at {mount}: {exc}"
         ) from exc
+    unidentified = False
     for device in _walk_devices(data):
         mountpoints = device.get("mountpoints") or []
         serial = device.get("serial")
         fs_uuid = device.get("uuid")
-        if not serial or not fs_uuid:
-            continue
         if any(
             point and Path(point).resolve() == mount for point in mountpoints
         ):
+            if not serial or not fs_uuid:
+                unidentified = True
+                continue
             try:
                 return drive_identity(serial, fs_uuid)
             except DriveError as exc:
                 raise DriveError(
                     f"cannot identify the drive at {mount}: {exc}"
                 ) from exc
-    raise DriveNotMounted(
+    raise (DriveUnidentified if unidentified else DriveNotMounted)(
         f"no filesystem identity found for mount point {mount}"
     )
 
@@ -266,7 +276,7 @@ def list_drives(
             continue
         except (OSError, KeyError, TypeError, ValueError) as exc:
             raise DriveError(f"invalid drive record {path}: {exc}") from exc
-        if include_stale or _still_mounted(drive, identity_resolver):
+        if include_stale or still_mounted(drive, identity_resolver):
             drives.append(drive)
         elif remove_stale:
             removed |= _remove_record(path, text)
@@ -275,13 +285,23 @@ def list_drives(
     return drives
 
 
-def _still_mounted(drive: Drive, identity_resolver) -> bool:
+def still_mounted(
+    drive: Drive, identity_resolver=identify_drive, *, unidentified=False
+) -> bool:
+    """Whether ``drive`` is mounted where its record says.
+
+    ``unidentified`` is the answer for a filesystem that lsblk lists
+    there without its identity: it may be this drive, so a caller for
+    which a wrong "gone" is costly passes ``True``.
+    """
     if not os.path.isdir(drive.mountpoint):
         return False
     try:
         return identity_resolver(drive.mountpoint) == drive.identity
     except DriveInspectionError:
         raise
+    except DriveUnidentified:
+        return unidentified
     except DriveError:
         # Nothing mounted there, or a drive kp-sync cannot identify.
         return False

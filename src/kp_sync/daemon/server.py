@@ -61,6 +61,7 @@ from kp_sync.drives import (
     list_drives,
     pending_attach_path,
     register_drive,
+    still_mounted,
 )
 from kp_sync.engine import (
     HUB_VERSION_FILE,
@@ -715,8 +716,16 @@ class Controller:
         }
         for identity in mounted:
             self.leases.take(f"drive:{identity}", "drive")
-        gone = leased | {drive.identity for drive in recorded}
-        return gone - mounted, bool(mounted - leased)
+        gone = (leased | {drive.identity for drive in recorded}) - mounted
+        gone -= {
+            drive.identity
+            for drive in recorded
+            if drive.identity in gone and self._maybe_mounted(drive)
+        }
+        return gone, bool(mounted - leased)
+
+    def _maybe_mounted(self, drive):
+        return still_mounted(drive, self.drive_resolver, unidentified=True)
 
     def _depart(self, identity):
         """Handle a drive found gone as the event that never came.
@@ -771,12 +780,17 @@ class Controller:
                 if self.found_gone.get(identity) == request["command"]:
                     return "was found gone already"
                 return None
-            known = f"drive:{identity}" in self.leases.leases or any(
-                drive.identity == identity
+            records = [
+                drive
                 for drive in list_drives(
                     self.directory, remove_stale=False, include_stale=True
                 )
-            )
+                if drive.identity == identity
+            ]
+            if any(map(self._maybe_mounted, records)):
+                self.found_gone.pop(identity, None)
+                return "may be mounted again"
+            known = records or f"drive:{identity}" in self.leases.leases
         return None if known else "has been released meanwhile"
 
     def _engine(self, ui):

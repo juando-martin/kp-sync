@@ -8,7 +8,7 @@ from unittest.mock import call, patch
 
 import kp_sync.engine
 from kp_sync.daemon.protocol import ProtocolError, validate_request
-from kp_sync.drives import DriveInspectionError
+from kp_sync.drives import DriveInspectionError, DriveUnidentified
 from kp_sync.ui.none import NoneUI
 from tests.test_down_races import DRIVE, DepartureCase
 
@@ -189,6 +189,40 @@ class MissedDepartureTest(DepartureCase):
         self.controller.drive_resolver = broken
         self.assertEqual(self.scan(), 0)
         self.assertIn(LEASE, self.controller.leases.leases)
+
+    def test_a_drive_that_cannot_be_identified_is_not_gone(self):
+        self.arrive("up")
+        real = self.controller.drive_resolver
+
+        def unidentified(_):
+            raise DriveUnidentified("synthetic")
+
+        self.controller.drive_resolver = unidentified
+        self.assertEqual(self.scan(), 0)
+        self.assertIn(LEASE, self.controller.leases.leases)
+        self.stop.assert_not_called()
+        # The same just after the check found it gone.
+        self.controller.drive_resolver = real
+        self.mounted = False
+        accept = self.controller.accept
+
+        def back(request, owner=None):
+            self.controller.drive_resolver = unidentified
+            return accept(request, owner)
+
+        with patch.object(self.controller, "accept", back):
+            self.scan()
+        self.stop.assert_not_called()
+        self.assertEqual(self.controller.found_gone, {})
+        # The real event still counts.
+        self.depart("down", drive_event=True)
+        self.stop.assert_called_once()
+
+    def test_another_drive_in_its_place_means_gone(self):
+        self.arrive("up")
+        self.controller.drive_resolver = lambda _: "OTHER:5678-ABCD"
+        self.assertEqual(self.scan(), 1)
+        self.stop.assert_called_once()
 
     def test_a_drive_gone_while_the_daemon_was_down_is_found(self):
         from kp_sync.daemon.server import Controller
