@@ -29,6 +29,18 @@ _DISPLAY_ENV = (
 )
 
 
+def take_display(environment: dict, offered: Mapping[str, str]) -> None:
+    """Update ``environment`` with another login's display variables.
+
+    An offer with a display is the whole display: a variable it lacks
+    belongs to an earlier login, such as a Wayland one before X11.
+    """
+    if offered.get("DISPLAY") or offered.get("WAYLAND_DISPLAY"):
+        for name in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"):
+            environment.pop(name, None)
+    environment.update(offered)
+
+
 def app_unit_name(profile: str | None, app_name: str) -> str:
     """Return a validated transient unit name for one application.
 
@@ -166,7 +178,7 @@ class SystemdUser:
                     raise ValueError(
                         "application environment must contain string values"
                     )
-                merged[key] = value
+            take_display(merged, environment)
         for key, value in sorted(merged.items()):
             if "\x00" in key or "=" in key:
                 raise ValueError(f"invalid environment variable name: {key!r}")

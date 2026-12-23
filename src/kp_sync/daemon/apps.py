@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from kp_sync.daemon.dbus import DBusMonitor, KEEPASSXC_NAME
-from kp_sync.daemon.systemd import SystemdUser, app_unit_name
+from kp_sync.daemon.systemd import SystemdUser, app_unit_name, take_display
 from kp_sync.log import error, logged
 
 
@@ -553,10 +553,10 @@ class AppManager:
                 "application arguments must be strings without NUL bytes"
             )
         if environment is not None:
-            self.environment.update(environment)
+            take_display(self.environment, environment)
             dbus_environment = getattr(self.dbus, "environment", None)
             if isinstance(dbus_environment, dict):
-                dbus_environment.update(environment)
+                take_display(dbus_environment, environment)
         leases = self.refresh(force=True)
         unit = self._unit(name)
         if spec.single_instance and f"app:{name}" in leases:
@@ -631,7 +631,7 @@ class AppManager:
     ) -> bool:
         current_environment = dict(self.environment)
         if environment is not None:
-            current_environment.update(environment)
+            take_display(current_environment, environment)
         if name != "keepassxc" or not current_environment.get("DISPLAY"):
             return False
         try:

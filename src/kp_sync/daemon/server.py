@@ -48,11 +48,13 @@ from kp_sync.config import ConfigError
 from kp_sync.credentials import CredentialProvider
 from kp_sync.daemon.leases import LeaseStore
 from kp_sync.daemon.protocol import (
+    STAYING,
     Connection,
     ProtocolError,
     peer_uid,
     validate_request,
 )
+from kp_sync.daemon.systemd import take_display
 from kp_sync.daemon.triggers import HubWatch, Triggers
 from kp_sync.rclone_credentials import credentials_for
 from kp_sync.drives import (
@@ -76,7 +78,7 @@ from kp_sync.endpoints.file import (
     _sha256_regular_file,
 )
 from kp_sync import log
-from kp_sync.log import debug, error, info, logged, set_log_file
+from kp_sync.log import debug, detail, error, info, logged, set_log_file
 from kp_sync.lock import file_lock
 from kp_sync.paths import (
     DAEMON_STOPPING,
@@ -127,7 +129,7 @@ def adopt_display(environment):
     present = os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
     if forwarded(environment) and present and not forwarded(os.environ):
         return
-    os.environ.update(environment)
+    take_display(os.environ, environment)
 
 
 class RemoteUI(UI):
@@ -541,6 +543,8 @@ class Controller:
         self.credential_state = {}
         # Accepted departures whose own sync has not ended yet.
         self.departures = 0
+        # A logout was handled while the user's systemd was stopping.
+        self.session_ending = False
         # Drives the periodic check found gone, and what was done.
         self.found_gone = {}
         for handle in self.credentials:
@@ -597,8 +601,23 @@ class Controller:
                     handle.finish(wait=False)
 
     def _credentials_held(self):
+        """Whether a later sync still needs the rclone copies.
+
+        Also in an ending session: its final sync, in ``close``, has
+        what applications saved while closing, and discards them.
+        """
         with self.guard:
-            return self.departures > 0
+            return self.departures > 0 or self.stopping or self.session_ending
+
+    def _note_session_end(self):
+        """Learn, before a logout's hold ends, if this daemon stops."""
+        if self.apps is None:
+            return
+        try:
+            if self.apps.systemd.is_stopping():
+                self.session_ending = True
+        except Exception as exc:  # never at the cost of the logout
+            error(f"cannot ask whether the session is ending: {exc}")
 
     def hold_credentials(self, request):
         """Keep the rclone copies until a departure's own sync ends.
@@ -723,6 +742,26 @@ class Controller:
             if drive.identity in gone and self._maybe_mounted(drive)
         }
         return gone, bool(mounted - leased)
+
+    def _recorded_drive(self, identity):
+        """Return an attached drive, mounted or not, or ``None``."""
+        for drive in list_drives(
+            self.directory, remove_stale=False, include_stale=True
+        ):
+            if drive.identity == identity:
+                return drive
+        return None
+
+    def _retired_drives(self):
+        """Copy identities (``drive:ID``) of retired key drives."""
+        from kp_sync.state import HistoryState
+
+        try:
+            state = HistoryState.load(self.directory / "state.json")
+        except (OSError, ValueError) as exc:
+            detail(f"retired drives are not known: {exc}")
+            return set()
+        return state.decommissioned()
 
     def _maybe_mounted(self, drive):
         return still_mounted(drive, self.drive_resolver, unidentified=True)
@@ -1408,6 +1447,9 @@ class Controller:
                             # handled: it waits for this gate.
                             self.found_gone.pop(request["drive_id"], None)
                         raise
+                    finally:
+                        if request.get("reason") == "logout":
+                            self._note_session_end()
             finally:
                 release()
         return self._handle(request, connection, owner)
@@ -1485,6 +1527,7 @@ class Controller:
                 )
                 self.found_gone.pop(drive.identity, None)
                 self.leases.take(f"drive:{drive.identity}", "drive")
+            request = {**request, "drive_id": drive.identity}
             with file_lock(
                 ensure_run_dir() / "keydisk.lock",
                 self.config.sync["lock_timeout"],
@@ -1494,6 +1537,20 @@ class Controller:
                 _fsync_directory(marker.parent)
         elif command == "attach":
             raise ProtocolError("attach requires a mountpoint")
+        reason = request.get("reason")
+        if command == "up" and reason in STAYING:
+            # Published again: the application's state is the user's.
+            return self.queue_sync(request, connection).result()
+        if command in {"detach", "down"} and reason is not None:
+            drive = self._recorded_drive(request.get("drive_id"))
+            here = drive is not None and self._maybe_mounted(drive)
+            if reason == "logout":
+                # Nobody is left to answer a question.
+                request = {**request, "ui": "none"}
+                if here:
+                    return self._log_out(request, connection)
+            elif here or drive is None:
+                return self.queue_sync(request, connection).result()
         if request.get("drive_event") and request.get("drive_id"):
             outdated = self._outdated_event(request)
             if outdated is not None:
@@ -1933,6 +1990,15 @@ class Controller:
                 f"changes made elsewhere: the synchronization failed: {exc}"
             )
             outcome = {"action": "pre-sync failed"}
+        if (
+            request["command"] == "up"
+            and f"drive:{request.get('drive_id')}" in self._retired_drives()
+        ):
+            info(
+                f"drive {request['drive_id']} is retired; no application "
+                "is started for it"
+            )
+            return {**outcome, "action": "drive is retired"}
         if not self.config.hub.is_file():
             raise RuntimeError(
                 "no database copy available; insert a pendrive or check "
@@ -1975,18 +2041,59 @@ class Controller:
         self._refresh_apps(force=True)
         return outcome
 
-    def _down(self, request, connection):
+    def _log_out(self, request, connection):
+        """End a drive's stay while it is still mounted.
+
+        It gets the last changes before it is detached: those until
+        now, in case the application takes long to close, and then
+        what it saves while closing.
+        """
+        try:
+            if request["command"] == "detach" or not self._ends_session(
+                request
+            ):
+                return self.queue_sync(request, connection).result()
+            try:
+                self.queue_sync(request, connection).result()
+            except Exception as exc:
+                error(f"sync before closing applications failed: {exc}")
+            self._stop_applications()
+            outcome = self.queue_sync(request, connection).result()
+        finally:
+            self._detach(request)
+        return self._remove_safe_hub(outcome)
+
+    def _ends_session(self, request):
+        """Whether this departure closes the applications."""
+        retired = self._retired_drives()
+        own = f"drive:{request.get('drive_id')}"
         with self.guard:
-            remaining = any(
-                lease.kind == "drive" for lease in self.leases.leases.values()
+            others = any(
+                lease.kind == "drive" and name != own and name not in retired
+                for name, lease in self.leases.leases.items()
             )
-        if remaining or not self.config.launch["quit_on_last_drive"]:
-            return self.queue_sync(request, connection).result()
+        return (
+            own not in retired
+            and not others
+            and self.config.launch["quit_on_last_drive"]
+        )
+
+    def _stop_applications(self):
         if self.apps is not None:
             with self.app_gate:
                 self.apps.stop_started()
             self._refresh_apps(force=True)
-        outcome = self.queue_sync(request, connection).result()
+
+    def _down(self, request, connection):
+        if not self._ends_session(request):
+            return self.queue_sync(request, connection).result()
+        self._stop_applications()
+        return self._remove_safe_hub(
+            self.queue_sync(request, connection).result()
+        )
+
+    def _remove_safe_hub(self, outcome):
+        """Remove a runtime hub nobody needs, once it is saved."""
         if self.config.hub_persistent:
             return outcome
         from kp_sync.daemon.rescue import hub_is_safe_to_remove

@@ -331,6 +331,19 @@ def _build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument(
                 "--drive-id", required=True, metavar="SERIAL:FS_UUID"
             )
+            command_parser.add_argument(
+                "--reason",
+                choices=(
+                    "mounted",
+                    "login",
+                    "unmounted",
+                    "logout",
+                    "stopped",
+                    "resealed",
+                    "recovered",
+                ),
+                help="why the caller reports it, from boundvault",
+            )
             command_parser.add_argument("mountpoint", nargs="?")
         elif name == "drive-setup":
             command_parser.add_argument(
@@ -547,6 +560,9 @@ def _build_parser() -> argparse.ArgumentParser:
                     action="store_true",
                     help=argparse.SUPPRESS,
                 )
+            if name in {"up", "detach", "down"}:
+                # From drive-sync, which validates it.
+                command_parser.add_argument("--reason", help=argparse.SUPPRESS)
             if name == "run":
                 command_parser.add_argument(
                     "app_args", nargs=argparse.REMAINDER
@@ -913,6 +929,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 profile=args.profile,
                 config=args.config,
                 submit=_submit_nested,
+                reason=args.reason,
             )
         except (OSError, RuntimeError, ValueError) as exc:
             error(str(exc))
@@ -1079,7 +1096,6 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             idle = args.command == "sync" and getattr(args, "idle", False)
             if idle:
                 from kp_sync import idle as idle_sync
-                from kp_sync.log import info
 
                 run_directory = ensure_run_dir(config.profile)
                 skipped = idle_sync.skip_reason(config, run_directory)
@@ -1113,6 +1129,9 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 )
             if getattr(args, "drive_event", False):
                 fields["drive_event"] = True
+            reason = getattr(args, "reason", None)
+            if reason:
+                fields["reason"] = reason
 
             def submit(**fields):
                 return Client(config).request(
@@ -1131,11 +1150,16 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 # A daemon from before the field refuses the request
                 # without acting on it; it must still see the drive go.
                 if (
-                    "drive_event" not in fields
+                    not {"drive_event", "reason"} & set(fields)
                     or str(exc) != "unknown request field"
                 ):
                     raise
-                del fields["drive_event"]
+                if args.command != "up" and reason not in {None, "logout"}:
+                    # It would take a drive that stays for one gone.
+                    info(f"the running daemon does not know {reason!r}")
+                    return 0
+                fields.pop("drive_event", None)
+                fields.pop("reason", None)
                 result = submit(**fields)
             _print_result(result, config, daemon=True)
             if idle:
@@ -1306,7 +1330,6 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
             error(str(exc))
             return 1
     if args.command == "end-session":
-        from kp_sync.log import info
         from kp_sync.sessions.session import end_session
 
         try:
@@ -1442,7 +1465,6 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                         config, directory=run_directory
                     ).request("status", activate=False)
                 except DaemonUnavailable:
-                    from kp_sync.log import info
 
                     info("daemon is not running; reporting cached status")
                     result_dict = result.to_dict()

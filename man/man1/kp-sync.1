@@ -719,7 +719,7 @@ overwritten. The command itself writes no database.
 .B \-\-dry\-run
 shows the plan and udevmon's diff and changes nothing.
 .TP
-\fBdrive\-sync\fR \fBup\fR|\fBdown\fR \fB\-\-mode\fR \fBmain\fR|\fBsecondary\fR \fB\-\-drive\-id\fR \fISERIAL:FS_UUID\fR [\fIMOUNTPOINT\fR]
+\fBdrive\-sync\fR \fBup\fR|\fBdown\fR \fB\-\-mode\fR \fBmain\fR|\fBsecondary\fR \fB\-\-drive\-id\fR \fISERIAL:FS_UUID\fR [\fB\-\-reason\fR \fIREASON\fR] [\fIMOUNTPOINT\fR]
 Action for
 .BR udevmon :
 validate the drive identity and submit the event to the daemon without
@@ -750,6 +750,31 @@ The drive is an additional copy: the event becomes
 .B attach
 or
 .BR detach .
+.TP
+.BI \-\-reason " REASON"
+Why the event is reported, for a caller such as
+.B boundvault
+that also reports drives which stay. For
+.BR up :
+.B mounted
+and
+.B login
+(as without a reason),
+.B resealed
+and
+.B recovered
+(attach the drive, but start no application). For
+.BR down :
+.B unmounted
+(as without a reason),
+.B logout
+(synchronize with the drive while it is still there, then as if it had been
+unplugged),
+.BR stopped ,
+.B resealed
+and
+.B recovered
+(only synchronize, unless the drive has gone).
 .PP
 Without
 .B \-\-mode

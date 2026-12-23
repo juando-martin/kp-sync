@@ -10,6 +10,9 @@ hold the details; design decisions live in the `design/` chapters.
 - `[drives] mode` in a profile says what a key drive does on that
   machine, `main` or `secondary`; `drive-sync` needs no `--mode` any
   more, and one given still wins. Nothing changes without it.
+- `drive-sync --reason` tells kp-sync why a key drive is reported, for
+  programs that also do so while the drive stays plugged in, such as at
+  logout: the drive then gets the last changes before it is released.
 
 ### Changed
 
@@ -32,6 +35,10 @@ hold the details; design decisions live in the `design/` chapters.
   save made while KeePassXC closed could miss the final synchronization.
   KeePassXC now stops first. Takes effect for a KeePassXC started after
   the upgrade.
+- Plugging in a retired key drive started KeePassXC, and unplugging it
+  closed it. It now does neither.
+- After changing from a Wayland to an X11 session without the daemon
+  stopping in between, its dialogs could still look for the old session.
 
 ## 0.16.0 (2026-12-22)
 

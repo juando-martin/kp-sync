@@ -59,7 +59,7 @@ WATCH_INTERVAL = 2.0
 #: Request fields younger than ``debug``: a daemon refusing one of them
 #: did not refuse ``debug``, so repeating without it would only blame
 #: the wrong field and cost a connection; the caller falls back.
-_NEWER_THAN_DEBUG = frozenset({"refresh", "drive_event"})
+_NEWER_THAN_DEBUG = frozenset({"refresh", "drive_event", "reason"})
 
 
 def daemon_gone(directory, service, *, runner=None):

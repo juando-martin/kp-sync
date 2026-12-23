@@ -106,6 +106,9 @@ class FakeAppManager:
     def hub_updated(self):
         pass
 
+    def running_pids(self):
+        return set()
+
     def close(self):
         pass
 
@@ -363,6 +366,10 @@ class Base(unittest.TestCase):
             try:
                 deadline = time.monotonic() + 10
                 while not (self.run / "control.sock").exists():
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+                # It looks for applications only after it listens.
+                while getattr(controller.apps, "forced", 1) == 0:
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(0.01)
                 yield controller

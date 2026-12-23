@@ -256,6 +256,36 @@
     the request as a drive event (`drive_event`), and the daemon ignores
     one for a drive that is attached and still mounted: it came back.
     `detach` and `down` typed by hand still release a mounted drive.
+  - *Reasons.* `drive-sync --reason R` is for boundvault, which also
+    reports a drive again, or withdraws what it published, while the
+    drive stays. Without a reason, `up` means `mounted` and `down` means
+    `unmounted`. The daemon decides by what is mounted when it handles
+    the request:
+
+    | Event | Reason | What the daemon does |
+    |---|---|---|
+    | `up` | `mounted`, `login` | attach; in main mode start the application |
+    | `up` | `resealed`, `recovered` | attach only; in main mode the drive's departure still ends the session |
+    | `down` | `unmounted` | the departure described above |
+    | `down` | `logout` | with the drive still attached: sync, quit the applications, sync again; then detach it and, once safe, remove a runtime hub. It asks nothing, as nobody is there; it is no drive event, or a mounted drive would be kept |
+    | `down` | `stopped`, `resealed`, `recovered` | drive mounted, or not attached here: only a sync. Drive gone: as `unmounted` |
+
+    The first sync of a `logout` is there because closing the
+    application can take longer than the session has. These requests hold
+    the credentials copy like any other departure. While the user's
+    systemd is stopping, no daemon is started for them: `stopped`
+    succeeds at once (a running daemon stops, and does its final sync,
+    before boundvault does), and `logout` only tells a running daemon,
+    since boundvault withdraws the credentials as soon as it returns.
+    After such a `logout`, and once the daemon itself is stopping, no
+    run drops the copy until the daemon's final sync, which discards it.
+    Accepted limit: a logout whose user manager stops only later, with an
+    application still open then (secondary mode, or one started outside
+    kp-sync). What it saves while closing reaches the cloud at the next
+    login. `stopped`, `resealed` and `recovered` never start a daemon.
+    A daemon from before
+    reasons gets a plain `down` for `logout` and nothing for the other
+    three, which it would take for a departure.
     The marker and `keydisk.lock` still protect the hub during a
     reinsert in the middle of a slow `down`. `~/.dynamic_config` is
     neither created nor read.

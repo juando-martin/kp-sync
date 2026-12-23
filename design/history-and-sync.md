@@ -283,6 +283,8 @@ Rules:
     decommissioned (host, date) and that `drive-setup` reuses it or
     `udevmon devices remove` stops the action. Running the command on
     another machine afterwards only removes that machine's device.
+    Nor does such a drive start applications (`up`), end them (`down`)
+    or count as a drive that keeps them open.
   - Without the drive, the only checkable evidence is its record.
     Refuse when no other copy record holds the drive's recorded version
     or a descendant of it (its content would be pruned; a session's

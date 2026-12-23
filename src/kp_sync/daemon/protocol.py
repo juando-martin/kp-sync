@@ -28,6 +28,10 @@ COMMANDS = {
     "restore",
     "subscribe",
 }
+#: Reasons to repeat a drive's arrival or to withdraw what it published
+#: while the drive itself may stay (see ``drive-sync --reason``).
+STAYING = frozenset({"stopped", "resealed", "recovered"})
+DRIVE_REASONS = STAYING | {"logout"}
 ENVIRONMENT = {
     "DISPLAY",
     "WAYLAND_DISPLAY",
@@ -165,6 +169,7 @@ def validate_request(message: dict) -> dict:
         "mountpoint",
         "drive_id",
         "drive_event",
+        "reason",
         "app",
         "args",
         "interactive",
@@ -197,6 +202,7 @@ def validate_request(message: dict) -> dict:
         "mountpoint": {"attach", "detach", "up", "down", "eject"},
         "drive_id": {"attach", "detach", "up", "down", "eject"},
         "drive_event": {"detach", "down"},
+        "reason": {"up", "detach", "down"},
         "app": {"run", "up"},
         "args": {"run", "up"},
         "interactive": {"run", "up"},
@@ -229,6 +235,10 @@ def validate_request(message: dict) -> dict:
     ):
         if flag in message and type(message[flag]) is not bool:
             raise ProtocolError(f"{flag} must be boolean")
+    if "reason" in message and message["reason"] not in (
+        STAYING - {"stopped"} if command == "up" else DRIVE_REASONS
+    ):
+        raise ProtocolError("invalid reason")
     ui = message.get("ui", "none")
     if not isinstance(ui, str) or ui not in {"none", "tty", "gui", "auto"}:
         raise ProtocolError("invalid UI mode")
