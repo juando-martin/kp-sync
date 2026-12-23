@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kp_sync.config import load_config
 from kp_sync.drives import (
@@ -21,6 +21,8 @@ from kp_sync.drives import (
     register_drive,
 )
 from kp_sync.endpoints import EndpointChanged, EndpointUnavailable
+from kp_sync.endpoints import file as endpoint_file
+from kp_sync.endpoints.file import FileEndpoint, _RenameUnsupported
 from kp_sync.engine import endpoints_from_config
 from kp_sync.baseline import DriveStore
 
@@ -355,6 +357,134 @@ class DriveTest(unittest.TestCase):
             )
             with self.assertRaises(EndpointUnavailable):
                 endpoint.probe()
+
+    def drive_events(self, *, exchange=True):
+        """A drive, and what happens on its filesystem, in order."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        mount = Path(temp.name).resolve() / "mount"
+        mount.mkdir()
+        endpoint = DriveEndpoint(
+            "pendrive",
+            mount,
+            "pass.kdbx",
+            "SERIAL:1234-abcd",
+            identity_resolver=lambda _mount: "SERIAL:1234-abcd",
+        )
+        events = []
+
+        def recorded(name, real):
+            def call(*args, **kwargs):
+                if str(args[0]).startswith(str(mount)):
+                    # Not the probe for RENAME_NOREPLACE.
+                    if "noreplace" not in str(args[0]):
+                        events.append(name)
+                return real(*args, **kwargs)
+
+            return call
+
+        for module, name in (
+            (endpoint_file, "_rename_exchange"),
+            (endpoint_file, "_rename_noreplace"),
+            (endpoint_file.os, "rename"),
+            (endpoint_file.os, "replace"),
+            (endpoint_file.os, "unlink"),
+        ):
+            real = getattr(module, name)
+            if name == "_rename_exchange" and not exchange:
+                real = Mock(side_effect=_RenameUnsupported("no exchange"))
+            self.enterContext(
+                patch.object(module, name, recorded(name.strip("_"), real))
+            )
+        for module in ("endpoints.file", "baseline"):
+            self.enterContext(
+                patch(
+                    f"kp_sync.{module}.sync_filesystem",
+                    lambda path: events.append("syncfs"),
+                )
+            )
+        return endpoint, events
+
+    def assertSettled(self, events):
+        """Each rename and removal is written before the next."""
+        self.assertEqual(events[-1], "syncfs", events)
+        changes = [n for n, item in enumerate(events) if item != "syncfs"]
+        self.assertTrue(changes)
+        for number in changes:
+            self.assertEqual(events[number + 1], "syncfs", events)
+
+    def test_every_write_to_a_drive_is_written_out(self):
+        for exchange in (True, False):
+            with self.subTest(exchange=exchange):
+                endpoint, events = self.drive_events(exchange=exchange)
+                source = endpoint.mountpoint.parent / "new"
+                source.write_bytes(b"one")
+                endpoint.store_if_unchanged(source, None)
+                self.assertSettled(events)
+                digest = hashlib.sha256(b"one").hexdigest()
+                source.write_bytes(b"two")
+                events.clear()
+                endpoint.store_if_unchanged(source, digest)
+                if not exchange:
+                    self.assertEqual(events.pop(0), "rename_exchange")
+                self.assertSettled(events)
+                self.assertIn("unlink", events)
+                self.assertEqual(endpoint.path.read_bytes(), b"two")
+
+                store = DriveStore(endpoint, "kp-sync")
+                for content in (b"old", b"new"):
+                    events.clear()
+                    source.write_bytes(content)
+                    store.put("state.json", source)
+                    if not exchange and content == b"new":
+                        self.assertEqual(events.pop(0), "rename_exchange")
+                    self.assertSettled(events)
+                self.assertEqual(
+                    (store.root / "state.json").read_bytes(), b"new"
+                )
+                name = "a" * 64 + ".kdbx"
+                store.put(f"bases/{name}", source)
+                for remove in (
+                    lambda: store.delete_bases([name], Path()),
+                    store.remove,
+                ):
+                    events.clear()
+                    remove()
+                    self.assertSettled(events)
+                self.assertFalse(store.root.exists())
+
+    def test_a_local_file_does_not_wait_for_its_filesystem(self):
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch("kp_sync.endpoints.file.sync_filesystem") as synced,
+        ):
+            source = Path(temp) / "new"
+            source.write_bytes(b"one")
+            endpoint = FileEndpoint("hub", Path(temp) / "hub.kdbx")
+            endpoint.store_if_unchanged(source, None)
+            endpoint.store(source)
+            synced.assert_not_called()
+
+    def test_sync_filesystem_calls_syncfs_and_reports_its_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            endpoint_file.sync_filesystem(temp)
+            library = Mock()
+            library.syncfs.return_value = -1
+            with (
+                patch.object(
+                    endpoint_file.ctypes, "CDLL", lambda *a, **k: library
+                ),
+                self.assertRaises(OSError),
+            ):
+                endpoint_file.sync_filesystem(temp)
+            with (
+                patch.object(
+                    endpoint_file.ctypes, "CDLL", lambda *a, **k: object()
+                ),
+                patch.object(endpoint_file.os, "sync") as everything,
+            ):
+                endpoint_file.sync_filesystem(temp)
+            everything.assert_called_once_with()
 
     def test_drive_endpoint_rechecks_identity_before_replacement(self):
         with tempfile.TemporaryDirectory() as temp_dir:

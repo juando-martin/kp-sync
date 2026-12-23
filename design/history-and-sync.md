@@ -814,9 +814,21 @@ that host too.
    Only `RENAME_EXCHANGE` may fall back, and only to this sequence. If
    `RENAME_NOREPLACE` is unsupported too, promotion fails safely. Never
    use a check-then-rename-over sequence, which could silently replace a
-   concurrent save. exFAT has no journal, so an unclean removal can still
-   corrupt the drive's filesystem; `eject` remains the clean way to
-   remove a drive.
+   concurrent save.
+
+   **A drive may be pulled at any moment**, so whatever writes to one
+   (database, bases, `state.json`, removals, rescue copies) ends with
+   `syncfs` on it: on FAT, `fsync` of the file and the directory leaves
+   the old directory entry on the device while its clusters are already
+   free, for up to 30 s (measured by ksuite, 2026-12: `fsck.vfat` finds an
+   empty file). `FileEndpoint.settle` does it after each rename too, so
+   the new file is on the device before the old one is removed;
+   `state.json` and bases are exchanged where that is supported for the
+   same reason. It waits for everything pending on that drive, another
+   program's large copy included. Not for the hub or other local files.
+   Neither FAT nor exFAT has a journal, so a pull during those moments can
+   still damage the filesystem; `eject` remains the clean way to remove a
+   drive.
 
    A hub save after the promotion is caught by the normal post-write
    consistency check and restarts the run. Both mechanisms protect atomic

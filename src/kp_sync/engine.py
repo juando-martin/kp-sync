@@ -2183,7 +2183,7 @@ class SyncEngine:
                             + "\n",
                         )
                         exc.preserved_path.unlink()
-                        _fsync_directory(exc.preserved_path.parent)
+                        target.endpoint.settle()
                         reason = (
                             f"{self._label(target.identity)}"
                             " changed during atomic "

@@ -33,6 +33,9 @@ class FileEndpoint(Endpoint):
     supported. Conditional promotion preserves raced copies.
     """
 
+    #: On a drive that may be pulled out at any time: see ``settle``.
+    removable = False
+
     def __init__(
         self, name: str, path: str | os.PathLike[str], **kwargs
     ) -> None:
@@ -178,7 +181,7 @@ class FileEndpoint(Endpoint):
                 if before_action is not None:
                     before_action()
                 _rename_noreplace(displaced, self.path)
-                _fsync_directory(self.path.parent)
+                self.settle()
                 return []
             except EndpointChanged:
                 # Keep both copies if a writer recreated the target; the
@@ -222,7 +225,7 @@ class FileEndpoint(Endpoint):
                         unresolved.append(displaced)
                         continue
                     displaced.unlink()
-                    _fsync_directory(self.path.parent)
+                    self.settle()
                 else:
                     unresolved.append(displaced)
             except FileNotFoundError:
@@ -292,7 +295,7 @@ class FileEndpoint(Endpoint):
                         temp_name = None
                     try:
                         if temp_name is not None:
-                            _fsync_directory(self.path.parent)
+                            self.settle()
                     except OSError as exc:
                         preserved_path = Path(temp_name)
                         temp_name = None
@@ -325,16 +328,16 @@ class FileEndpoint(Endpoint):
                                 observed_sha256=displaced_sha256,
                             )
                         os.unlink(temp_name)
-            else:
+                        temp_name = None
+            elif not (self.removable and self._exchanged(temp_name)):
                 os.replace(temp_name, self.path)
-            directory_fd = os.open(
-                self.path.parent,
-                os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
-            )
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+                temp_name = None
+            else:
+                # The new file is on the drive before the old one goes.
+                self.settle()
+                os.unlink(temp_name)
+                temp_name = None
+            self.settle()
         except OSError as exc:
             raise EndpointUnavailable(
                 f"{self.name}: cannot store {self.path}: {exc}"
@@ -345,6 +348,28 @@ class FileEndpoint(Endpoint):
                     os.unlink(temp_name)
                 except FileNotFoundError:
                     pass
+
+    def _exchanged(self, staged: str | os.PathLike[str]) -> bool:
+        """Swap ``staged`` with an existing target, where supported."""
+        if not self.path.exists():
+            return False
+        try:
+            _rename_exchange(staged, self.path)
+        except _RenameUnsupported:
+            return False
+        return True
+
+    def settle(self) -> None:
+        """Make this directory's renames and removals durable.
+
+        On a drive that may be pulled out, its whole filesystem is
+        written: on FAT the ``fsync`` of file and directory leaves the
+        old directory entry on the device while the clusters it names
+        are already free, until the kernel writes back by itself.
+        """
+        _fsync_directory(self.path.parent)
+        if self.removable:
+            sync_filesystem(self.path.parent)
 
     def _displace_then_install(
         self,
@@ -377,11 +402,11 @@ class FileEndpoint(Endpoint):
             raise EndpointChanged(
                 "target disappeared before displace/install"
             ) from exc
-        _fsync_directory(self.path.parent)
+        self.settle()
         if before_replace is not None:
             before_replace()
         _rename_noreplace(staged, self.path)
-        _fsync_directory(self.path.parent)
+        self.settle()
         try:
             displaced_sha256 = _sha256_regular_file(displaced)
         except OSError as exc:
@@ -400,7 +425,7 @@ class FileEndpoint(Endpoint):
         if before_replace is not None:
             before_replace()
         displaced.unlink()
-        _fsync_directory(self.path.parent)
+        self.settle()
 
     def probe(self) -> EndpointFingerprint:
         """Hash and inspect the endpoint file.
@@ -493,6 +518,26 @@ def _fsync_directory(path: Path) -> None:
         os.fsync(directory_fd)
     finally:
         os.close(directory_fd)
+
+
+def sync_filesystem(path: str | os.PathLike[str]) -> None:
+    """Write everything pending of the filesystem holding ``path``.
+
+    Raises:
+        OSError: If the filesystem reports a failed write.
+    """
+    try:
+        syncfs = ctypes.CDLL(None, use_errno=True).syncfs
+    except AttributeError:
+        os.sync()
+        return
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        if syncfs(ctypes.c_int(descriptor)) != 0:
+            number = ctypes.get_errno()
+            raise OSError(number, os.strerror(number), os.fspath(path))
+    finally:
+        os.close(descriptor)
 
 
 def _preflight_noreplace(directory: Path) -> None:

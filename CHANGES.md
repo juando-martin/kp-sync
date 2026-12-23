@@ -41,6 +41,10 @@ hold the details; design decisions live in the `design/` chapters.
   brought up to date; changes made in one later are merged. If kp-sync
   cannot tell without the password, it asks for it or waits. Such a file
   is recognised best once every computer has this release.
+- A key drive with a FAT filesystem pulled out within about half a
+  minute of a synchronization could be left with a damaged database or
+  history file, and Linux then made it read-only. kp-sync now has the
+  drive write everything before it goes on.
 - Unplugging a key drive that carries the cloud credentials while a
   synchronization was running left the last synchronization without the
   cloud, so a change saved as KeePassXC closed reached it only later.

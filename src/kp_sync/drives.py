@@ -370,6 +370,8 @@ def _walk_devices(data, parent_serial=None):
 class DriveEndpoint(FileEndpoint):
     """File endpoint that revalidates drive identity on each access."""
 
+    removable = True
+
     def __init__(
         self,
         name: str,

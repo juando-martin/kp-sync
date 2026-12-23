@@ -12,7 +12,7 @@ from typing import Iterable
 
 from kp_sync.drives import DriveEndpoint
 from kp_sync.endpoints.base import EndpointUnavailable
-from kp_sync.endpoints.file import FileEndpoint
+from kp_sync.endpoints.file import FileEndpoint, sync_filesystem
 from kp_sync.kdbx import KdbxError, inspect_kdbx
 from kp_sync.log import detail, error, info
 from kp_sync.paths import atomic_write, ensure_private_directory
@@ -108,10 +108,9 @@ class DriveStore:
         path = self._path(relative)
         # Do not write to a vanished mount or replacement drive.
         self.endpoint._check_mount()
-        FileEndpoint(self.name, path)._store(
-            source,
-            before_replace=self.endpoint._check_mount,
-        )
+        target = FileEndpoint(self.name, path)
+        target.removable = True
+        target._store(source, before_replace=self.endpoint._check_mount)
 
     def bases(self, *, cached: bool = False) -> list[str]:
         """List regular content-base filenames on this drive."""
@@ -122,7 +121,7 @@ class DriveStore:
 
     def delete_base(self, name: str) -> None:
         """Delete one named base from this store."""
-        self._path(f"bases/{name}").unlink(missing_ok=True)
+        self.delete_bases((name,), Path())
 
     def put_bases(self, files: dict[str, Path], temporary: Path) -> None:
         """Store several bases one by one (local writes are cheap)."""
@@ -138,9 +137,15 @@ class DriveStore:
         }
 
     def delete_bases(self, names, temporary: Path) -> None:
-        """Delete several named bases."""
+        """Delete several named bases, durably when it returns."""
         for name in sorted(names):
-            self.delete_base(name)
+            self._path(f"bases/{name}").unlink(missing_ok=True)
+        if names:
+            self._settle()
+
+    def _settle(self) -> None:
+        # FAT: see FileEndpoint.settle.
+        sync_filesystem(self.endpoint.mountpoint)
 
     def base_sizes(self) -> dict[str, int]:
         """List regular, non-symlink bases and their sizes."""
@@ -156,9 +161,14 @@ class DriveStore:
     def remove(self) -> None:
         """Remove recognized bases and state from this store."""
         # Remove known files only; never recursively remove a mount.
-        for name in self.bases():
-            if re.fullmatch(r"[0-9a-f]{64}\.kdbx", name):
-                self.delete_base(name)
+        self.delete_bases(
+            [
+                name
+                for name in self.bases()
+                if re.fullmatch(r"[0-9a-f]{64}\.kdbx", name)
+            ],
+            Path(),
+        )
         self._path("state.json").unlink(missing_ok=True)
         bases = self._path("bases")
         if bases.exists() and not any(bases.iterdir()):
@@ -166,6 +176,7 @@ class DriveStore:
         self.endpoint._check_mount()
         if self.root.exists() and not any(self.root.iterdir()):
             self.root.rmdir()
+        self._settle()
 
 
 class CloudStore:
