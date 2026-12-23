@@ -15,6 +15,10 @@ hold the details; design decisions live in the `design/` chapters.
   released by the older event: KeePassXC was closed and the drive
   ignored until the next plug. An event for a drive that is mounted
   again is now ignored.
+- At shutdown, KeePassXC and kp-sync were stopped at the same time, so a
+  save made while KeePassXC closed could miss the final synchronization.
+  KeePassXC now stops first. Takes effect for a KeePassXC started after
+  the upgrade.
 
 ## 0.16.0 (2026-12-22)
 

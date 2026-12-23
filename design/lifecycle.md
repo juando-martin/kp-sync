@@ -238,6 +238,19 @@ command is a short client that sends it a request over a Unix socket.
   inhibitor for shutdown and sleep, released after the final sync (or
   after logind's `InhibitDelayMaxSec`), so shutdown and suspend wait for
   it. Logout cannot be delayed this way.
+  *Order.* When the user's systemd stops, KeePassXC must save before the
+  final sync, and the provider must withdraw the credentials after it.
+  Each user of something is ordered `After=` its provider, so it stops
+  first: application units after the profile's daemon, the daemon after
+  `boundvault.target` (nothing without boundvault). An application
+  outside kp-sync's units has no such order: `close()` waits up to 5 s
+  (`APPLICATION_WAIT`) for the known ones, only when systemd itself is
+  stopping, since an upgrade restarts the daemon under an open
+  KeePassXC. A stopping daemon starts no application: systemd would
+  hold that start until the daemon had stopped. The stop limits now add
+  up (90 s each for the application and the daemon) beyond the user
+  manager's own; the application's limit waits for a measurement of how
+  long KeePassXC takes to close.
 - **Unsynced hub (rescue)**: where the hub lives in `$XDG_RUNTIME_DIR`,
   logout wipes it. As soon as a save cannot be promoted to any other copy,
   the daemon notifies "pass.kdbx is not synced anywhere else: insert a

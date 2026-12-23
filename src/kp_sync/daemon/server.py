@@ -90,6 +90,10 @@ from kp_sync.ui.factory import create_ui, progress_backend
 from kp_sync.ui.none import NoneUI
 from kp_sync.ui.progress import SyncProgress
 
+#: Seconds the final sync of an ending session waits for applications
+#: that systemd does not stop before the daemon.
+APPLICATION_WAIT = 5.0
+
 
 def _access_staging_directory(config, run_directory):
     configured = config.access.get("staging_dir")
@@ -1844,6 +1848,10 @@ class Controller:
                     daemon=True,
                 ).start()
         with self.app_gate:
+            if self.stopping:
+                # Its unit is ordered after the daemon's, so systemd
+                # would hold the start until this daemon has stopped.
+                raise RuntimeError("the daemon is stopping")
             self.apps.start(
                 name,
                 request.get("args", []),
@@ -2367,6 +2375,39 @@ class Controller:
                 and self.queued_sync is None
             )
 
+    def _await_applications(self):
+        """Give applications a moment to save when the session ends.
+
+        kp-sync's own are ordered before the daemon and have stopped
+        already; one started otherwise stops at the same time. When only
+        the daemon stops (an upgrade), applications stay open: no wait.
+        """
+        if self.apps is None:
+            return
+        end = time.monotonic() + APPLICATION_WAIT
+
+        def running():
+            # Another thread may hold the gate while it asks systemd.
+            if not self.app_gate.acquire(
+                timeout=max(0, end - time.monotonic())
+            ):
+                return False
+            try:
+                return bool(self.apps.running_pids())
+            finally:
+                self.app_gate.release()
+
+        try:
+            if not running() or not self.apps.systemd.is_stopping():
+                return
+            while running():
+                if time.monotonic() >= end:
+                    info("an application is still open at the final sync")
+                    return
+                time.sleep(0.1)
+        except Exception as exc:  # never at the cost of the final sync
+            error(f"cannot wait for applications to close: {exc}")
+
     def close(self):
         """Run final shutdown sync and release daemon-owned resources.
 
@@ -2376,6 +2417,7 @@ class Controller:
         """
         self.stopping = True
         deadline = self.clock() + 85
+        self._await_applications()
         reserve = (
             min(
                 self.config.daemon["rescue_wait"],

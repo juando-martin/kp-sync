@@ -485,6 +485,24 @@ class AppManager:
             for pids in self._process_pids.values():
                 pids.discard(pid)
 
+    def running_pids(self) -> set[int]:
+        """The known application processes that still run.
+
+        Asks neither systemd nor D-Bus, which may be stopping too.
+        """
+        pids = set().union(*self._known_pids.values()) - {-1, -2}
+        poller = select.poll()
+        by_descriptor = {}
+        for pid in pids & set(self._pidfds):
+            by_descriptor[self._pidfds[pid]] = pid
+            poller.register(self._pidfds[pid], select.POLLIN)
+        exited = {by_descriptor[fd] for fd, _ in poller.poll(0)}
+        return {
+            pid
+            for pid in pids - exited
+            if pid in self._pidfds or (self.proc_root / str(pid)).exists()
+        }
+
     def _scan_processes(self, names: Sequence[str]) -> set[int]:
         return scan_processes(self.proc_root, names)
 
@@ -573,10 +591,15 @@ class AppManager:
         unit = self._unit(name)
         if not args and name in {"keepassxc", "keepass-legacy"}:
             args = (str(self.config.hub),)
+        from kp_sync.integration import unit_names
+
+        # When the session ends, the application saves before the
+        # daemon's final sync.
         self.systemd.start_transient(
             unit,
             (*command, *args),
             environment=environment,
+            after=(unit_names(self.config)["service"],),
         )
         self._started_units.add(unit)
         self._active_units.add(unit)

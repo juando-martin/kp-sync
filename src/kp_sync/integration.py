@@ -1418,7 +1418,9 @@ def _daemon_service(exec_start: str) -> str:
     return (
         "[Unit]\n"
         "Description=kp-sync synchronization daemon\n"
-        "After=default.target\n\n"
+        # boundvault.target: its services withdraw the credentials, so
+        # they stop after the final sync. Nothing without boundvault.
+        "After=default.target boundvault.target\n\n"
         "[Service]\n"
         "Type=simple\n"
         f"ExecStart={exec_start}\n"

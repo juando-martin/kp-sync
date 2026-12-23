@@ -114,6 +114,7 @@ class SystemdUser:
         command: Sequence[str],
         *,
         environment: Mapping[str, str] | None = None,
+        after: Sequence[str] = (),
     ) -> None:
         """Start an application command in a transient user service.
 
@@ -122,15 +123,16 @@ class SystemdUser:
             command: Executable and arguments; no shell is used, and
                 the arguments arrive as given.
             environment: Additional string environment values.
+            after: Units this one is ordered after. When systemd stops
+                them together, this one stops first.
 
         Raises:
             ValueError: If the unit, command, or environment is invalid.
             SystemdError: If systemd-run fails.
         """
-        if not unit.endswith(".service") or not re.fullmatch(
-            r"[A-Za-z0-9_.@-]+\.service", unit
-        ):
-            raise ValueError(f"invalid transient service name: {unit!r}")
+        for name in (unit, *after):
+            if not re.fullmatch(r"[A-Za-z0-9_.@-]+\.service", name):
+                raise ValueError(f"invalid transient service name: {name!r}")
         if (
             not command
             or not command[0]
@@ -147,6 +149,7 @@ class SystemdUser:
             "--unit",
             unit.removesuffix(".service"),
             "--collect",
+            *(f"--property=After={name}" for name in after),
         ]
         merged = {
             key: value
@@ -248,6 +251,14 @@ class SystemdUser:
             ):
                 units.add(columns[0])
         return units
+
+    def is_stopping(self) -> bool:
+        """Whether the user's systemd itself is stopping (shutdown, or
+        the last logout), not only one of its units."""
+        result = self._run(
+            ["systemctl", "--user", "is-system-running"], check=False
+        )
+        return result.stdout.strip() == "stopping"
 
     def stop(self, unit: str) -> None:
         """Stop one user service."""

@@ -45,6 +45,7 @@ class FakeSystemd:
         self.stops = []
         self.discovery_calls = 0
         self.main_pids = {}
+        self.after = {}
 
     def active_units(self, prefix):
         self.discovery_calls += 1
@@ -56,7 +57,8 @@ class FakeSystemd:
     def main_pid(self, unit):
         return self.main_pids.get(unit)
 
-    def start_transient(self, unit, command, *, environment=None):
+    def start_transient(self, unit, command, *, environment=None, after=()):
+        self.after[unit] = tuple(after)
         self.starts.append((unit, tuple(command), dict(environment or {})))
         self.active.add(unit)
 
