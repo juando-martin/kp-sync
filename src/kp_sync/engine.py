@@ -1549,6 +1549,7 @@ class SyncEngine:
                 state.versions,
                 hub_identity=self.hub_identity,
                 hub_persistent=self.config.hub_persistent,
+                superseded=state.superseded,
             )
             observations_by_id = {item.identity: item for item in observations}
             classified = self._demote_never_sources(
@@ -1716,9 +1717,6 @@ class SyncEngine:
                     self._resolve_foreign_changes
                     if any(
                         item.state == CopyState.CHANGED
-                        and observations_by_id[
-                            item.identity
-                        ].endpoint.foreign_writers
                         for item in classified.values()
                     )
                     else self._merge_changes
@@ -1754,11 +1752,10 @@ class SyncEngine:
                     and reason is None
                     and source.identity.startswith("merge:")
                 )
-            elif (
-                restore_plan is None
-                and reason
-                == "foreign change check requires password verification"
-            ):
+            elif restore_plan is None and reason in {
+                "foreign change check requires password verification",
+                OLD_FILE_CHECK,
+            }:
                 (
                     source,
                     parents,
@@ -1773,7 +1770,11 @@ class SyncEngine:
                     state,
                     current,
                 )
-                merged_candidate = source is not None and reason is None
+                merged_candidate = (
+                    source is not None
+                    and reason is None
+                    and source.identity.startswith("merge:")
+                )
             if (
                 restore_plan is None
                 and not unknown_resolved
@@ -3041,6 +3042,8 @@ class SyncEngine:
                     (),
                     "foreign change check requires password verification",
                 )
+            if self._needs_old_file_check(changed, observations, state):
+                return None, (), OLD_FILE_CHECK
             item = changed[0]
             source = observations[item.identity]
             return source, (item.record.version,), None
@@ -3082,6 +3085,36 @@ class SyncEngine:
                 "current version is not available from a reachable copy",
             )
         return source, (current,), None
+
+    def _needs_old_file_check(self, changed, observations, state) -> bool:
+        """Whether a changed copy may be an old file put back.
+
+        Its bytes cannot tell without the password, and asking for it at
+        each save would be too much. So it is compared whenever the
+        password is cached or the verification will ask for it, and
+        always when the file is older than the record of the copy's
+        last synchronization: a later save has a later time.
+        """
+        if (
+            self.config.verify["foreign_check"] == "always"
+            and self._cached_password() is not None
+            and all(
+                self._version_path(item.record.version, observations, state)
+                is not None
+                for item in changed
+            )
+        ):
+            return True
+        source = observations[changed[0].identity]
+        reference = self._reference_size((changed[0].record.version,), state)
+        return (
+            inspect_kdbx(source.local_path).major == 3
+            or bool(reference and source.size * 2 < reference)
+            or any(
+                _older_than_record(observations[item.identity], item.record)
+                for item in changed
+            )
+        )
 
     @staticmethod
     def _demote_never_sources(classified, observations):
@@ -4620,8 +4653,24 @@ class SyncEngine:
             item
             for item in classified.values()
             if item.state == CopyState.CHANGED
-            and observations[item.identity].endpoint.foreign_writers
         ]
+        others = any(
+            observations[item.identity].endpoint.foreign_writers
+            for item in foreign
+        )
+        # Alone, a copy that descends is promoted as it is.
+        alone = (
+            not others
+            and len({item.sha256 for item in foreign}) == 1
+            and all(
+                item.record is not None and item.record.version == current
+                for item in foreign
+            )
+            and not any(
+                item.state == CopyState.DIVERGED
+                for item in classified.values()
+            )
+        )
         decision_key = "sync"
         if current is None:
             return (
@@ -4647,12 +4696,25 @@ class SyncEngine:
             return (
                 None,
                 (),
-                "foreign change check needs a password and readable key file",
+                (
+                    "foreign change check needs a password and readable key "
+                    "file"
+                    if others
+                    else (
+                        "a changed copy may be an older file put back: it "
+                        "needs password verification first"
+                        if alone
+                        else "merge needs a password and readable key file; "
+                        "copies were left unchanged"
+                    )
+                ),
                 decision_key,
                 None,
                 None,
             )
+        filtered_any = False
         for foreign_index, item in enumerate(foreign):
+            local = not observations[item.identity].endpoint.foreign_writers
             if item.record is None:
                 return (
                     None,
@@ -4690,6 +4752,9 @@ class SyncEngine:
             except ForeignDatabaseError as exc:
                 self._refuse_foreign_merge(exc)
             except MergeError as exc:
+                if alone and not isinstance(exc, MergeCredentialError):
+                    # Damaged: no answer helps, as in the verification.
+                    raise SyncError(str(exc)) from exc
                 return (
                     None,
                     (),
@@ -4715,8 +4780,11 @@ class SyncEngine:
 
             # Only of what would be taken: everything in a descendant.
             filtered_path, suspicious = (
-                (None, check.suspicious) if check.descends else filtered(False)
+                (None, check.suspicious) if check.descends else filtered(local)
             )
+            if local:
+                # This machine's own clock, or as before: not asked.
+                suspicious = ()
             if suspicious:
                 if (
                     self.ui.confirm(
@@ -4753,10 +4821,27 @@ class SyncEngine:
                     size=info.size,
                     local_path=filtered_path,
                 )
+                filtered_any = True
                 self.ui.notify(
-                    f"{self._label(item.identity)} held a stale-cache save; "
-                    "only post-baseline changes were used"
+                    f"{self._label(item.identity)} "
+                    + (
+                        "is an older file than its last synchronized "
+                        "version; nothing newer was removed, and only later "
+                        "changes in it were used"
+                        if local
+                        else "held a stale-cache save; only post-baseline "
+                        "changes were used"
+                    )
                 )
+        if alone and not filtered_any:
+            return (
+                observations[foreign[0].identity],
+                (current,),
+                None,
+                decision_key,
+                password,
+                key_file,
+            )
         self._verification_reference_credentials = (password, key_file)
         return self._merge_changes(
             temporary,
@@ -5817,6 +5902,25 @@ class _ForeignPending(Exception):
         super().__init__(reason)
         self.identity = identity
         self.reason = reason
+
+
+#: Why a changed local copy is not promoted unread.
+OLD_FILE_CHECK = "changed copy may be an older file; would compare it"
+
+
+def _older_than_record(observation, record) -> bool:
+    """Whether a file was last written before its copy's record.
+
+    Two seconds are allowed for the time resolution of FAT.
+    """
+    path = getattr(observation.endpoint, "path", None)
+    if record is None or not isinstance(path, Path):
+        return False
+    try:
+        written = path.stat().st_mtime
+    except OSError:
+        return False
+    return written < copy_record_order(record)[1] - 2
 
 
 #: The ``ask_first`` opener; its answer holds for every run waiting

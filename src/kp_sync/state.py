@@ -15,10 +15,12 @@ from kp_sync.history import (
     CopyRecord,
     HistoryError,
     Version,
+    _is_sha256,
     _timestamp_key,
     copy_record_order,
     prune_history,
     raise_generations,
+    settle_superseded,
     validate_graph,
 )
 from kp_sync.paths import atomic_write
@@ -338,8 +340,23 @@ class HistoryState:
     drive_markers: dict[str, DriveMarker] = field(default_factory=dict)
     database: DatabaseIdentity | None = None
     copy_markers: dict[str, CopyMarker] = field(default_factory=dict)
+    #: Hashes of pruned ancestors, by the version that replaced them.
+    superseded: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.superseded, dict) or any(
+            not _is_sha256(target)
+            or not isinstance(group, dict)
+            or any(
+                not _is_sha256(sha)
+                or isinstance(generation, bool)
+                or not isinstance(generation, int)
+                or generation < 0
+                for sha, generation in group.items()
+            )
+            for target, group in self.superseded.items()
+        ):
+            raise StateError("superseded versions must be hashes")
         if self.database is not None and not isinstance(
             self.database, DatabaseIdentity
         ):
@@ -578,6 +595,7 @@ class HistoryState:
                 drive_markers,
                 database,
                 copy_markers,
+                payload.get("superseded", {}),
             )
         except (HistoryError, StateError) as exc:
             raise StateError(f"invalid state: {exc}") from exc
@@ -664,6 +682,13 @@ class HistoryState:
                 "root_uuid": self.database.root_uuid,
                 "recorded_at": self.database.recorded_at,
                 "host": self.database.host,
+            }
+        if self.superseded:
+            # Ignored and dropped by releases that do not know it, like
+            # the database; an old file then needs the password check.
+            payload["superseded"] = {
+                target: dict(sorted(group.items()))
+                for target, group in sorted(self.superseded.items())
             }
         if self.drive_markers:
             payload["drive_markers"] = {
@@ -887,11 +912,15 @@ class HistoryState:
         Copy markers older than ``keep_days`` go too: every record they
         could hide is at least as old, so it has expired by itself.
         """
+        before = self.versions
         self.versions, self.copies = prune_history(
             self.versions,
             self.copies,
             now=now,
             keep_days=keep_days,
+        )
+        self.superseded = settle_superseded(
+            self.superseded, self.versions, before
         )
         moment = now or datetime.now(timezone.utc)
         cutoff = moment.timestamp() - keep_days * 86400
@@ -920,8 +949,13 @@ def merge_states(states: Iterable[HistoryState]) -> HistoryState:
     retirements: dict[str, RetirementRecord] = {}
     drive_markers: dict[str, DriveMarker] = {}
     copy_markers: dict[str, CopyMarker] = {}
+    superseded: dict[str, dict[str, int]] = {}
     database: DatabaseIdentity | None = None
     for state in states:
+        for target, group in state.superseded.items():
+            merged = superseded.setdefault(target, {})
+            for sha, number in group.items():
+                merged[sha] = max(number, merged.get(sha, 0))
         generation = max(generation, state.generation)
         if state.database is not None:
             if database is None or (
@@ -1031,4 +1065,5 @@ def merge_states(states: Iterable[HistoryState]) -> HistoryState:
         drive_markers,
         database,
         copy_markers,
+        settle_superseded(superseded, versions),
     )

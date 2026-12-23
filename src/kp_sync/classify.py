@@ -5,7 +5,13 @@
 from dataclasses import dataclass
 from enum import Enum
 
-from kp_sync.history import CopyRecord, Version, is_ancestor, newest_head
+from kp_sync.history import (
+    CopyRecord,
+    Version,
+    is_ancestor,
+    is_superseded,
+    newest_head,
+)
 
 
 class CopyState(str, Enum):
@@ -44,6 +50,7 @@ def classify_copy(
     *,
     hub: bool = False,
     hub_persistent: bool = False,
+    superseded: dict[str, dict[str, int]] | None = None,
 ) -> Classification:
     """Classify a copy as current, stale, divergent, changed, or new.
 
@@ -62,12 +69,19 @@ def classify_copy(
     if sha256 in versions:
         if current is None or sha256 == current:
             state = CopyState.UNCHANGED
-        elif is_ancestor(sha256, current, versions):
+        elif is_ancestor(sha256, current, versions) or is_superseded(
+            sha256, current, superseded or {}, versions
+        ):
             state = CopyState.STALE
         else:
             state = CopyState.DIVERGED
         return Classification(identity, state, sha256, record)
 
+    if current is not None and is_superseded(
+        sha256, current, superseded or {}, versions
+    ):
+        # Pruned, but the very bytes: an old file put back.
+        return Classification(identity, CopyState.STALE, sha256, record)
     if record is not None and record.version in versions:
         return Classification(identity, CopyState.CHANGED, sha256, record)
     return Classification(identity, CopyState.NEW, sha256, None)
@@ -80,6 +94,7 @@ def classify_all(
     *,
     hub_identity: str,
     hub_persistent: bool = False,
+    superseded: dict[str, dict[str, int]] | None = None,
 ) -> tuple[str | None, dict[str, Classification]]:
     """Find the current version and classify every observed copy.
 
@@ -103,6 +118,7 @@ def classify_all(
             current,
             hub=identity == hub_identity,
             hub_persistent=hub_persistent,
+            superseded=superseded,
         )
         for identity, fingerprint in fingerprints.items()
     }

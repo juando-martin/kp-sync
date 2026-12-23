@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 
 from pykeepass import PyKeePass
 
-from tests.fixtures import create_database
+from tests.fixtures import create_database, delete_entry
 
 from kp_sync.config import load_config
 from kp_sync.credentials import CredentialProvider
@@ -2640,9 +2640,7 @@ class EngineTest(unittest.TestCase):
         current = PyKeePass(
             str(self.hub_path), "test-password", keyfile=key_file
         )
-        current.delete_entry(
-            current.find_entries(title="Restored", first=True)
-        )
+        delete_entry(current, "Restored")
         current.add_entry(current.root_group, "Newer", "user", "new-secret")
         current.save()
         changed = self.hub_path.read_bytes()

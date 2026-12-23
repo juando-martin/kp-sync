@@ -4,7 +4,10 @@ import hashlib
 import os
 import struct
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from lxml import etree
 
 
 def kdbx4_bytes(payload: bytes) -> bytes:
@@ -86,3 +89,23 @@ def create_database(
     if changed:
         database.save()
     return database
+
+
+def delete_entry(database, title: str) -> None:
+    """Delete an entry as KeePassXC does, with a deletion record.
+
+    pykeepass writes none, and an entry missing without one looks like
+    an older file's.
+    """
+    entry = database.find_entries(title=title, first=True)
+    identifier = entry._element.findtext("UUID")
+    root = database.tree.find("./Root")
+    deleted = root.find("DeletedObjects")
+    if deleted is None:
+        deleted = etree.SubElement(root, "DeletedObjects")
+    record = etree.SubElement(deleted, "DeletedObject")
+    etree.SubElement(record, "UUID").text = identifier
+    etree.SubElement(record, "DeletionTime").text = database._encode_time(
+        datetime.now(timezone.utc) + timedelta(seconds=1)
+    )
+    database.delete_entry(entry)

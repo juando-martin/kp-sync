@@ -35,6 +35,12 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- An old database file put back, by restoring a computer, a home folder
+  or a pendrive from a backup or image, replaced the newer database on
+  every other copy, without a question. Old files are now recognised and
+  brought up to date; changes made in one later are merged. If kp-sync
+  cannot tell without the password, it asks for it or waits. Such a file
+  is recognised best once every computer has this release.
 - Unplugging a key drive that carries the cloud credentials while a
   synchronization was running left the last synchronization without the
   cloud, so a change saved as KeePassXC closed reached it only later.

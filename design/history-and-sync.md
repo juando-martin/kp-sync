@@ -406,6 +406,12 @@ Rules:
   version is pruned, its children take over its parents (the graph is
   contracted), so ancestry is never lost: a copy holding an old version is
   still recognised as `stale` even if every version in between was pruned.
+  The hashes of the newest 1000 pruned versions stay in `state.json`
+  (`superseded`: under each kept version, those of its pruned ancestors
+  with their generation), so an old file put back is still `stale`. A
+  version without a kept descendant (a branch nobody merged) is not
+  remembered. The key is optional and changes no schema number: earlier
+  releases ignore it and drop it when they publish.
   Copy records not updated for `keep_days` (default 180) are dropped,
   which lets their versions go; a pendrive unused for longer becomes `new`
   when it returns. The records of the last synchronization (those with
@@ -686,7 +692,8 @@ that host too.
      to them.
    - Exactly one `changed` source, and it diverged from the current
      version: **promote** it (after the "Foreign changes" check if the
-     endpoint has `foreign_writers`).
+     endpoint has `foreign_writers`, or if it may be an old file put
+     back; see "Old files" in step 6).
    - A `changed` source that diverged from an older version (for example a
      pendrive edited on a machine that had not seen the latest version):
      **merge** with the current version, never promote.
@@ -993,6 +1000,30 @@ that host too.
    boolean/null group settings compare case-insensitively.
    With `foreign_check = "merge-only"`, the check
    runs only when the copy has to be merged anyway.
+   **Old files** (a machine or home folder restored from an image or
+   backup, an old image of a pendrive written back): the copy's record
+   names the newest version, so the old file looks like a change of it,
+   and promoting it would take back everything since then on every copy.
+   - *Its bytes are a pruned version's*: the history remembers their
+     hashes (`superseded`, see "Pruning"), so the copy is `stale`: it is
+     overwritten after a backup, without a password.
+   - *Unknown bytes* (a save never synchronized, a hash no longer kept, a
+     history written by an older release): the descent check and the
+     stale-cache filter above, on any endpoint. What the recorded version
+     has and the file lacks without a deletion record stays; what was
+     changed in the file later is taken. The timestamps of such a copy
+     are not asked about. A copy that descends is promoted as it is.
+   - *When*: in every merge; with `foreign_check = "always"` at every
+     change while the password is cached; and always when the
+     verification needs the password anyway (KDBX 3, less than half the
+     size) or the file's modification time is older than the copy's
+     record (left pending without a password). Asking at each save would
+     be too much.
+   - *Accepted limit*: an old file of unknown bytes that also got a new
+     modification time (a plain `cp`), met without a cached password, is
+     still promoted; the backups and Drive's versions have the rest.
+   - A program that deletes entries without a deletion record
+     (pykeepass's `delete_entry`) looks the same: the entry comes back.
    **Different master keys** (the password or key file was changed in one
    copy): a copy that does not open with the cached credentials asks for
    its own through the UI layer (left pending without a UI); the result

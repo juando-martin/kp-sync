@@ -31,6 +31,12 @@ from kp_sync.ui.fake import FakeUI
 from kp_sync.ui.none import NoneUI
 from tests.fixtures import kdbx4_bytes
 
+#: Lets a test date the recorded version back: to kp-sync, a hub whose
+#: times go backwards is an older file.
+BACKDATED = patch.object(
+    SyncEngine, "_needs_old_file_check", return_value=False
+)
+
 
 class FakeRclone:
     def __init__(self, root):
@@ -1336,7 +1342,8 @@ class CloudSyncTest(unittest.TestCase):
                         element.text = database._encode_time(old)
 
                 edit(engine.config.hub, backdate)
-                engine.sync()
+                with BACKDATED:
+                    engine.sync()
                 phone = self.root / "phone.kdbx"
                 shutil.copyfile(self.cloud_db, phone)
 
@@ -1402,7 +1409,8 @@ class CloudSyncTest(unittest.TestCase):
             database.save()
 
         edit(engine.config.hub, "first", 9)
-        self.assertEqual(engine.sync().action, "committed")
+        with BACKDATED:
+            self.assertEqual(engine.sync().action, "committed")
         phone = self.root / "phone.kdbx"
         shutil.copyfile(self.cloud_db, phone)
         edit(engine.config.hub, "laptop", 5)

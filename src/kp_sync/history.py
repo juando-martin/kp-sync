@@ -8,6 +8,9 @@ from datetime import datetime, timezone
 from graphlib import CycleError, TopologicalSorter
 from typing import Iterable
 
+#: Hashes of pruned versions a history remembers, some 80 bytes each.
+SUPERSEDED_LIMIT = 1000
+
 
 class HistoryError(ValueError):
     """Raised when a version record or history graph is invalid."""
@@ -330,6 +333,85 @@ def prune_history(
 
     contracted = contract_versions(versions, pinned)
     return contracted, retained_copies
+
+
+def settle_superseded(
+    superseded: dict[str, dict[str, int]],
+    versions: dict[str, Version],
+    removed: dict[str, Version] | None = None,
+    *,
+    limit: int = SUPERSEDED_LIMIT,
+) -> dict[str, dict[str, int]]:
+    """Name each pruned version under the kept ones that replaced it.
+
+    Args:
+        superseded: For a version, the hashes (with their generation)
+            of pruned ancestors of it.
+        versions: The versions kept.
+        removed: The graph before pruning, whose versions missing from
+            ``versions`` are pruned now.
+        limit: How many hashes to keep, the newest generations first.
+
+    Returns:
+        The same relation with kept versions only as keys. What has no
+        kept descendant is dropped: nothing replaced it.
+    """
+    before = removed or {}
+    children: dict[str, set[str]] = {}
+    for sha, version in before.items():
+        for parent in version.parents:
+            children.setdefault(parent, set()).add(sha)
+    replaced: dict[str, set[str]] = {}
+    for target, group in superseded.items():
+        for sha in group:
+            replaced.setdefault(sha, set()).add(target)
+
+    def kept_descendants(sha: str) -> set[str]:
+        found, seen, pending = set(), {sha}, [sha]
+        while pending:
+            item = pending.pop()
+            following = set(replaced.get(item, ()))
+            if item == sha or item not in versions:
+                # Beyond a kept version its own graph tells.
+                following |= children.get(item, set())
+            for child in following:
+                if child in versions:
+                    found.add(child)
+                if child not in seen:
+                    seen.add(child)
+                    pending.append(child)
+        return found
+
+    generations = {
+        sha: version.generation
+        for sha, version in before.items()
+        if sha not in versions
+    }
+    for group in superseded.values():
+        # Also one that another store still keeps, without its children.
+        for sha, generation in group.items():
+            generations[sha] = max(generation, generations.get(sha, 0))
+    settled: dict[str, dict[str, int]] = {}
+    newest = sorted(
+        generations, key=lambda sha: (generations[sha], sha), reverse=True
+    )
+    for sha in newest[:limit]:
+        for target in kept_descendants(sha):
+            settled.setdefault(target, {})[sha] = generations[sha]
+    return settled
+
+
+def is_superseded(
+    sha: str,
+    current: str,
+    superseded: dict[str, dict[str, int]],
+    versions: dict[str, Version],
+) -> bool:
+    """Whether ``sha`` is a pruned ancestor of ``current``."""
+    return any(
+        sha in group and is_ancestor(target, current, versions)
+        for target, group in superseded.items()
+    )
 
 
 def contract_versions(

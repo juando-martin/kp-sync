@@ -14,7 +14,7 @@ from kp_sync.access_names import ACCESS_LOCK_FILE
 from kp_sync.baseline import BaselineManager
 from kp_sync.endpoints.base import EndpointFingerprint, EndpointUnavailable
 from kp_sync.endpoints.file import FileEndpoint
-from kp_sync.history import contract_versions
+from kp_sync.history import contract_versions, settle_superseded
 from kp_sync.kdbx import KdbxError, inspect_kdbx
 from kp_sync.lock import file_lock
 from kp_sync.paths import ensure_run_dir
@@ -176,7 +176,11 @@ def repair_history(config, *, apply=False, writers_paused=False, engine=None):
             }
             if lost:
                 keep = set(state.versions) - lost
-                state.versions = contract_versions(state.versions, keep)
+                before = state.versions
+                state.versions = contract_versions(before, keep)
+                state.superseded = settle_superseded(
+                    state.superseded, state.versions, before
+                )
                 report["removed"] = sorted(lost)
                 report["removed_copies"] = sorted(
                     key
