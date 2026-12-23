@@ -189,7 +189,11 @@ engine turns into a deferral.
   stderr only the library's name is quoted. `doctor` runs the helper
   with `--check` (`gui:qt`; only with PySide6 and a display), which
   starts Qt without a request or a window, with `QT_DEBUG_PLUGINS=1` so
-  that Qt names the missing library.
+  that Qt names the missing library. `kp-sync gui` runs that check when
+  Qt reports its fatal error (`gui/start.py`, a message handler installed
+  only while the application starts), shows the cause with zenity,
+  kdialog or a notification unless stderr is a terminal, and ends with
+  status 1 instead of aborting; so it does when PySide6 cannot be loaded.
 
 ## Conflict review window
 

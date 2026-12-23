@@ -13,6 +13,7 @@ import importlib.util
 import re
 import shutil
 import signal
+import subprocess
 import sys
 
 from kp_sync.gui.protocol import (
@@ -88,6 +89,39 @@ def helper_command() -> list[str]:
     """The helper's argument vector (no secret ever goes here)."""
     # -P: "-m" alone would import from the current directory first.
     return [sys.executable, "-P", "-m", "kp_sync", "gui-dialog"]
+
+
+def start_problem(environ, runner=subprocess.run) -> str | None:
+    """Try to start Qt in the helper, without a window.
+
+    Returns:
+        Why it cannot, naming a missing library, or ``None``.
+    """
+    try:
+        result = runner(
+            [*helper_command(), "--check"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=20,
+            check=False,
+            # Qt then names the library that a plugin misses.
+            env={**environ, "QT_DEBUG_PLUGINS": "1"},
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"Qt cannot be checked: {exc.__class__.__name__}"
+    if result.returncode == 0:
+        return None
+    return start_failure(result.returncode, result.stderr)
+
+
+def other_ui(timeout: int = 600) -> tuple[str, UI] | None:
+    """The installed program that asks when Qt cannot, with its name."""
+    for name, kind in (("zenity", ZenityUI), ("kdialog", KDialogUI)):
+        if shutil.which(name):
+            return name, kind(timeout=timeout)
+    return None
 
 
 class QtUI(CustomCommandUI):
@@ -179,16 +213,11 @@ class AutoQtUI(QtUI):
             try:
                 return getattr(super(), method)(*args, **kwargs)
             except DialogNotStarted as exc:
-                for name, kind in (
-                    ("zenity", ZenityUI),
-                    ("kdialog", KDialogUI),
-                ):
-                    if shutil.which(name):
-                        info(f"{exc}; using {name} instead")
-                        self.other = kind(timeout=self.timeout)
-                        break
-                else:
+                found = other_ui(self.timeout)
+                if found is None:
                     raise
+                name, self.other = found
+                info(f"{exc}; using {name} instead")
         return getattr(self.other, method)(*args, **kwargs)
 
     def confirm(self, prompt, *, default=False):

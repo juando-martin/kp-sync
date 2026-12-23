@@ -105,7 +105,8 @@ def drive_sync(
     that a drive stays, nor any while the user's systemd is stopping.
     A running one is still told of a ``logout`` then: from that moment
     it keeps the credentials for its final sync. ``stopped`` comes
-    after that sync, as the units are ordered.
+    after that sync, as the units are ordered. A failure of either is
+    none if systemd has begun to stop meanwhile.
 
     Returns the submitted command's exit status.
     """
@@ -163,6 +164,9 @@ def drive_sync(
             )
             argv.append(str(mount))
         status = submit(argv)
+    if status and reason in {"logout", "stopped"} and not ending:
+        # It may have begun to stop, the daemon too, since it was asked.
+        ending = (stopping or _stopping)()
     if status and ending:
         info("the daemon has ended; it did its final sync itself")
         return 0

@@ -369,6 +369,8 @@
     succeeds at once (a running daemon stops, and does its final sync,
     before boundvault does), and `logout` only tells a running daemon,
     since boundvault withdraws the credentials as soon as it returns.
+    If either fails and systemd is found stopping by then, the daemon
+    has ended or is ending with its own final sync: no failure.
     After such a `logout`, and once the daemon itself is stopping, no
     run drops the copy until the daemon's final sync, which discards it.
     Accepted limit: a logout whose user manager stops only later, with an

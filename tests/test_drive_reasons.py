@@ -8,7 +8,7 @@ import io
 import os
 import threading
 import unittest
-from unittest.mock import create_autospec, patch
+from unittest.mock import Mock, create_autospec, patch
 
 from kp_sync.daemon.client import ClientError
 from kp_sync.daemon.protocol import ProtocolError, validate_request
@@ -283,7 +283,14 @@ class ReasonTest(DepartureCase):
 
 class SubmitTest(unittest.TestCase):
     def submit(
-        self, action, reason, *, running=True, stopping=False, answer=0
+        self,
+        action,
+        reason,
+        *,
+        running=True,
+        stopping=False,
+        answer=0,
+        result=0,
     ):
         sent = []
         with (
@@ -301,9 +308,9 @@ class SubmitTest(unittest.TestCase):
                 identify=lambda _: "S:F-1",
                 reason=reason,
                 running=lambda: running,
-                stopping=lambda: stopping,
+                stopping=stopping if callable(stopping) else lambda: stopping,
             )
-        self.assertEqual(status, 0)
+        self.assertEqual(status, result)
         return sent[0] if sent else None
 
     def test_the_daemon_is_told_only_reasons_that_change_something(self):
@@ -352,6 +359,20 @@ class SubmitTest(unittest.TestCase):
             argv = self.submit("down", "logout", stopping=True, answer=answer)
             self.assertIn("logout", argv)
         self.assertIsNotNone(self.submit("down", None, stopping=True))
+
+    def test_a_shutdown_that_begins_meanwhile_is_no_failure(self):
+        for reason in ("logout", "stopped"):
+            self.submit(
+                "down",
+                reason,
+                stopping=Mock(side_effect=[False, True]),
+                answer=1,
+            )
+            # Otherwise the failure is reported.
+            self.submit("down", reason, answer=1, result=1)
+        # An unplugged drive is another matter.
+        for reason in (None, "unmounted", "resealed"):
+            self.submit("down", reason, stopping=True, answer=1, result=1)
 
     def test_a_reason_must_fit_the_event(self):
         for action, reason in (("up", "logout"), ("down", "login")):

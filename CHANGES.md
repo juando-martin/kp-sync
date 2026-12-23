@@ -47,7 +47,8 @@ hold the details; design decisions live in the `design/` chapters.
   missing (from Qt 6.5 libxcb-cursor0), no window appeared and every
   question was deferred. With the default `[ui].gui`, zenity or kdialog
   now asks, the log names the likely cause, and `doctor` names the
-  missing library. When the first synchronization waits for an answer,
+  missing library. The main window says why it cannot open, also when
+  started from the menu. When the first synchronization waits for an answer,
   starting KeePassXC says so instead of "no database copy available".
 - At shutdown, KeePassXC and kp-sync were stopped at the same time, so a
   save made while KeePassXC closed could miss the final synchronization.

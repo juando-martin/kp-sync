@@ -1137,32 +1137,13 @@ def qt_checks(environ, runner: Callable = subprocess.run) -> list[Check]:
     """
     import importlib.util
 
-    from kp_sync.ui.qt import helper_command, start_failure
+    from kp_sync.ui.qt import start_problem
 
     if importlib.util.find_spec("PySide6") is None or not (
         environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY")
     ):
         return []
-    try:
-        result = runner(
-            [*helper_command(), "--check"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=20,
-            check=False,
-            # Qt then names the library that a plugin misses.
-            env={**environ, "QT_DEBUG_PLUGINS": "1"},
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        problem = f"Qt cannot be checked: {exc.__class__.__name__}"
-    else:
-        problem = (
-            start_failure(result.returncode, result.stderr)
-            if result.returncode
-            else None
-        )
+    problem = start_problem(environ, runner)
     return [
         Check(
             "gui:qt",

@@ -4264,7 +4264,10 @@ def run(config, run_directory, *, tray: bool = False) -> int:
     """
     import sys
 
-    app = application()
+    from kp_sync.gui.start import explained
+
+    with explained():
+        app = application()
     instance = Instance(run_directory)
     if not instance.acquire():
         if instance.notify_first():

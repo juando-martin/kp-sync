@@ -1638,7 +1638,14 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 "(pip install 'kp-sync[gui]')"
             )
             return 1
-        from kp_sync.gui.app import run as run_gui
+        try:
+            from kp_sync.gui.app import run as run_gui
+        except ImportError as exc:
+            # Also a system library that PySide6 needs.
+            from kp_sync.gui.start import show_failure
+
+            show_failure(f"It cannot be loaded: {exc}")
+            return 1
 
         return run_gui(config, run_directory, tray=args.tray)
     if args.command == "forget":
