@@ -115,6 +115,28 @@ class SafetyCase(unittest.TestCase):
 
 
 class NewHistoryTest(SafetyCase):
+    def test_a_question_pauses_the_endpoints_not_ends_them(self):
+        # A departure keeps the credentials at a run's end, never while
+        # a question is open.
+        self.write("same")
+        calls = []
+
+        class Asked(FakeUI):
+            def confirm(self, *args, **kwargs):
+                calls.append("question")
+                return super().confirm(*args, **kwargs)
+
+        engine = self.engine(ui=Asked(confirmations=(True,)))
+        for name in ("begin_run", "pause_run", "end_run"):
+            setattr(
+                engine.endpoints[0],
+                name,
+                lambda name=name: calls.append(name),
+            )
+        engine.sync()
+        self.assertEqual(calls[:3], ["begin_run", "pause_run", "question"])
+        self.assertEqual(calls.index("end_run"), len(calls) - 1)
+
     def test_identical_copies_need_a_reached_history(self):
         self.write("same")
         self.store.online = False

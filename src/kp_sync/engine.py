@@ -431,7 +431,7 @@ class SyncEngine:
                 lock_fd,
                 self.config.sync["lock_timeout"],
                 ask_first=self.config.ui["ask_first"],
-                on_pause=lambda: self._credentials_hook("end_run"),
+                on_pause=lambda: self._credentials_hook("pause_run"),
             )
             self._credentials_hook("begin_run")
             try:

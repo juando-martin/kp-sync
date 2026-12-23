@@ -182,8 +182,18 @@ class RcloneEndpoint(Endpoint):
     def end_run(self) -> None:
         """Drop drained credentials once the run is done.
 
-        Also called when a run pauses for a question; the resumed run
-        checks reachability again.
+        Kept while a drive's departure still has its own sync to run.
+        """
+        if self.credentials is not None and self.credentials.held():
+            self._forget_run_failures()
+        else:
+            self.pause_run()
+
+    def pause_run(self) -> None:
+        """Drop drained credentials when a run pauses for a question.
+
+        A question can stay open for hours, so a departure's hold does
+        not keep them. The resumed run checks reachability again.
         """
         self._forget_run_failures()
         if self.credentials is not None:

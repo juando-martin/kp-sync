@@ -199,7 +199,17 @@
     ends or releases the sync slot for a user question, never while an
     rclone child runs. A resumed run finds the cloud unavailable and
     leaves its decision pending. Reappearance before deletion cancels
-    draining. A leftover copy found at daemon start with no external file,
+    draining.
+    A departure (`down`, `detach`, `eject`) holds the copy from the
+    moment the daemon accepts it until its own sync has ended, whatever
+    the result: the provider withdraws its file as soon as the request
+    is accepted, and another run ending meanwhile would otherwise leave
+    the post-sync, and a save made while KeePassXC closed, without the
+    cloud. A question still drops the copy, since it can stay open for
+    hours. After the hold the copy is drained as above. The hold is the
+    daemon's own: a `--no-daemon` run ending meanwhile can still drop
+    the copy.
+    A leftover copy found at daemon start with no external file,
     and every copy at runtime cleanup or idle exit, is deleted. kp-sync
     never writes refreshed tokens back to the source drive.
   - *Cross-process lock.* "No rclone child runs" must hold across all
@@ -239,9 +249,14 @@
     submits `up`/`down` (`main`) or `attach`/`detach` (`secondary`) with
     `--no-wait`, and keeps the marker if submission fails. `--profile`
     and `--mode` are required; no environment variable or default selects
-    them. It is idempotent and never touches rclone files. The marker and
-    `keydisk.lock` still protect the hub during a reinsert in the middle
-    of a slow `down`. `~/.dynamic_config` is neither created nor read.
+    them. It is idempotent and never touches rclone files.
+    Accepted requests can be handled out of order, so its `down` marks
+    the request as a drive event (`drive_event`), and the daemon ignores
+    one for a drive that is attached and still mounted: it came back.
+    `detach` and `down` typed by hand still release a mounted drive.
+    The marker and `keydisk.lock` still protect the hub during a
+    reinsert in the middle of a slow `down`. `~/.dynamic_config` is
+    neither created nor read.
 - **Optional rcd transport** (`rclone_transport = "auto"` on an `rclone`
   endpoint, the default since 0.3.3 after the owner tested it with the
   real daemon on `alpha`; `"cli"` keeps plain rclone commands). Each rclone call re-authenticates and

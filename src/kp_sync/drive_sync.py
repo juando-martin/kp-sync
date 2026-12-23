@@ -89,6 +89,8 @@ def drive_sync(
     elif profile:
         argv.extend(("--profile", profile))
     argv.extend(("--no-wait", command, "--drive-id", identity))
+    if action == "down":
+        argv.append("--drive-event")
     with _keydisk_lock():
         if action == "up":
             if not mountpoint:

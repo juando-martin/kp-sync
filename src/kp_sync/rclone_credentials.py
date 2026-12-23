@@ -16,7 +16,7 @@ import os
 import stat
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 from kp_sync.endpoints.base import EndpointUnavailable
 from kp_sync.lock import LockTimeout, file_lock
@@ -63,6 +63,9 @@ class RcloneCredentials:
         # Outside ``rclone/``, which a discard removes.
         self.lock_path = Path(directory) / LOCK_NAME
         self.lock_timeout = lock_timeout
+        #: Whether a drive's departure still needs the copy for its own
+        #: sync, so no run's end drops it; the daemon replaces it.
+        self.held: Callable[[], bool] = lambda: False
 
     def _lock(self, *, shared: bool = False, wait: bool = True):
         return file_lock(

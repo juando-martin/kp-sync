@@ -3,6 +3,19 @@
 User-visible changes per release, newest first. Commit history and tags
 hold the details; design decisions live in the `design/` chapters.
 
+## Unreleased
+
+### Fixed
+
+- Unplugging a key drive that carries the cloud credentials while a
+  synchronization was running left the last synchronization without the
+  cloud, so a change saved as KeePassXC closed reached it only later.
+  The credentials are now kept until that last synchronization ends.
+- A drive unplugged and plugged in again at once could, rarely, be
+  released by the older event: KeePassXC was closed and the drive
+  ignored until the next plug. An event for a drive that is mounted
+  again is now ignored.
+
 ## 0.16.0 (2026-12-22)
 
 ### Before upgrading

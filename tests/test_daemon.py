@@ -1142,21 +1142,30 @@ class DaemonTest(unittest.TestCase):
             self.assertIn("predates per-request debugging", stderr.getvalue())
             # A daemon refusing a field younger than "debug" did not
             # refuse "debug": no repeat, and nothing blames it.
-            newer, newer_seen = daemon(
-                [{"type": "error", "message": "unknown request field"}]
-            )
-            stderr = io.StringIO()
-            with (
-                patch.object(client, "connect", side_effect=[newer]) as made,
-                contextlib.redirect_stderr(stderr),
+            for command, field in (
+                ("status", "refresh"),
+                ("down", "drive_event"),
             ):
-                with self.assertRaisesRegex(
-                    ClientError, "unknown request field"
+                newer, newer_seen = daemon(
+                    [{"type": "error", "message": "unknown request field"}]
+                )
+                stderr = io.StringIO()
+                with (
+                    self.subTest(field),
+                    patch.object(
+                        client, "connect", side_effect=[newer]
+                    ) as made,
+                    contextlib.redirect_stderr(stderr),
                 ):
-                    client.request("status", activate=False, refresh=True)
-            self.assertEqual(made.call_count, 1)
-            self.assertTrue(newer_seen[0]["debug"])
-            self.assertNotIn("predates", stderr.getvalue())
+                    with self.assertRaisesRegex(
+                        ClientError, "unknown request field"
+                    ):
+                        client.request(
+                            command, activate=False, **{field: True}
+                        )
+                    self.assertEqual(made.call_count, 1)
+                    self.assertTrue(newer_seen[0]["debug"])
+                    self.assertNotIn("predates", stderr.getvalue())
         finally:
             log.restore_settings(saved)
         # A log line nobody asked for is a protocol error.

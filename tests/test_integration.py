@@ -112,6 +112,8 @@ class IntegrationTest(unittest.TestCase):
                 ]
                 if event == "up":
                     expected.append(str((self.root / "drive").resolve()))
+                else:
+                    expected.append("--drive-event")
                 self.assertEqual(submitted, [expected])
         self.assertFalse((self.runtime / "rclone").exists())
         self.assertFalse((self.home / ".dynamic_config").exists())

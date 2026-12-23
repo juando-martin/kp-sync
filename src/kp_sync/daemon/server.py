@@ -534,6 +534,10 @@ class Controller:
         self.watch = HubWatch(config.hub)
         self.credentials = credentials_for(config, self.directory)
         self.credential_state = {}
+        # Accepted departures whose own sync has not ended yet.
+        self.departures = 0
+        for handle in self.credentials:
+            handle.held = self._credentials_held
         # Owned ``rclone rcd`` transports, by endpoint name.
         self.rclone_daemons = {}
         self.stopping = False
@@ -561,10 +565,14 @@ class Controller:
         run imports it. A vanished file triggers one draining sync or
         drops the private copy at once when nothing needs it. Another
         process may still run rclone with the copy, so the drain only
-        tries the credentials lock and retries on a later tick.
+        tries the credentials lock and retries on a later tick. While a
+        departure still has its own sync to run, a vanished file is
+        left for the tick after it.
         """
         for handle in self.credentials:
             digest = handle._external_digest()
+            if digest is None and self._credentials_held():
+                continue
             previous = self.credential_state.get(handle.name, digest)
             self.credential_state[handle.name] = digest
             busy = self.sync_gate.locked() or self.inflight
@@ -578,6 +586,34 @@ class Controller:
                     # An rcd holds the copy's lock; it must go first.
                     self._stop_rclone_daemon(handle.name)
                     handle.finish(wait=False)
+
+    def _credentials_held(self):
+        with self.guard:
+            return self.departures > 0
+
+    def hold_credentials(self, request):
+        """Keep the rclone copies until a departure's own sync ends.
+
+        The provider withdraws its file as soon as the request is
+        accepted, so a client that does not wait takes the hold before
+        that. Any other run ending meanwhile must not drop the copy.
+
+        Returns:
+            A function that ends the hold; later calls do nothing.
+        """
+        if request["command"] not in {"detach", "down", "eject"}:
+            return lambda: None
+        with self.guard:
+            self.departures += 1
+        held = [True]
+
+        def release():
+            with self.guard:
+                if held:
+                    held.clear()
+                    self.departures -= 1
+
+        return release
 
     def _stop_rclone_daemon(self, name=None):
         """Stop owned rcd transports (all, or one endpoint's)."""
@@ -665,6 +701,10 @@ class Controller:
                 rclone_daemons=self.rclone_daemons,
             )
         )
+        for endpoint in endpoints:
+            credentials = getattr(endpoint, "credentials", None)
+            if credentials is not None:
+                credentials.held = self._credentials_held
         with self.guard:
             access_active = ACCESS_LEASE in self.leases.leases
         if access_active:
@@ -1253,8 +1293,12 @@ class Controller:
             ACCESS_REQUEST,
             "restore",
         }:
-            with self.lifecycle_gate:
-                return self._handle(request, connection, owner)
+            release = self.hold_credentials(request)
+            try:
+                with self.lifecycle_gate:
+                    return self._handle(request, connection, owner)
+            finally:
+                release()
         return self._handle(request, connection, owner)
 
     def _handle(self, request, connection=None, owner=None):
@@ -1333,6 +1377,13 @@ class Controller:
                 _fsync_directory(marker.parent)
         elif command == "attach":
             raise ProtocolError("attach requires a mountpoint")
+        if request.get("drive_event") and self._drive_present(request):
+            # Accepted before the drive came back but handled after it.
+            info(
+                f"{command} ignored: drive {request['drive_id']} is mounted "
+                "again"
+            )
+            return {"action": "drive still attached"}
         if command in {"detach", "down", "eject"}:
             self._detach(request, eject=command == "eject")
             if command in {"down", "eject"}:
@@ -1640,6 +1691,17 @@ class Controller:
                 "relay GET serving the current staged copy while refresh "
                 "continues"
             )
+
+    def _drive_present(self, request):
+        """Whether the request's drive is attached and still mounted."""
+        return any(
+            drive.identity == request.get("drive_id")
+            for drive in list_drives(
+                self.directory,
+                remove_stale=False,
+                identity_resolver=self.drive_resolver,
+            )
+        )
 
     def _detach(self, request, *, eject=False):
         drives = list_drives(
@@ -2600,12 +2662,18 @@ class Server:
                         raise ProtocolError(
                             "terminal UI requires a waiting client"
                         )
-                    future = self.controller.requests.submit(
-                        log.carried(self.controller.handle),
-                        request,
-                        None,
-                        owner,
-                    )
+                    release = self.controller.hold_credentials(request)
+                    try:
+                        future = self.controller.requests.submit(
+                            log.carried(self.controller.handle),
+                            request,
+                            None,
+                            owner,
+                        )
+                    except BaseException:
+                        release()
+                        raise
+                    future.add_done_callback(lambda _done: release())
                     future.add_done_callback(self._report_background_error)
                     connection.send(
                         {"type": "accepted", "result": {"action": "accepted"}}

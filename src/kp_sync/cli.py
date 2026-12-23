@@ -540,6 +540,13 @@ def _build_parser() -> argparse.ArgumentParser:
                     "--drive-id", metavar="SERIAL:FS_UUID"
                 )
                 command_parser.add_argument("mountpoint", nargs="?")
+            if name in {"detach", "down"}:
+                # From drive-sync: a drive still mounted has come back.
+                command_parser.add_argument(
+                    "--drive-event",
+                    action="store_true",
+                    help=argparse.SUPPRESS,
+                )
             if name == "run":
                 command_parser.add_argument(
                     "app_args", nargs=argparse.REMAINDER
@@ -1062,7 +1069,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                     for check in checks:
                         print(_doctor_line(check))
                 return 0 if ok else 1
-            from kp_sync.daemon.client import Client
+            from kp_sync.daemon.client import Client, ClientError
 
             idle = args.command == "sync" and getattr(args, "idle", False)
             if idle:
@@ -1099,15 +1106,32 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                     sys.stdin.isatty()
                     or getattr(args, "raise_existing", False)
                 )
-            result = Client(config).request(
-                args.command,
-                wait=not (
-                    args.no_wait
-                    or args.command in {"up", "attach", "detach", "down"}
-                ),
-                ui=args.ui or config.ui["mode"],
-                **fields,
-            )
+            if getattr(args, "drive_event", False):
+                fields["drive_event"] = True
+
+            def submit(**fields):
+                return Client(config).request(
+                    args.command,
+                    wait=not (
+                        args.no_wait
+                        or args.command in {"up", "attach", "detach", "down"}
+                    ),
+                    ui=args.ui or config.ui["mode"],
+                    **fields,
+                )
+
+            try:
+                result = submit(**fields)
+            except ClientError as exc:
+                # A daemon from before the field refuses the request
+                # without acting on it; it must still see the drive go.
+                if (
+                    "drive_event" not in fields
+                    or str(exc) != "unknown request field"
+                ):
+                    raise
+                del fields["drive_event"]
+                result = submit(**fields)
             _print_result(result, config, daemon=True)
             if idle:
                 idle_sync.record_run(run_directory)

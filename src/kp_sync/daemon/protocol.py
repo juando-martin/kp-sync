@@ -164,6 +164,7 @@ def validate_request(message: dict) -> dict:
         "dry_run",
         "mountpoint",
         "drive_id",
+        "drive_event",
         "app",
         "args",
         "interactive",
@@ -195,6 +196,7 @@ def validate_request(message: dict) -> dict:
         "dry_run": {"sync", "restore"},
         "mountpoint": {"attach", "detach", "up", "down", "eject"},
         "drive_id": {"attach", "detach", "up", "down", "eject"},
+        "drive_event": {"detach", "down"},
         "app": {"run", "up"},
         "args": {"run", "up"},
         "interactive": {"run", "up"},
@@ -217,7 +219,14 @@ def validate_request(message: dict) -> dict:
         for field, commands in specific.items()
     ):
         raise ProtocolError("field is not valid for this request")
-    for flag in ("wait", "dry_run", "interactive", "debug", "refresh"):
+    for flag in (
+        "wait",
+        "dry_run",
+        "drive_event",
+        "interactive",
+        "debug",
+        "refresh",
+    ):
         if flag in message and type(message[flag]) is not bool:
             raise ProtocolError(f"{flag} must be boolean")
     ui = message.get("ui", "none")
