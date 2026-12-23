@@ -531,7 +531,7 @@ def _build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument(
                 "drive",
                 metavar="DRIVE",
-                help="udevmon device name, drives.aliases name or "
+                help="udevmon or boundvault name, drives.aliases name or "
                 "SERIAL:FS_UUID",
             )
             command_parser.add_argument(
@@ -548,6 +548,22 @@ def _build_parser() -> argparse.ArgumentParser:
                 "--last-history-drive",
                 action="store_true",
                 help="allow decommissioning the last key drive in history",
+            )
+            command_parser.add_argument(
+                "--drop-bundle",
+                action="append",
+                default=[],
+                metavar="NAME",
+                help="also take this boundvault bundle off the drive "
+                "(repeatable)",
+            )
+            command_parser.add_argument(
+                "--keep-bundle",
+                action="append",
+                default=[],
+                metavar="NAME",
+                help="leave this boundvault bundle on the drive without "
+                "asking (repeatable)",
             )
             command_parser.add_argument(
                 "--json",
@@ -808,6 +824,34 @@ def _stderr_is_terminal() -> bool:
 _nested = threading.local()
 
 
+def _ask_bundle(bundle: dict) -> bool:
+    """Ask on the terminal whether a bundle leaves a retired drive."""
+    from kp_sync.drive_unsealing import readers
+
+    try:
+        answer = input(
+            f"Take bundle {bundle['name']} (readable on {readers(bundle)}) "
+            "off the drive too? [y/N] "
+        )
+    except EOFError:
+        return False
+    return answer.strip().lower() in {"y", "yes"}
+
+
+def _move_drive(config, what: str, drive) -> None:
+    """Have the daemon detach or attach a drive that stays mounted."""
+    from kp_sync.daemon.client import Client
+
+    fields = {"drive_id": drive.identity}
+    command = what
+    if what == "attach":
+        fields["mountpoint"] = str(drive.mountpoint)
+        if drive.mode == "main":
+            # Attaches only, and its departure still ends the session.
+            command, fields["reason"] = "up", "recovered"
+    Client(config).request(command, wait=True, **fields)
+
+
 def _submit_nested(argv: Sequence[str]) -> int:
     """Run a command submitted by a hook with the hook's logging."""
     _nested.active = True
@@ -1061,6 +1105,10 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 confirm=args.confirm,
                 keep_device=args.keep_device,
                 last_history_drive=args.last_history_drive,
+                drop_bundles=tuple(args.drop_bundle),
+                keep_bundles=tuple(args.keep_bundle),
+                ask=_ask_bundle if sys.stdin.isatty() else None,
+                daemon=lambda what, drive: _move_drive(config, what, drive),
             )
         except (
             ConfigError,

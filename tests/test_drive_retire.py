@@ -207,6 +207,23 @@ class DriveDecommissionEngineTest(unittest.TestCase):
             {DRIVE},
         )
 
+    def test_the_preview_can_leave_out_what_the_caller_solves(self):
+        self.seed((DRIVE, "hub:test-host"))
+        drives = self.run_dir / "drives"
+        drives.mkdir()
+        (drives / "SERIAL1:UUID-1.json").write_text("{}")
+
+        def blockers(**options):
+            preview = self.engine().drive_decommission_preview(
+                DRIVE, **options
+            )
+            return " ".join(preview["blockers"])
+
+        self.assertIn("attached", blockers())
+        self.assertNotIn("attached", blockers(detaching=True))
+        self.assertIn("last key drive", blockers(detaching=True))
+        self.assertEqual(blockers(detaching=True, last_history_drive=True), "")
+
     def test_unmerged_branch_blocks(self):
         self.seed(("hub:test-host", "drive:S2:U2"), branch=True)
         with self.assertRaisesRegex(SyncError, "not held or merged"):

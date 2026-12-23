@@ -82,6 +82,17 @@ class FakeBoundvault:
                     "result": "ok",
                     "can_seal": self.can_seal,
                     "bundles": self.bundles,
+                    "drives": [
+                        {
+                            "name": name,
+                            "serial": self.serial,
+                            "fs_uuid": self.fs_uuid,
+                            "now": self._state(self.sealed),
+                            "after": self._state(carried),
+                            "problem": "",
+                        }
+                        for name, carried in self.listed.items()
+                    ],
                     "drive": {
                         "serial": self.serial,
                         "fs_uuid": self.fs_uuid,
@@ -144,6 +155,10 @@ class FakeBoundvault:
                         if new not in listed[name][what]:
                             listed[name][what].append(new)
                             changed.append(f"add {what[:-1]} {new}")
+                    for old in step.get(f"remove_{what}", ()):
+                        if old in listed[name][what]:
+                            listed[name][what].remove(old)
+                            changed.append(f"remove {what[:-1]} {old}")
             text = ", ".join(changed) or "nothing to change"
             changes.append(
                 {
@@ -178,7 +193,9 @@ class FakeBoundvault:
         )
 
 
-class SealingTest(unittest.TestCase):
+class SealingCase(unittest.TestCase):
+    """A profile, a mounted drive, and both fakes."""
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -246,6 +263,12 @@ class SealingTest(unittest.TestCase):
     def selection(self, event):
         return [PROGRAM, "--profile", "beta", "drive-sync", event]
 
+    def legacy(self, **changes):
+        run = self.selection("up") + ["--drive-id", "x", "{mountpoint}"]
+        self.udevmon.actions.append({**action("keepass-up", run), **changes})
+
+
+class SealingTest(SealingCase):
     # -- the computer that seals ---------------------------------------
     def test_a_new_drive_is_registered_listed_sealed_and_served(self):
         self.vault.enrolled = []
@@ -422,10 +445,6 @@ class SealingTest(unittest.TestCase):
         self.refused("lacks feature.*seal-json")
 
     # -- which way -----------------------------------------------------
-    def legacy(self, **changes):
-        run = self.selection("up") + ["--drive-id", "x", "{mountpoint}"]
-        self.udevmon.actions.append({**action("keepass-up", run), **changes})
-
     def test_a_profile_on_udevmon_s_actions_stays_there(self):
         self.legacy()
         self.udevmon.identity[str(self.mount.resolve())] = tuple(

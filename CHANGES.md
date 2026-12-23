@@ -19,6 +19,9 @@ hold the details; design decisions live in the `design/` chapters.
   A profile that uses udevmon's actions stays with them; `--udevmon`
   chooses them. `--seal-only` prepares a drive for other computers and
   changes nothing else on the one that seals.
+- `drive-retire` also has boundvault seal the drive again without
+  kp-sync's action, and asks for each bundle, such as the cloud
+  credentials, whether to take it off. The drive can stay plugged in.
 
 ### Changed
 

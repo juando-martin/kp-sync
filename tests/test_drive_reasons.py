@@ -235,6 +235,34 @@ class ReasonTest(DepartureCase):
         self.assertEqual(self.events, ["sync"])
         self.assertTrue(self.hub.exists())
 
+    def test_sealing_a_retired_drive_again_changes_nothing_here(self):
+        # drive-retire: detached while plugged in, marked, sealed again;
+        # boundvault then withdraws, and may publish what is left.
+        self.arrive()
+        self.send("detach")
+        self.assertFalse(self.attached())
+        path = self.controller.directory / "state.json"
+        state = HistoryState.load(path) if path.exists() else HistoryState()
+        state.mark_drive(LEASE, "decommissioned", "alpha")
+        state.save(path)
+        for command, reason in (
+            ("down", "stopped"),
+            ("down", "resealed"),
+            ("detach", "resealed"),
+        ):
+            with self.subTest(command=command, reason=reason):
+                self.send(command, reason=reason)
+                self.assertEqual(self.events, ["sync"])
+                self.assertFalse(self.attached())
+                self.assertTrue(self.hub.exists())
+                self.assertEqual(
+                    HistoryState.load(path).decommissioned(), {LEASE}
+                )
+        # Named still, because the seal failed: it starts nothing.
+        self.arrive(reason="resealed")
+        self.start.assert_not_called()
+        self.assertEqual(HistoryState.load(path).decommissioned(), {LEASE})
+
     def test_a_retired_drive_does_not_keep_the_session_open(self):
         self.arrive()
         with patch.object(

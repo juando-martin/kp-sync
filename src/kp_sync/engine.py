@@ -769,13 +769,16 @@ class SyncEngine:
         identity: str,
         *,
         last_history_drive: bool,
+        detaching: bool = False,
     ) -> list[str]:
         """Return why ``identity`` cannot be decommissioned now."""
         from kp_sync.drives import pending_attach_path
 
         drive_id = identity.removeprefix("drive:")
         reasons = []
-        if os.path.lexists(self.run_directory / "drives" / f"{drive_id}.json"):
+        if not detaching and os.path.lexists(
+            self.run_directory / "drives" / f"{drive_id}.json"
+        ):
             reasons.append(
                 "the drive is attached on this machine; unplug it (or run "
                 f"kp-sync detach --drive-id {drive_id}) first"
@@ -1041,8 +1044,18 @@ class SyncEngine:
             notified[self.hub_identity] = marker.at
             atomic_write(path, json.dumps(notified, sort_keys=True))
 
-    def drive_decommission_preview(self, identity: str) -> dict[str, object]:
-        """Report what decommissioning ``identity`` would do."""
+    def drive_decommission_preview(
+        self,
+        identity: str,
+        *,
+        last_history_drive: bool = False,
+        detaching: bool = False,
+    ) -> dict[str, object]:
+        """Report what decommissioning ``identity`` would do.
+
+        ``detaching``: the caller detaches an attached drive first, so
+        that is no blocker.
+        """
         identity = _drive_copy_identity(identity)
         with tempfile.TemporaryDirectory(
             dir=self.run_directory, prefix="decommission-preview-"
@@ -1054,11 +1067,21 @@ class SyncEngine:
             )
             state = baseline.load(Path(temporary_name), read_only=True)
         return self._drive_report(
-            state, identity, baseline, last_history_drive=False
+            state,
+            identity,
+            baseline,
+            last_history_drive=last_history_drive,
+            detaching=detaching,
         ) | {"shared_stores": dict(baseline.publication_outcomes)}
 
     def _drive_report(
-        self, state, identity, baseline, *, last_history_drive
+        self,
+        state,
+        identity,
+        baseline,
+        *,
+        last_history_drive,
+        detaching=False,
     ) -> dict[str, object]:
         record = state.copies.get(identity)
         marker = state.drive_markers.get(identity)
@@ -1088,7 +1111,10 @@ class SyncEngine:
                 []
                 if marker is not None and marker.state == DRIVE_DECOMMISSIONED
                 else self._drive_decommission_blockers(
-                    state, identity, last_history_drive=last_history_drive
+                    state,
+                    identity,
+                    last_history_drive=last_history_drive,
+                    detaching=detaching,
                 )
             ),
         }

@@ -634,7 +634,7 @@ removed at any moment. Used on machines whose drive is a secondary copy.
 Release a drive's lease, usually after it has already been removed, and
 warn if it missed a synchronization that was due.
 .TP
-\fBdrive\-retire\fR [\fB\-\-confirm\fR \fISERIAL:FS_UUID\fR | \fB\-\-json\fR] [\fB\-\-keep\-device\fR] [\fB\-\-last\-history\-drive\fR] \fIDRIVE\fR
+\fBdrive\-retire\fR [\fB\-\-confirm\fR \fISERIAL:FS_UUID\fR | \fB\-\-json\fR] [\fB\-\-keep\-device\fR] [\fB\-\-last\-history\-drive\fR] [\fB\-\-drop\-bundle\fR \fINAME\fR]... [\fB\-\-keep\-bundle\fR \fINAME\fR]... \fIDRIVE\fR
 Decommission a key drive; the drive need not be present and its contents
 are not touched.
 .I DRIVE
@@ -659,6 +659,20 @@ version, and for the last key drive in the history unless
 .BR \-\-last\-history\-drive .
 The first marker moves shared history to schema 3: upgrade every machine
 sharing it first. Erasing the drive is a separate step.
+.IP
+On the computer that seals drives with
+.BR boundvault ,
+.I DRIVE
+can also be its name there. The drive is then sealed again without
+kp-sync's action, and may be plugged in and attached: it is detached
+first. For each bundle it carries you are asked on the terminal whether
+to take it off;
+.B \-\-drop\-bundle
+and
+.B \-\-keep\-bundle
+answer beforehand, and with nobody to ask it stays. If the drive is not
+plugged in or the seal fails, it is retired all the same; plug it in and
+run the command again to seal it.
 .TP
 \fBup\fR [\fB\-\-drive\-id\fR \fIID\fR] [\fB\-\-app\fR \fINAME\fR] [\fIMOUNTPOINT\fR]
 .B attach

@@ -222,6 +222,8 @@ def retire_text(preview: dict) -> str:
     for name, outcome in sorted((preview.get("shared_stores") or {}).items()):
         lines.append(f"Shared store {name}: {outcome}")
     lines += [str(line) for line in preview.get("device_lines") or ()]
+    sealed = preview.get("boundvault") or {}
+    lines += [str(line) for line in sealed.get("lines") or ()]
     if preview.get("first_drive_marker"):
         lines.append(
             "This is the first drive marker: the shared history moves to "
@@ -490,7 +492,9 @@ class RetireDialog(QDialog):
     Args:
         drive: The drive as drive-retire takes it (``SERIAL:FS_UUID``).
         preview: ``(drive, keep_device)`` -> the drive-retire preview.
-        retire: ``(drive, identity, keep_device)`` -> ``Outcome``.
+        retire: ``(drive, identity, keep_device, bundles)`` ->
+            ``Outcome``; ``bundles`` says of each boundvault bundle
+            whether to take it off the drive.
     """
 
     def __init__(self, drive: str, preview, retire, parent=None):
@@ -507,7 +511,8 @@ class RetireDialog(QDialog):
                 tr(
                     "Decommissioning records in the shared history that "
                     "this drive is no longer used: no machine syncs with it "
-                    "again, and udevmon stops reacting to it. The preview "
+                    "again, and udevmon stops reacting to it. A drive "
+                    "sealed by boundvault is sealed again. The preview "
                     "reads the shared history (the cloud too)."
                 )
             )
@@ -517,6 +522,9 @@ class RetireDialog(QDialog):
         )
         self.keep.toggled.connect(self.ask)
         layout.addWidget(self.keep)
+        self.bundles: dict[str, QCheckBox] = {}
+        self.bundle_rows = QVBoxLayout()
+        layout.addLayout(self.bundle_rows)
         self.view = _text()
         self.view.setAccessibleName(tr("Preview"))
         layout.addWidget(self.view)
@@ -552,9 +560,29 @@ class RetireDialog(QDialog):
             self.view.setPlainText(tr("No preview:") + "\n" + error)
             return
         self.view.setPlainText(retire_text(preview))
+        self.offer_bundles(preview)
         if not preview.get("blockers") and preview.get("identity"):
             self.identity = str(preview["identity"])
             self.apply.setEnabled(True)
+
+    def offer_bundles(self, preview) -> None:
+        """One choice for each bundle; an earlier answer stays."""
+        chosen = {n for n, box in self.bundles.items() if box.isChecked()}
+        for box in self.bundles.values():
+            self.bundle_rows.removeWidget(box)
+            box.deleteLater()
+        self.bundles = {}
+        for bundle in (preview.get("boundvault") or {}).get("bundles") or ():
+            name = str(bundle["name"])
+            box = QCheckBox(
+                tr(
+                    "Also take bundle {name} off the drive (readable on "
+                    "{hosts})"
+                ).format(name=name, hosts=", ".join(bundle.get("hosts") or ()))
+            )
+            box.setChecked(name in chosen)
+            self.bundle_rows.addWidget(box)
+            self.bundles[name] = box
 
     def confirm(self) -> bool:
         """Last question; No is the default."""
@@ -575,10 +603,18 @@ class RetireDialog(QDialog):
             return
         identity, keep = self.identity, self.keep.isChecked()
         self.applying = True
-        for widget in (self.apply, self.keep, self.close_button):
+        bundles = {n: box.isChecked() for n, box in self.bundles.items()}
+        for widget in (
+            self.apply,
+            self.keep,
+            self.close_button,
+            *self.bundles.values(),
+        ):
             widget.setEnabled(False)
         self.view.setPlainText(tr("Decommissioning..."))
-        self.apply_task.start(lambda: self._retire(self.drive, identity, keep))
+        self.apply_task.start(
+            lambda: self._retire(self.drive, identity, keep, bundles)
+        )
 
     def applied(self, outcome, error):
         self.applying = False
@@ -3527,8 +3563,8 @@ class Wizards:
             lambda drive, keep: commands.retire_preview(
                 config, drive, keep_device=keep
             ),
-            lambda drive, identity, keep: commands.retire(
-                config, drive, identity, keep_device=keep
+            lambda drive, identity, keep, bundles: commands.retire(
+                config, drive, identity, keep_device=keep, bundles=bundles
             ),
             parent,
         )

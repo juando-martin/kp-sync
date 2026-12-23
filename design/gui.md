@@ -530,7 +530,8 @@ command printed is shown.
   `drive-setup`; udevmon or boundvault then attaches the drive and the daemon synchronizes it.
 - **Retire** (Drives page, a selected drive): `drive-retire --json`
   (it reads the shared history, the cloud too, only when the dialog is
-  opened), optionally keeping the udevmon device set to ignore; with
+  opened), optionally keeping the udevmon device set to ignore, and
+  one unchecked box for each boundvault bundle to take off the drive; with
   blockers it cannot be applied. **Decommission** asks once more (No
   is the default) and runs `drive-retire --confirm IDENTITY` with the
   identity the preview showed, so another drive is never retired.

@@ -188,11 +188,23 @@ def retire_preview(
 
 
 def retire(
-    config, drive: str, identity: str, *, keep_device=False, runner=None
+    config,
+    drive: str,
+    identity: str,
+    *,
+    keep_device=False,
+    bundles: dict[str, bool] | None = None,
+    runner=None,
 ) -> Outcome:
     """``drive-retire --confirm IDENTITY``: the identity the preview
-    showed, so a different drive is never decommissioned."""
+    showed, so a different drive is never decommissioned.
+
+    ``bundles`` says of each boundvault bundle whether to take it off
+    the drive.
+    """
     arguments = ["drive-retire", "--confirm", identity]
+    for name, drop in (bundles or {}).items():
+        arguments += ["--drop-bundle" if drop else "--keep-bundle", name]
     if keep_device:
         arguments.append("--keep-device")
     return run(

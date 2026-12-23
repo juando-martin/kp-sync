@@ -158,11 +158,12 @@ class Boundvault:
                 + ((done.stderr or "").strip() or f"status {done.returncode}")
             )
 
-    def source_show(self, mountpoint: Path) -> dict:
-        """What drives are sealed from here; which one this is."""
-        return self.json(
-            "source", "show", "--json", "--drive", str(mountpoint)
-        )
+    def source_show(self, mountpoint: Path | None = None) -> dict:
+        """What drives are sealed from; which one is mounted there."""
+        words = ["source", "show", "--json"]
+        if mountpoint is not None:
+            words += ["--drive", str(mountpoint)]
+        return self.json(*words)
 
     def source_apply(self, steps: list[dict], *, dry_run: bool) -> dict:
         """List a drive, choose what it carries: all steps or none."""

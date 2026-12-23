@@ -21,8 +21,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from kp_sync import udevmon
-from kp_sync.drives import DriveError, drive_identity, identity_hint
+from kp_sync import drive_unsealing, udevmon
+from kp_sync.drives import (
+    Drive,
+    DriveError,
+    drive_identity,
+    identity_hint,
+    list_drives,
+)
 
 _IDENTITY = re.compile(r"[^:/\\\x00]+:[A-Za-z0-9-]+\Z")
 
@@ -46,9 +52,12 @@ def resolve(
     config,
     drive: str,
     *,
+    listed: dict[str, str] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> Resolved:
     """Resolve a udevmon name, an alias or ``SERIAL:FS_UUID``.
+
+    ``listed`` adds boundvault's names with their identities.
 
     A udevmon name resolves only when its match has both
     ``drive_serial`` and ``fs_uuid``. Ambiguity is refused. Devices
@@ -91,6 +100,8 @@ def resolve(
                 "drive_serial and fs_uuid; give the drive as SERIAL:FS_UUID"
             )
         candidates.add(identity)
+    if listed and drive in listed:
+        candidates.add(listed[drive])
     aliases = [
         identity
         for identity, alias in config.drives.get("aliases", {}).items()
@@ -105,7 +116,8 @@ def resolve(
     candidates.update(aliases)
     if not candidates:
         raise DriveRetireError(
-            f"{drive!r} is not a udevmon device, a drives.aliases name or a "
+            f"{drive!r} is not a udevmon device, a drive that boundvault "
+            "seals here, a drives.aliases name or a "
             f"SERIAL:FS_UUID identity{identity_hint(drive)}"
         )
     if len(candidates) > 1:
@@ -199,6 +211,86 @@ def _record_lines(report: dict) -> list[str]:
     return lines
 
 
+def _look(config, engine, drive: str, runner):
+    """The drive as udevmon, the profile and boundvault know it."""
+    known = drive_unsealing.listing(config, runner)
+    resolved = resolve(
+        config, drive, listed=known.named() if known else None, runner=runner
+    )
+    unsealing = drive_unsealing.plan(
+        known,
+        resolved.identity,
+        lambda: drive_unsealing.mountpoint_of(
+            resolved.identity, engine.run_directory, runner
+        ),
+    )
+    return resolved, unsealing
+
+
+def _history_preview(engine, identity, unsealing, last_history_drive=False):
+    options = {}
+    if last_history_drive:
+        options["last_history_drive"] = True
+    if unsealing is not None and unsealing.detaches:
+        options["detaching"] = True
+    return engine.drive_decommission_preview(identity, **options)
+
+
+def _attached(engine, identity: str):
+    """The record of the attached drive, or ``None``."""
+    return next(
+        (
+            drive
+            for drive in list_drives(engine.run_directory, include_stale=True)
+            if drive.identity == identity
+        ),
+        None,
+    )
+
+
+def _detach_first(engine, identity, unsealing, last_history_drive, daemon):
+    """Detach a drive that boundvault needs plugged in to seal it.
+
+    Every other reason against retiring it is looked at before.
+
+    Returns:
+        The drive's record if it was detached, else ``None``.
+    """
+    if unsealing is None or not unsealing.detaches or daemon is None:
+        return None
+    drive = _attached(engine, identity)
+    if drive is None:
+        return None
+    report = _history_preview(engine, identity, unsealing, last_history_drive)
+    if report["blockers"]:
+        raise DriveRetireError(
+            f"cannot decommission {identity}: " + "; ".join(report["blockers"])
+        )
+    try:
+        daemon("detach", drive)
+    except (OSError, RuntimeError, ValueError) as exc:
+        # The synchronization after it may fail; the detach counts.
+        if _attached(engine, identity) is not None:
+            raise DriveRetireError(
+                f"cannot detach {identity}: {exc}; nothing was changed"
+            ) from exc
+    return drive
+
+
+def _attach_again(daemon, drive, out) -> None:
+    """Undo the detach of a drive that was not retired after all."""
+    try:
+        daemon("attach", drive)
+    except (OSError, RuntimeError, ValueError) as exc:
+        out(
+            f"The drive is not retired, but it is detached ({exc}): it "
+            "misses every change until it is plugged in again or you run "
+            f"kp-sync attach {shlex.quote(str(drive.mountpoint))}."
+        )
+    else:
+        out("The drive is not retired; it is attached again.")
+
+
 def retire_preview(
     config,
     engine,
@@ -214,11 +306,13 @@ def retire_preview(
     ``shared_stores`` (name to outcome), ``first_drive_marker``,
     ``blockers`` (reasons it cannot be applied), ``device`` (``name``
     or ``None``, ``udevmon_installed``, ``in_drop_in``, ``change``: the
-    udevmon arguments it would run, or ``None``) and ``device_lines``
-    (the explanation shown as text).
+    udevmon arguments it would run, or ``None``), ``device_lines``
+    (the explanation shown as text) and ``boundvault`` (``name``,
+    ``plugged_in``, ``bundles`` and ``lines``, or ``None`` where it is
+    not installed).
     """
-    resolved = resolve(config, drive, runner=runner)
-    report = engine.drive_decommission_preview(resolved.identity)
+    resolved, unsealing = _look(config, engine, drive, runner)
+    report = _history_preview(engine, resolved.identity, unsealing)
     info = resolved.device_info or {}
     return {
         "identity": resolved.identity,
@@ -234,17 +328,19 @@ def retire_preview(
             "change": _device_command(resolved, keep_device),
         },
         "device_lines": _device_lines(resolved, keep_device),
+        "boundvault": unsealing.as_dict() if unsealing else None,
     }
 
 
-def erase_reminder(config) -> str:
+def erase_reminder(config, *, sealed: bool = False) -> str:
     """How to erase the drive, with this profile's paths on it."""
     database = Path(config.drives["directory"]) / config.db_name
     history = Path(config.baseline["dir"])
     return (
         f"To erase the drive, plug it in and remove {database.as_posix()}, "
-        f"the {history.as_posix()}/ history folder and any "
-        "config/rclone/rclone.conf (on flash memory, deleting or "
+        f"the {history.as_posix()}/ history folder"
+        + (", the boundvault/ folder" if sealed else "")
+        + " and any config/rclone/rclone.conf (on flash memory, deleting or "
         "overwriting is no secure erase). For a credentials drive, also "
         "revoke its rclone token."
     )
@@ -258,20 +354,31 @@ def retire(
     confirm: str | None = None,
     keep_device: bool = False,
     last_history_drive: bool = False,
+    drop_bundles: tuple[str, ...] = (),
+    keep_bundles: tuple[str, ...] = (),
+    ask: Callable[[dict], bool] | None = None,
+    daemon: Callable[[str, Drive], object] | None = None,
     runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     out: Callable[[str], None] = print,
 ) -> int:
     """Preview (no ``confirm``) or apply a drive decommissioning.
 
+    The history marker comes first: it alone retires the drive and
+    waits for nothing. ``ask`` says for each bundle that no option names
+    whether to take it off the drive (``None``: nobody can be asked),
+    and ``daemon`` has the daemon ``"detach"`` a drive that stays
+    plugged in to be sealed again, or ``"attach"`` it after all if it
+    cannot be retired.
+
     Returns 0 on success, 3 when shared publication is incomplete and
     1 when blocked.
     """
-    resolved = resolve(config, drive, runner=runner)
+    resolved, unsealing = _look(config, engine, drive, runner)
     identity = resolved.identity
     tool = udevmon.Udevmon(runner)
     command = _device_command(resolved, keep_device)
     if confirm is None:
-        report = engine.drive_decommission_preview(identity)
+        report = _history_preview(engine, identity, unsealing)
         for line in _record_lines(report):
             out(line)
         for name, outcome in report["shared_stores"].items():
@@ -287,6 +394,8 @@ def retire(
                 out(tool.dry_run(*command))
             except udevmon.UdevmonError as exc:
                 out(f"udevmon cannot preview the change: {exc}.")
+        for line in unsealing.lines if unsealing else ():
+            out(line)
         if report["first_drive_marker"]:
             out(
                 "This is the first drive marker: the shared history moves "
@@ -304,16 +413,29 @@ def retire(
             )
             + (" --keep-device" if keep_device else "")
             + (" --last-history-drive" if last_history_drive else "")
+            + "".join(f" --drop-bundle {name}" for name in drop_bundles)
+            + "".join(f" --keep-bundle {name}" for name in keep_bundles)
         )
         return 0
     if confirm != identity:
         raise DriveRetireError(
             f"--confirm must be exactly {identity} (got {confirm!r})"
         )
-    name = resolved.device or (config.drives.get("aliases", {}).get(identity))
-    result = engine.decommission_drive(
-        identity, name=name, last_history_drive=last_history_drive
+    drop = drive_unsealing.choose(
+        unsealing, tuple(drop_bundles), tuple(keep_bundles), ask
     )
+    detached = _detach_first(
+        engine, identity, unsealing, last_history_drive, daemon
+    )
+    name = resolved.device or (config.drives.get("aliases", {}).get(identity))
+    try:
+        result = engine.decommission_drive(
+            identity, name=name, last_history_drive=last_history_drive
+        )
+    except BaseException:
+        if detached is not None:
+            _attach_again(daemon, detached, out)
+        raise
     for line in _record_lines(result):
         out(line)
     out(
@@ -338,24 +460,31 @@ def retire(
         )
     for line in _device_lines(resolved, keep_device):
         out(line)
+    problems = []
     if command is not None:
         try:
             completed = tool.run(*command)
         except udevmon.UdevmonError as exc:
-            raise DriveRetireError(
-                f"{exc}; the history marker is already committed"
-            ) from exc
-        if completed.returncode != 0:
-            detail = (completed.stderr or completed.stdout or "").strip()
-            raise DriveRetireError(
-                f"udevmon {' '.join(command[:2])} failed (status "
-                f"{completed.returncode})"
-                + (f": {detail}" if detail else "")
-                + "; the history marker is already committed"
-            )
+            problems.append(str(exc))
+        else:
+            if completed.returncode != 0:
+                detail = (completed.stderr or completed.stdout or "").strip()
+                problems.append(
+                    f"udevmon {' '.join(command[:2])} failed (status "
+                    f"{completed.returncode})"
+                    + (f": {detail}" if detail else "")
+                )
+    if unsealing is not None:
+        problem = drive_unsealing.apply(unsealing, drop, out)
+        if problem:
+            problems.append(problem)
+    if problems:
+        raise DriveRetireError(
+            "; ".join(problems) + "; the history marker is already committed"
+        )
     out(
         "Other machines leave the drive untouched from their next sync; "
         "run this command there too to remove their udevmon device."
     )
-    out(erase_reminder(config))
+    out(erase_reminder(config, sealed=unsealing is not None))
     return 3 if incomplete else 0

@@ -131,6 +131,22 @@ class CommandsTest(Base):
                 self.config, "S:1", runner=self.runner(2, stderr="usage")
             )
 
+    def test_retire_answers_for_every_bundle(self):
+        run = self.runner(0)
+        commands.retire(
+            self.config,
+            "k",
+            "S:1",
+            bundles={"a": True, "b": False},
+            runner=run,
+        )
+        words = self.calls[0][0]
+        self.assertEqual(
+            words[words.index("--confirm") :],
+            ["--confirm", "S:1", "--drop-bundle", "a", "--keep-bundle", "b"]
+            + ["--", "k"],
+        )
+
     def test_retire_confirms_the_previewed_identity(self):
         run = self.runner(0, stdout="decommissioned\n")
         outcome = commands.retire(
@@ -2824,8 +2840,8 @@ class RetireDialogTest(QtCase):
             self.asked.append((drive, keep))
             return preview if preview is not None else RETIRE
 
-        def retire(drive, identity, keep):
-            self.retired.append((drive, identity, keep))
+        def retire(drive, identity, keep, bundles):
+            self.retired.append((drive, identity, keep, bundles))
             self.release.wait(5)
             return outcome or Outcome(0, "decommissioned")
 
@@ -2855,7 +2871,7 @@ class RetireDialogTest(QtCase):
             dialog.apply.click()
         self.wait_for(lambda: self.retired)
         self.assertEqual(
-            self.retired, [("key-daily", "SERIAL1:0000-0001", False)]
+            self.retired, [("key-daily", "SERIAL1:0000-0001", False, {})]
         )
         dialog.reject()
         self.assertTrue(dialog.isVisible())
@@ -2876,6 +2892,28 @@ class RetireDialogTest(QtCase):
             dialog.apply.click()
         self.wait_for(lambda: self.retired)
         self.assertEqual(self.retired[0][2], True)
+
+    def test_each_bundle_is_a_choice_that_defaults_to_keeping_it(self):
+        sealed = {
+            "lines": ["boundvault: seal the drive"],
+            "bundles": [
+                {"name": "cloud", "hosts": ["alpha"]},
+                {"name": "other", "hosts": ["beta"]},
+            ],
+        }
+        dialog = self.dialog(dict(RETIRE, boundvault=sealed))
+        self.assertIn("seal the drive", dialog.view.toPlainText())
+        self.assertIn("alpha", dialog.bundles["cloud"].text())
+        dialog.bundles["cloud"].setChecked(True)
+        dialog.keep.setChecked(True)  # asks again; the choice stays
+        self.wait_for(lambda: len(self.asked) == 2 and not dialog.task.running)
+        self.settle(None, 0.05)
+        with patch.object(dialog, "confirm", return_value=True):
+            dialog.apply.click()
+        self.wait_for(lambda: self.retired)
+        self.assertEqual(
+            self.retired[0][2:], (True, {"cloud": True, "other": False})
+        )
 
     def test_no_preview_no_apply(self):
         from kp_sync.gui.wizards import RetireDialog

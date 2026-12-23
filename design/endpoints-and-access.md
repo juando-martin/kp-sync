@@ -176,6 +176,28 @@
     - *Elsewhere* a drive sealed with the action is registered, enrolled
       and served as it is; any other is refused, naming what to run on
       the computer that seals.
+    - *Retiring.* The history marker alone retires a drive, so
+      `drive-retire` never lets it wait for boundvault or fail because
+      of it. But the drive carries its bundles and names the action
+      until it is sealed again, which needs the drive and the computer
+      that seals. There, whichever way the profile uses:
+      1. Ask everything first: for each bundle whether to take it off
+         (`--drop-bundle`, `--keep-bundle`; with nobody to ask it stays,
+         and the message says so).
+      2. Drive plugged in and attached: look at every other blocker,
+         then have the daemon detach it. If it cannot be retired after
+         that, attach it again, or say how: a plugged drive must not
+         miss changes silently.
+      3. Write the marker (the cloud credentials are still published),
+         and change udevmon's device as before.
+      4. Take the action and the chosen bundles out of boundvault's
+         source folder; the drive stays listed, or it could not be
+         sealed. Plugged in: seal it and have a running service look
+         again, which withdraws what the drive lost.
+      A drive that is not there leaves status 0 and a message naming
+      what is left to do; a failed seal, status 1. Running the command
+      again on the retired drive finishes it. A computer that does not
+      seal only writes the marker and says where to do the rest.
     - *A drive already served.* boundvault does not run an action again
       when nothing changed, and otherwise gives the reason `resealed`,
       which never starts a daemon. `drive-setup` then runs the arrival
