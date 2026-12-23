@@ -527,7 +527,13 @@ clean when systemd reports a normal exit or SIGTERM, or, once nothing
 references the stopped unit (its triggers already stopped, as in
 `disable --now` and `uninstall`), no exit record with `Result=success`
 and an inactive unit: an unclean stop leaves the unit failed, and systemd
-keeps failed units with their record.
+keeps failed units with their record. A trigger or client can start the
+unit again before kp-sync looks; systemd's properties then describe the
+new run (another `InvocationID`), so the result of the stopped one is read
+from the journal. If the journal has none, that is reported and is no
+failure. `restart` goes on; `stop` (also in `disable --now`, `uninstall`,
+`upgrade` and `post-install`) stops the unit again, at most three times,
+and fails if it is still started each time.
 
 `service install daemon [--desktop]` writes or refreshes selected-profile
 units and required shared templates, then reloads systemd without enabling

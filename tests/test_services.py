@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
+import json
 import os
 import socket
 import subprocess
@@ -735,12 +736,12 @@ class ServicesTest(unittest.TestCase):
                 manage_daemon_service(config, "stop", runner=runner), 0
             )
         self.assertEqual(
-            calls[1],
+            calls[2],
             ["systemctl", "--user", "stop", "kp-sync.service"],
         )
-        self.assertIn("ExecMainStatus", " ".join(calls[2]))
-        self.assertNotIn("disable", " ".join(calls[1]))
-        self.assertEqual(timeouts[1], 195)
+        self.assertIn("ExecMainStatus", " ".join(calls[3]))
+        self.assertNotIn("disable", " ".join(calls[2]))
+        self.assertEqual(timeouts[2], 195)
         self.assertIn("activation settings unchanged", log.call_args.args[0])
 
     def test_daemon_stop_propagates_forced_shutdown(self):
@@ -818,6 +819,108 @@ class ServicesTest(unittest.TestCase):
                     config, "stop", runner=runner_with(shown)
                 )
 
+    def started_again(self, action, *, times=1, journal=("stopped",)):
+        """Manage a daemon that something starts again as it stops.
+
+        Args:
+            action: The service action.
+            times: How often it is started again.
+            journal: What each look at the journal finds.
+        """
+        ids = {
+            "stopped": {"MESSAGE_ID": "9d1aaa27d60140bd96365438aad20286"},
+            "failed": {
+                "MESSAGE_ID": "d9b373ed55a64feb8242e02dbe79a49c",
+                "UNIT_RESULT": "timeout",
+            },
+        }
+        looks = list(journal)
+        run, calls = 1, []
+
+        def runner(argv, **kwargs):
+            nonlocal run
+            calls.append(argv)
+            text = ""
+            if argv[0] == "journalctl":
+                look = looks.pop(0) if len(looks) > 1 else looks[0]
+                if look == "missing":
+                    raise FileNotFoundError(argv[0])
+                self.assertIn(f"USER_INVOCATION_ID=run{run - 1}", argv)
+                text = "".join(
+                    json.dumps(ids[name]) + "\n" for name in look.split()
+                )
+            elif argv[2] == "is-active":
+                text = "active\n"
+            elif argv[2] == "stop" and run <= times:
+                run += 1
+                active = True
+            elif argv[2] == "stop":
+                active = False
+            if argv[2] == "stop":
+                state["active"] = active
+            if argv[2] == "show":
+                code = 0 if state["active"] else 1
+                text = (
+                    f"Result=success\nExecMainCode={code}\n"
+                    f"ExecMainStatus=0\nInvocationID=run{run}\nActiveState="
+                    + ("active\n" if state["active"] else "inactive\n")
+                )
+            return subprocess.CompletedProcess(argv, 0, text, "")
+
+        state = {"active": True}
+        with (
+            patch("kp_sync.services.info"),
+            patch("kp_sync.services.time.sleep"),
+            patch("kp_sync.services.error") as told,
+        ):
+            try:
+                result = manage_daemon_service(
+                    self.default_daemon_config(),
+                    action,
+                    runner=runner,
+                    readiness=lambda *_, **__: True,
+                )
+            except ServiceError as exc:
+                result = str(exc)
+        verbs = [a[2] for a in calls if a[0] == "systemctl"]
+        return result, verbs, told.call_args_list
+
+    def test_restart_accepts_a_daemon_already_started_again(self):
+        # Also when the journal is a little behind.
+        for journal in (("stopped",), ("", "", "stopped")):
+            with self.subTest(journal=journal):
+                result, verbs, told = self.started_again(
+                    "restart", journal=journal
+                )
+                self.assertEqual((result, told), (0, []))
+                self.assertEqual(verbs.count("stop"), 1)
+                self.assertEqual(verbs[-1], "start")
+
+    def test_an_unclean_stop_is_found_after_a_new_start(self):
+        for action in ("restart", "stop"):
+            with self.subTest(action=action):
+                result, verbs, _ = self.started_again(
+                    action, journal=("failed stopped",)
+                )
+                self.assertIn("shutdown was not clean (timeout)", result)
+                self.assertNotIn("start", verbs)
+
+    def test_a_silent_journal_is_told_and_no_failure(self):
+        for journal in (("",), ("missing",)):
+            with self.subTest(journal=journal):
+                result, _, told = self.started_again(
+                    "restart", journal=journal
+                )
+                self.assertEqual(result, 0)
+                self.assertIn("does not tell whether", str(told))
+
+    def test_stop_stops_a_daemon_started_again(self):
+        result, verbs, _ = self.started_again("stop", times=2)
+        self.assertEqual((result, verbs.count("stop")), (0, 3))
+        result, verbs, _ = self.started_again("stop", times=9)
+        self.assertIn("something started it again", result)
+        self.assertEqual(verbs.count("stop"), 3)
+
     def test_daemon_restart_stops_then_starts_and_checks_readiness(self):
         calls = []
         ready = Mock(return_value=True)
@@ -846,7 +949,7 @@ class ServicesTest(unittest.TestCase):
             0,
         )
         self.assertEqual(
-            calls[1:3],
+            calls[2:4],
             [
                 ["systemctl", "--user", "stop", "kp-sync.service"],
                 [
@@ -857,13 +960,14 @@ class ServicesTest(unittest.TestCase):
                     "--property=ExecMainCode",
                     "--property=ExecMainStatus",
                     "--property=ActiveState",
+                    "--property=InvocationID",
                     "--no-pager",
                     "kp-sync.service",
                 ],
             ],
         )
         self.assertEqual(
-            calls[3],
+            calls[4],
             ["systemctl", "--user", "start", "kp-sync.service"],
         )
         ready.assert_called_once_with(config, timeout=10)

@@ -45,6 +45,10 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- `service restart daemon` could report "could not verify shutdown result"
+  though it had worked, when something started the daemon again at once.
+  `service stop daemon`, `upgrade` and `post-install` could fail the same
+  way; they now stop such a daemon again.
 - A crash of kp-sync, its window or one of its dialogs could leave a crash
   report with passwords on the disk, where the system keeps such reports.
   It no longer leaves any; `KP_SYNC_CORE_DUMPS=1` allows them for debugging.

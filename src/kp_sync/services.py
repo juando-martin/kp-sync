@@ -3,6 +3,7 @@
 """Manage named SSH-session and relay transient units."""
 
 import hashlib
+import json
 import os
 import re
 import signal
@@ -20,6 +21,11 @@ _DAEMON_READINESS_TIMEOUT = 10
 _DAEMON_SOCKET_TIMEOUT = 2
 _DAEMON_SYSTEMCTL_TIMEOUT = 15
 _DAEMON_STOP_TIMEOUT = 180 + 15
+_DAEMON_STOP_ATTEMPTS = 3
+_JOURNAL_ATTEMPTS = 10
+# systemd's message IDs (sd-messages.h), the same in every version.
+_UNIT_STOPPED = "9d1aaa27d60140bd96365438aad20286"
+_UNIT_FAILED = "d9b373ed55a64feb8242e02dbe79a49c"
 
 
 class ServiceError(RuntimeError):
@@ -277,8 +283,92 @@ def _wait_for_daemon_socket(config, *, timeout: float) -> bool:
         time.sleep(min(0.05, remaining))
 
 
-def _check_daemon_shutdown(unit: str, *, runner=subprocess.run) -> None:
-    """Reject systemd stops that required abnormal termination."""
+def _properties(text: str) -> dict[str, str]:
+    """The ``KEY=VALUE`` lines of ``systemctl show``."""
+    pairs = (line.partition("=") for line in text.splitlines())
+    return {key: value for key, separator, value in pairs if separator}
+
+
+def _stop_daemon(unit: str, *, runner=subprocess.run) -> bool:
+    """Stop the daemon and check that it ended cleanly.
+
+    Returns:
+        Whether something has started the unit again already.
+    """
+    # Names this run of the unit, also after the next one has begun.
+    shown = _daemon_systemctl(
+        ["show", "--property=InvocationID", "--no-pager", unit],
+        runner=runner,
+    )
+    stopped = _properties(shown.stdout).get("InvocationID", "")
+    result = _daemon_systemctl(
+        ["stop", unit], runner=runner, timeout=_DAEMON_STOP_TIMEOUT
+    )
+    if result.returncode != 0:
+        raise ServiceError(result.stderr.strip() or f"could not stop {unit}")
+    return _check_daemon_shutdown(unit, stopped, runner=runner)
+
+
+def _check_journal(unit: str, invocation: str, *, runner) -> None:
+    """Reject an unclean end of an earlier run of the unit.
+
+    systemd's properties tell only about the latest run. The journal
+    has a record of each: a failure, if any, then that it stopped.
+    """
+    command = ["journalctl", "--user", "--quiet", "--no-pager"]
+    command += ["--output=json", "--output-fields=MESSAGE_ID,UNIT_RESULT"]
+    command += [f"USER_INVOCATION_ID={invocation}"]
+    command += [f"MESSAGE_ID={_UNIT_FAILED}", f"MESSAGE_ID={_UNIT_STOPPED}"]
+    for attempt in range(_JOURNAL_ATTEMPTS if invocation else 0):
+        if attempt:
+            time.sleep(0.2)  # the journal may be a little behind
+        try:
+            result = logged(runner)(
+                command,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_DAEMON_SYSTEMCTL_TIMEOUT,
+            )
+            records = [json.loads(line) for line in result.stdout.splitlines()]
+            found = {
+                record["MESSAGE_ID"]: record.get("UNIT_RESULT")
+                for record in records
+            }
+        except (
+            OSError,
+            subprocess.SubprocessError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ):
+            break
+        if _UNIT_FAILED in found:
+            raise ServiceError(
+                f"daemon shutdown was not clean ({found[_UNIT_FAILED]}) "
+                f"for {unit}"
+            )
+        if _UNIT_STOPPED in found:
+            return
+    error(
+        f"{unit} stopped, but was started again at once, and the journal "
+        "does not tell whether it had ended cleanly"
+    )
+
+
+def _check_daemon_shutdown(
+    unit: str, stopped: str, *, runner=subprocess.run
+) -> bool:
+    """Reject systemd stops that required abnormal termination.
+
+    Args:
+        unit: The daemon's service.
+        stopped: Invocation ID of the run that was stopped, or empty.
+
+    Returns:
+        Whether something has started the unit again already.
+    """
     result = _daemon_systemctl(
         [
             "show",
@@ -286,6 +376,7 @@ def _check_daemon_shutdown(unit: str, *, runner=subprocess.run) -> None:
             "--property=ExecMainCode",
             "--property=ExecMainStatus",
             "--property=ActiveState",
+            "--property=InvocationID",
             "--no-pager",
             unit,
         ],
@@ -295,14 +386,16 @@ def _check_daemon_shutdown(unit: str, *, runner=subprocess.run) -> None:
         raise ServiceError(
             result.stderr.strip() or f"could not inspect shutdown of {unit}"
         )
-    values = {}
-    for line in result.stdout.splitlines():
-        key, separator, value = line.partition("=")
-        if separator:
-            values[key] = value
+    values = _properties(result.stdout)
     required = {"Result", "ExecMainCode", "ExecMainStatus"}
     if not required.issubset(values):
         raise ServiceError(f"could not verify shutdown result for {unit}")
+    latest = values.get("InvocationID", "")
+    if stopped and latest and latest != stopped:
+        # A trigger or a client was faster: these values are not about
+        # the run that was stopped.
+        _check_journal(unit, stopped, runner=runner)
+        return values.get("ActiveState") in _ACTIVE_STATES
     failure = values.get("Result", "")
     code = values.get("ExecMainCode", "")
     code = {
@@ -326,7 +419,7 @@ def _check_daemon_shutdown(unit: str, *, runner=subprocess.run) -> None:
         # to the stopped unit, so systemd unloads it at once. An unclean
         # stop leaves the unit failed, and failed units keep their
         # record, so this combination means a clean stop.
-        return
+        return False
     if not failure or code not in {"exited", "killed", "dumped"}:
         raise ServiceError(f"could not verify shutdown result for {unit}")
     if failure and failure != "success":
@@ -341,6 +434,7 @@ def _check_daemon_shutdown(unit: str, *, runner=subprocess.run) -> None:
         raise ServiceError(
             f"daemon was terminated by signal {status} while stopping {unit}"
         )
+    return False
 
 
 def manage_daemon_service(
@@ -431,14 +525,14 @@ def manage_daemon_service(
         if state not in _ACTIVE_STATES:
             info(f"{unit} is not running; activation settings unchanged")
             return 0
-        result = _daemon_systemctl(
-            ["stop", unit], runner=runner, timeout=_DAEMON_STOP_TIMEOUT
-        )
-        if result.returncode != 0:
+        for _ in range(_DAEMON_STOP_ATTEMPTS):
+            if not _stop_daemon(unit, runner=runner):
+                break
+        else:
             raise ServiceError(
-                result.stderr.strip() or f"could not stop {unit}"
+                f"{unit} is running: each time it stopped, something "
+                "started it again"
             )
-        _check_daemon_shutdown(unit, runner=runner)
         info(
             f"stopped {unit}; activation settings unchanged; enabled "
             "triggers can start it again"
@@ -447,14 +541,8 @@ def manage_daemon_service(
 
     if action == "restart":
         if state in _ACTIVE_STATES:
-            result = _daemon_systemctl(
-                ["stop", unit], runner=runner, timeout=_DAEMON_STOP_TIMEOUT
-            )
-            if result.returncode != 0:
-                raise ServiceError(
-                    result.stderr.strip() or f"could not stop {unit}"
-                )
-            _check_daemon_shutdown(unit, runner=runner)
+            # Started again already is what comes next anyway.
+            _stop_daemon(unit, runner=runner)
         result = _daemon_systemctl(["start", unit], runner=runner)
         if result.returncode != 0:
             raise ServiceError(
