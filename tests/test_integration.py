@@ -407,8 +407,8 @@ class IntegrationTest(unittest.TestCase):
 
         def runner(argv, **kwargs):
             calls.append(argv)
-            if argv[0] == "udevmon":
-                raise FileNotFoundError("udevmon")
+            if argv[0] in {"udevmon", "boundvault"}:
+                raise FileNotFoundError(argv[0])
             if argv[0] == "systemctl":
                 return subprocess.CompletedProcess(argv, 0, "enabled\n", "")
             return subprocess.CompletedProcess(argv, 0, "", "")

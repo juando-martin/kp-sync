@@ -202,6 +202,23 @@
       when nothing changed, and otherwise gives the reason `resealed`,
       which never starts a daemon. `drive-setup` then runs the arrival
       command itself, as for `mounted`.
+    - *`doctor`* says nothing without boundvault, and warns where it is
+      installed but does not run the profile's drives. It only reads,
+      so no passphrase is asked for and no service started. For a profile registered with
+      it: the features are there; the action is what this kp-sync
+      registers and runs this program (by real path); no enabled udevmon
+      action of the profile remains beside it; udevmon calls boundvault
+      and systemd knows `boundvault.target`. An `rclone_config` outside
+      boundvault's runtime folder is a warning, as another provider may
+      publish it. On a computer that seals, whichever way it uses, the
+      drives to be sealed again are a warning; one boundvault is not
+      sure about is said to be unknown, never up to date. A
+      drive that the cached history has retired but that still names the
+      action is told apart: `drive-retire` finishes it.
+    - *Upgrades.* `post-install` registers this profile's action again
+      if this release's differs, keeping the time limit. It never
+      registers a new one, touches another profile's, or fails because
+      of boundvault.
     - The signing passphrase goes to the SSH agent or its window, never
       through kp-sync; `seal` may wait ten minutes for it.
     - boundvault gives the serial as the drive reports it; kp-sync

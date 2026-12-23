@@ -549,6 +549,219 @@ def udevmon_checks(
     return checks, actions
 
 
+def boundvault_checks(
+    config: Config,
+    udevmon_actions: list[dict] | None,
+    runner: Callable = subprocess.run,
+    *,
+    retired: frozenset[str] = frozenset(),
+    runtime_dir: str | None = None,
+    executable: str | None = None,
+) -> list[Check]:
+    """Check how this profile's key drives go through boundvault.
+
+    A computer where they do not only hears about drives to be sealed
+    again, if it seals them. Only reads: it starts no service and asks
+    for no passphrase. ``retired`` are the retired drives' identities.
+    ``udevmon_actions`` are udevmon's (``None``
+    when they cannot be listed).
+    """
+    from kp_sync import boundvault
+    from kp_sync.drive_setup import selects_profile
+
+    tool = boundvault.Boundvault(runner)
+    try:
+        action = boundvault.own_action(tool.actions())
+    except boundvault.NotInstalled:
+        return []
+    except boundvault.BoundvaultError as exc:
+        return [Check("boundvault", False, str(exc))]
+    run = action and (action.get("arrived") or action.get("withdrawing"))
+    if action is None or not selects_profile(run, config):
+        checks = [
+            Check(
+                "boundvault",
+                True,
+                "WARNING: boundvault is installed, but does not run this "
+                "profile's key drives here (kp-sync drive-setup registers "
+                "it once udevmon's actions are removed)",
+            )
+        ]
+        return checks + _sealing_checks(tool, retired, required=False)
+    try:
+        tool.require(*boundvault.SETUP_FEATURES)
+        serves = tool.json("status", "--json").get("target")
+    except boundvault.BoundvaultError as exc:
+        return [Check("boundvault", False, str(exc))]
+    problems = []
+    if action.get("problem"):
+        problems.append(str(action["problem"]))
+    program = executable or installed_executable()
+    if os.path.isabs(program):
+        if os.path.realpath(run[0]) != os.path.realpath(program):
+            problems.append(
+                f"it runs {run[0]}, not this kp-sync ({program}); run "
+                "kp-sync drive-setup or post-install again"
+            )
+        elif boundvault.update(
+            action, boundvault.registration(run[0], _profile_words(config))
+        ):
+            problems.append(
+                "it is not what this kp-sync registers; run kp-sync "
+                "drive-setup or post-install again"
+            )
+    both = [
+        str(entry.get("name"))
+        for entry in udevmon_actions or ()
+        if entry.get("enabled", True)
+        and selects_profile(entry.get("run"), config)
+    ]
+    checks = [
+        Check(
+            "boundvault",
+            not problems,
+            (
+                f"boundvault's action {boundvault.ACTION}: "
+                + "; ".join(problems)
+                if problems
+                else "boundvault runs this profile's key drives"
+            ),
+        ),
+        Check(
+            "boundvault:one-way",
+            not both,
+            (
+                f"udevmon's action(s) {', '.join(both)} run this profile's "
+                "key drives too, so each event comes twice; remove them "
+                "(udevmon actions remove NAME)"
+                if both
+                else "no udevmon action runs them too"
+            ),
+        ),
+    ]
+    called = any(
+        isinstance(entry.get("run"), list)
+        and entry["run"]
+        and entry.get("enabled", True)
+        and Path(str(entry["run"][0])).name == "boundvault"
+        for entry in udevmon_actions or ()
+    )
+    checks.append(
+        Check(
+            "boundvault:udevmon",
+            called and serves is True,
+            (
+                "udevmon does not call boundvault, so key drives do "
+                "nothing; run boundvault udevmon install"
+                if not called
+                else (
+                    "udevmon calls boundvault when a drive is plugged in"
+                    if serves is True
+                    else "systemd does not know boundvault.target, so the "
+                    "cloud credentials may go too early at shutdown; run "
+                    "boundvault udevmon install"
+                )
+            ),
+        )
+    )
+    runtime = runtime_dir or os.environ.get("XDG_RUNTIME_DIR")
+    if runtime:
+        folder = Path(runtime) / "boundvault"
+        checks += [
+            Check(
+                f"boundvault:{endpoint.name}",
+                True,
+                f"WARNING: rclone_config of {endpoint.name} is "
+                f"{endpoint.rclone_config}, which boundvault does not "
+                f"publish; its files are in {folder}",
+            )
+            for endpoint in config.endpoints
+            if endpoint.type == "rclone"
+            and endpoint.enabled
+            and endpoint.rclone_config is not None
+            and not endpoint.rclone_config.is_relative_to(folder)
+        ]
+    return checks + _sealing_checks(tool, retired, required=True)
+
+
+def _profile_words(config: Config) -> list[str]:
+    from kp_sync.drive_setup import _profile_args
+
+    return _profile_args(config)
+
+
+def _retired_drives(run_directory: Path) -> frozenset[str]:
+    """Retired drives (``SERIAL:FS_UUID``) in the cached history."""
+    from kp_sync.state import HistoryState
+
+    try:
+        state = HistoryState.load(run_directory / "state.json")
+    except (OSError, ValueError):
+        return frozenset()
+    return frozenset(
+        identity.removeprefix("drive:") for identity in state.decommissioned()
+    )
+
+
+def _sealing_checks(
+    tool, retired: frozenset[str], *, required: bool
+) -> list[Check]:
+    """Which drives must be sealed again, on a computer that seals."""
+    from kp_sync.boundvault import ACTION, BoundvaultError
+    from kp_sync.drives import DriveError, drive_identity
+
+    name = "boundvault:sealing"
+    try:
+        if not required and "source-show" not in tool.features():
+            return []
+        shown = tool.source_show()
+    except BoundvaultError as exc:
+        return [Check(name, not required, f"WARNING: {exc}")]
+    if not shown.get("can_seal"):
+        return []
+    needed, unknown, unfinished = [], [], []
+    for drive in shown.get("drives") or ():
+        reasons = "; ".join(drive.get("reasons") or ())
+        try:
+            identity = drive_identity(drive["serial"], drive["fs_uuid"])
+        except (DriveError, KeyError):
+            identity = None
+        if identity in retired and any(
+            ACTION in ((drive.get(when) or {}).get("actions") or ())
+            for when in ("now", "after")
+        ):
+            unfinished.append(str(drive.get("name")))
+            continue
+        if drive.get("problem"):
+            needed.append(f"{drive.get('name')} ({drive['problem']})")
+        elif drive.get("seal_needed") is True:
+            needed.append(f"{drive.get('name')} ({reasons})")
+        elif drive.get("seal_needed") is not False:
+            unknown.append(str(drive.get("name")))
+    parts = []
+    if unfinished:
+        parts.append(
+            "retired, but still naming kp-sync's action: "
+            + ", ".join(unfinished)
+            + "; plug each in and run kp-sync drive-retire NAME"
+        )
+    if needed:
+        parts.append(
+            "to be sealed again: "
+            + ", ".join(needed)
+            + "; plug each in and run boundvault seal MOUNTPOINT"
+        )
+    if unknown:
+        parts.append(
+            "not known whether these must be sealed again: "
+            + ", ".join(unknown)
+        )
+    message = "; ".join(parts) or "every drive is sealed"
+    if unfinished or needed:
+        message = f"WARNING: {message}"
+    return [Check(name, True, message)]
+
+
 def _udevmon_devices(tool) -> list[dict]:
     from kp_sync.udevmon import UdevmonError
 
@@ -1255,6 +1468,15 @@ def doctor(
     checks.extend(app_discovery_checks(root))
     udevmon_found, udevmon_actions = udevmon_checks(config, runner)
     checks.extend(udevmon_found)
+    checks.extend(
+        boundvault_checks(
+            config,
+            udevmon_actions,
+            runner,
+            retired=_retired_drives(run_directory),
+            runtime_dir=runtime_dir,
+        )
+    )
     checks.append(
         integration_check(
             config,

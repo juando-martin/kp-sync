@@ -287,9 +287,11 @@ def _plan_registration(result, tool, config, program) -> None:
             "profile on this computer, and only one can use boundvault; use "
             "--udevmon for this one"
         )
-    if current is not None and not current.get("problem"):
-        if all(current.get(key) == value for key, value in wanted.items()):
+    if current is not None:
+        update = boundvault.update(current, wanted)
+        if update is None:
             return
+        result.action = update
     result.register = True
     result.lines.append(
         f"boundvault: {'register' if current is None else 'replace'} this "

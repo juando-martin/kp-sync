@@ -232,6 +232,20 @@ def own_action(actions: dict[str, dict]) -> dict | None:
     return actions.get(ACTION)
 
 
+def update(current: dict, wanted: dict) -> dict | None:
+    """What to register over ``current``, or ``None`` if nothing.
+
+    Its commands must be those of ``wanted``; a time limit that the user
+    changed is kept.
+    """
+    if not current.get("problem") and all(
+        current.get(event) == wanted[event]
+        for event in ("arrived", "withdrawing")
+    ):
+        return None
+    return {**wanted, "timeout": current.get("timeout", wanted["timeout"])}
+
+
 def rclone_bundles(shown: dict, rclone_config: Path | None) -> list[str]:
     """The bundles of ``source show`` that hold an rclone config."""
     name = rclone_config.name if rclone_config else "rclone.conf"

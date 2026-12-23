@@ -1115,7 +1115,10 @@ that were running are started again; there is no automatic rollback
 (install the earlier version by number).
 .TP
 .B post\-install
-Refresh this profile's units (and its menu entries) and restart its
+Refresh this profile's units (its menu entries, and its action
+registered with
+.BR boundvault )
+and restart its
 daemon after an installation, with the triggers that are active or
 enabled. Run
 by
@@ -1158,7 +1161,11 @@ swap encryption and, for sessions,
 permissions, stale session keys and the local sshd. With udevmon 0.9.0 or
 later it also checks udevmon: its daemon runs the installed version, the
 configuration loads, each of this profile's drive actions runs this
-kp-sync, and their last runs succeeded. Some checks contact
+kp-sync, and their last runs succeeded. With
+.B boundvault
+it checks that this profile's key drives go through it or through
+udevmon but not both, that the action it has registered runs this
+kp-sync, and which drives must be sealed again. Some checks contact
 configured endpoints. Exits 1 if any check fails.
 .RS
 .TP

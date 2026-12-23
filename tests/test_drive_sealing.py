@@ -26,6 +26,7 @@ class FakeBoundvault:
         self.serial, self.fs_uuid = "SERIAL1", "UUID-1"
         self.listed = {}  # name -> {"actions", "bundles"}: the plan
         self.sealed = None  # what the drive itself has
+        self.seal_needed = False  # what source show says
         self.unsure = False  # whether the contents changed: not known
         self.bundles = [
             {
@@ -38,6 +39,7 @@ class FakeBoundvault:
         self.registered = {}
         self.failing = {}  # first word -> (status, result, error)
         self.known = False
+        self.target = True
         self.action_error = ""
         self.changes = []  # what really changed something, in order
         self.timeouts = {}
@@ -90,6 +92,8 @@ class FakeBoundvault:
                             "now": self._state(self.sealed),
                             "after": self._state(carried),
                             "problem": "",
+                            "seal_needed": self.seal_needed,
+                            "reasons": ["bundle cloud changed"],
                         }
                         for name, carried in self.listed.items()
                     ],
@@ -118,7 +122,7 @@ class FakeBoundvault:
         if words == ["status", "--json"]:
             drives = [{"id": f"{self.serial}:{self.fs_uuid}"}]
             drives = drives if self.known else []
-            return self._done(argv, {"drives": drives})
+            return self._done(argv, {"drives": drives, "target": self.target})
         assert words[0] == "start", words
         self.changes.append("start")
         names = self.sealed["actions"]

@@ -22,6 +22,7 @@ import unittest
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
 
+from kp_sync import boundvault
 from kp_sync import upgrade as up
 from kp_sync.config import load_config
 from kp_sync.daemon import apps
@@ -33,6 +34,7 @@ from kp_sync.lock import file_lock
 from kp_sync.pending import PendingStore
 from kp_sync.services import ServiceError
 from kp_sync.sessions.records import SessionRecord, SessionStore
+from tests.test_drive_sealing import FakeBoundvault
 
 WHEEL = b"synthetic wheel"
 DIGEST = hashlib.sha256(WHEEL).hexdigest()
@@ -135,6 +137,7 @@ class FakeSystem:
         # KeePassXC's D-Bus name: owned, free, or the bus fails (None).
         self.dbus_owner = False
         self.kwargs = {}
+        self.boundvault = None  # a runner for it, when installed
         self.fail = set()
         self.post_install = 0
         self.on_stop = None
@@ -145,6 +148,10 @@ class FakeSystem:
     def __call__(self, argv, **kwargs):
         self.calls.append(list(argv))
         self.kwargs[tuple(argv)] = kwargs
+        if argv[0] == "boundvault":
+            if self.boundvault is None:
+                raise FileNotFoundError("boundvault")
+            return self.boundvault(argv, **kwargs)
         out, code = "", 0
         if argv[:2] == ["systemctl", "--user"]:
             out, code = self.systemctl(argv[2:])
@@ -1407,6 +1414,52 @@ class PostInstallTest(Base):
             for call in self.system.calls
             if call[2:3] in (["stop"], ["start"])
         ]
+
+    def test_boundvault_s_action_is_registered_as_this_release_does(self):
+        vault = self.system.boundvault = FakeBoundvault()
+        old = ["/old/kp-sync", "--profile", "t", "drive-sync", "up"]
+        vault.registered = {"kp-sync": {"arrived": old, "timeout": 300}}
+        self.assertEqual(self.post_install(), 0)
+        wanted = boundvault.registration(COMMAND, ["--profile", "t"])
+        # The time limit is the user's.
+        self.assertEqual(
+            vault.registered["kp-sync"], {**wanted, "timeout": 300}
+        )
+        vault.changes.clear()
+        self.assertEqual(self.post_install(), 0)
+        self.assertEqual(vault.changes, [])
+
+    def test_a_profile_file_stays_in_the_registration(self):
+        config = dataclasses.replace(
+            self.config, profile=None, source=self.home / "p.toml"
+        )
+        chosen = ["--config", str(self.home / "p.toml")]
+        vault = self.system.boundvault = FakeBoundvault()
+        vault.registered = {
+            "kp-sync": boundvault.registration("/old/kp-sync", chosen)
+        }
+        with contextlib.redirect_stdout(self.output):
+            up._refresh_boundvault(config, COMMAND, self.system)
+        self.assertEqual(
+            vault.registered["kp-sync"],
+            boundvault.registration(COMMAND, chosen),
+        )
+
+    def test_no_other_boundvault_action_is_touched(self):
+        vault = self.system.boundvault = FakeBoundvault()
+        other = {"arrived": ["/b/kp-sync", "--profile", "o", "drive-sync"]}
+        for registered in ({}, {"kp-sync": other}):
+            with self.subTest(registered):
+                vault.registered = dict(registered)
+                self.assertEqual(self.post_install(), 0)
+                self.assertEqual(vault.registered, registered)
+
+    def test_boundvault_s_trouble_does_not_stop_an_upgrade(self):
+        vault = self.system.boundvault = FakeBoundvault()
+        vault.failing["action"] = (1, "failed", "it is broken")
+        self.assertEqual(self.post_install(), 0)
+        self.assertRegex(self.output.getvalue(), "WARNING.*it is broken")
+        self.ready.assert_called_once()
 
     def test_the_timer_starts_last_and_stops_first(self):
         # Starting it can synchronize at once, with a daemon that must

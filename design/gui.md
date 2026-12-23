@@ -280,6 +280,7 @@ check is read again.
 | `unit:*`, except `unit-enabled:*` | `service install daemon` | A unit can also be repaired by the terminal; no desktop entries are added |
 | `unit-enabled:*` | `service enable daemon` | The fix enables configured triggers without starting them |
 | `udevmon:*` | none | `drive-setup` needs an owner-selected mounted drive and name, so use the Drives page |
+| `boundvault*` | none | As for `udevmon:*`; sealing also needs the drive plugged in |
 | all other checks | none | Keys, pairing, encryption, pending state and overrides need their own investigation or owner choice |
 
 `completion install` is another safe local command, but no current

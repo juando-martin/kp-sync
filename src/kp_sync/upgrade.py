@@ -34,6 +34,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import kp_sync
+from kp_sync import boundvault, drive_setup
 from kp_sync.access_names import ACCESS_LOCK_FILE
 from kp_sync.config import Config
 from kp_sync.daemon.apps import app_specs, scan_processes
@@ -1300,6 +1301,36 @@ def _refresh_desktop(config: Config, paths, command: str) -> None:
         error(f"not refreshed: {exc}")
 
 
+def _refresh_boundvault(config: Config, command: str, runner) -> None:
+    """Register this profile's boundvault action as this release does.
+
+    Only one that is registered already; a problem is no reason to stop
+    an upgrade (``doctor`` reports it).
+    """
+    if not os.path.isabs(command):
+        return
+    tool = boundvault.Boundvault(runner)
+    try:
+        current = boundvault.own_action(tool.actions())
+        if current is None or not drive_setup.selects_profile(
+            current.get("arrived") or current.get("withdrawing"), config
+        ):
+            return
+        update = boundvault.update(
+            current,
+            boundvault.registration(
+                command, drive_setup._profile_args(config)
+            ),
+        )
+        if update is not None:
+            tool.register(boundvault.ACTION, update)
+            print(f"registered boundvault's action {boundvault.ACTION} again")
+    except boundvault.NotInstalled:
+        return
+    except boundvault.BoundvaultError as exc:
+        info(f"WARNING: boundvault's action is not checked: {exc}")
+
+
 def _other_profiles(config: Config, unit_dir: Path) -> list[str | None]:
     """Other profiles with installed daemon units (None: default)."""
     own = unit_names(config)["service"]
@@ -1364,6 +1395,7 @@ def post_install(
         _require_unused_now(config, directory, runner)
         manage_daemon_service(config, "install", paths=paths, runner=runner)
         _refresh_desktop(config, paths, command)
+        _refresh_boundvault(config, command, runner)
         started = _restart(config, names, start, runner, readiness)
         print(
             "daemon ready; triggers: " + (", ".join(started) or "none enabled")

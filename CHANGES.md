@@ -22,6 +22,9 @@ hold the details; design decisions live in the `design/` chapters.
 - `drive-retire` also has boundvault seal the drive again without
   kp-sync's action, and asks for each bundle, such as the cloud
   credentials, whether to take it off. The drive can stay plugged in.
+- `doctor` checks key drives that go through boundvault, fails if
+  udevmon's actions also run them, and says which drives must be sealed
+  again. `upgrade` keeps kp-sync's registered action up to date.
 
 ### Changed
 
