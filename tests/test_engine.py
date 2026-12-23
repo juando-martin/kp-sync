@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
+import errno
 import base64
 import contextlib
 import io
@@ -673,6 +674,45 @@ class EngineTest(unittest.TestCase):
             )
         decision = result.decisions[f"drive-copy:{drive.identity}"]
         self.assertIn("database on pendrive serial:uuid", decision["reason"])
+
+    def test_a_drive_that_becomes_read_only_during_a_write_is_skipped(self):
+        # Pulled out during a write: Linux remounts it read-only at the
+        # next one, so the staged file cannot be removed either.
+        engine, drive, mount, old, new = self._unwritable_drive_engine(
+            NoneUI()
+        )
+        mount.chmod(0o755)
+        read_only = []
+        real_copy, real_unlink = shutil.copyfileobj, os.unlink
+
+        def copy(source, output, *args):
+            if isinstance(getattr(output, "name", None), int):
+                name = os.readlink(f"/proc/self/fd/{output.fileno()}")
+                if name.startswith(str(mount.resolve())):
+                    read_only.append(name)
+                    raise OSError(errno.EROFS, "Read-only file system", name)
+            return real_copy(source, output, *args)
+
+        def unlink(path, *args, **kwargs):
+            if read_only and str(path) in read_only:
+                raise OSError(errno.EROFS, "Read-only file system", str(path))
+            return real_unlink(path, *args, **kwargs)
+
+        with (
+            patch("kp_sync.endpoints.file.shutil.copyfileobj", copy),
+            patch("kp_sync.endpoints.file.os.unlink", unlink),
+            patch("kp_sync.log.error") as logged,
+        ):
+            result = engine.sync()
+        self.assertTrue(read_only)
+        self.assertEqual(result.action, "committed")
+        self.assertEqual(sha256_file(str(self.hub_path))[0], new)
+        self.assertEqual(sha256_file(str(self.copy_b))[0], new)
+        self.assertEqual(sha256_file(str(drive.path))[0], old)
+        text = "".join(str(call.args[0]) for call in logged.call_args_list)
+        self.assertIn("has become read-only", text)
+        self.assertIn("fsck.vfat", text)
+        self.assertNotIn(read_only[0], text)
 
     def test_accepted_unwritable_drive_copy_clears_once_written(self):
         ui = FakeUI(confirmations=[True])

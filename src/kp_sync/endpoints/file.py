@@ -21,6 +21,12 @@ from kp_sync.endpoints.base import (
     EndpointUnavailable,
 )
 
+READ_ONLY_DRIVE = (
+    "the pendrive has become read-only, probably because its filesystem was "
+    "damaged when it was pulled out during a write; unmount it, repair its "
+    "partition (fsck.vfat -a, or fsck.exfat) and plug it in again"
+)
+
 
 class _RenameUnsupported(EndpointUnavailable):
     pass
@@ -33,7 +39,7 @@ class FileEndpoint(Endpoint):
     supported. Conditional promotion preserves raced copies.
     """
 
-    #: On a drive that may be pulled out at any time: see ``settle``.
+    #: Whether it is on a drive that may be pulled out (``settle``).
     removable = False
 
     def __init__(
@@ -339,6 +345,8 @@ class FileEndpoint(Endpoint):
                 temp_name = None
             self.settle()
         except OSError as exc:
+            if exc.errno == errno.EROFS and self.removable:
+                raise EndpointUnavailable(READ_ONLY_DRIVE) from exc
             raise EndpointUnavailable(
                 f"{self.name}: cannot store {self.path}: {exc}"
             ) from exc
@@ -346,7 +354,9 @@ class FileEndpoint(Endpoint):
             if temp_name is not None:
                 try:
                     os.unlink(temp_name)
-                except FileNotFoundError:
+                except OSError:
+                    # Gone, or the filesystem fails: the write's own
+                    # error, if any, is the one that counts.
                     pass
 
     def _exchanged(self, staged: str | os.PathLike[str]) -> bool:

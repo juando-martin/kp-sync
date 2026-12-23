@@ -45,6 +45,9 @@ hold the details; design decisions live in the `design/` chapters.
   minute of a synchronization could be left with a damaged database or
   history file, and Linux then made it read-only. kp-sync now has the
   drive write everything before it goes on.
+- When a key drive became read-only in the middle of a write, the whole
+  synchronization stopped with a technical error. The other copies are
+  now synchronized, and the message says how to repair the drive.
 - Unplugging a key drive that carries the cloud credentials while a
   synchronization was running left the last synchronization without the
   cloud, so a change saved as KeePassXC closed reached it only later.
