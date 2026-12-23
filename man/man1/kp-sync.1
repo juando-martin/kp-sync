@@ -1423,6 +1423,16 @@ unless
 .B hub
 is configured.
 .TP
+.B KP_SYNC_CORE_DUMPS
+kp-sync's processes leave no crash report (core dump), since it could hold
+passwords and database contents. A value other than empty,
+.BR 0 ,
+.BR false ,
+.B no
+or
+.B off
+allows them, to debug a crash; use it only with test data.
+.TP
 .B KP_SYNC_DEBUG
 Any value other than empty,
 .BR 0 ,

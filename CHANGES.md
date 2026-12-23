@@ -45,6 +45,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- A crash of kp-sync, its window or one of its dialogs could leave a crash
+  report with passwords on the disk, where the system keeps such reports.
+  It no longer leaves any; `KP_SYNC_CORE_DUMPS=1` allows them for debugging.
 - An old database file put back, by restoring a computer, a home folder
   or a pendrive from a backup or image, replaced the newer database on
   every other copy, without a question. Old files are now recognised and

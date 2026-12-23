@@ -14,7 +14,7 @@ from collections.abc import Sequence
 
 import argcomplete
 
-from kp_sync import __version__
+from kp_sync import __version__, memory_dumps
 from kp_sync.config import ConfigError, load_config
 from kp_sync.credentials import CredentialProvider
 from kp_sync.engine import SyncEngine, SyncError, endpoints_from_config
@@ -907,6 +907,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns the command's exit status. Commands use the daemon unless
     ``--no-daemon`` selects in-process sync.
     """
+    if argv is None:
+        # The process is kp-sync's own, whatever it runs: the daemon, a
+        # window or dialog, a relay or a single command.
+        memory_dumps.forbid()
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ["gui-dialog"]:
         # Hidden helper of the qt backend: no profile, no logging setup.

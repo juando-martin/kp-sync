@@ -73,12 +73,8 @@ class ShowFailureTest(unittest.TestCase):
 class FatalTest(unittest.TestCase):
     def run_qt(self, body, **environ):
         script = textwrap.dedent("""
-            import resource
             import sys
             from unittest.mock import patch
-            # The check that explains it makes the real Qt abort. With a
-            # limit of 1 the kernel writes no crash report for it.
-            resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
             from PySide6.QtCore import qInstallMessageHandler, qWarning
             from kp_sync.gui import start
             from kp_sync.gui.app import application

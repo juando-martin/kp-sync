@@ -228,6 +228,16 @@ it is handled.
 - Temporary copies and key file copies never leave `$XDG_RUNTIME_DIR`
   (a tmpfs; with unencrypted swap it may still reach the disk, which
   `doctor` reports).
+- No process of kp-sync leaves its memory in a crash report on permanent
+  storage, since it can hold passwords and database contents:
+  `cli.main` first makes the process not dumpable (`memory_dumps.py`,
+  `PR_SET_DUMPABLE`). `RLIMIT_CORE` 0 is not enough where the kernel hands
+  dumps to a program. `exec` clears it, so programs that kp-sync starts
+  (`keepassxc-cli`, zenity) are not covered. Of a process like that, other
+  processes of the user can read only `stat`, `status`, `comm`, `cmdline`
+  and `cgroup` in `/proc`; kp-sync uses no more of its own.
+  `KP_SYNC_CORE_DUMPS=1` allows the reports, to debug a crash with test
+  data.
 - A copy whose bytes are unknown is never promoted only because it is the
   only one that differs (today's "newest mtime wins" would let an old
   pendrive overwrite everything).
