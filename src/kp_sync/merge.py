@@ -15,6 +15,7 @@ from lxml import etree
 from pykeepass import PyKeePass
 from pykeepass.exceptions import CredentialsError
 
+from kp_sync import drive_key
 from kp_sync.ui.base import UI
 from kp_sync.paths import atomic_write
 
@@ -196,6 +197,8 @@ def merge_databases(
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         _save_database(output_database, target)
+    except drive_key.KeyFileAway:
+        raise
     except Exception as exc:
         raise MergeError(
             "could not write merged KeePass database: "
@@ -248,8 +251,10 @@ def _try_open(path: Path, password: str, key_file: Path | None) -> PyKeePass:
             keyfile=str(key_file) if key_file is not None else None,
         )
     except (CredentialsError, OSError):
+        drive_key.require(key_file)
         raise
     except Exception as exc:
+        drive_key.require(key_file)
         # Checksum, parser or XML errors; their text can quote bytes.
         raise MergeError(
             f"database copy cannot be read ({type(exc).__name__})"
@@ -2403,7 +2408,12 @@ def _normalize_binaries(target: PyKeePass, *sources: PyKeePass) -> None:
 
 def _save_database(database: PyKeePass, path: Path) -> None:
     payload = io.BytesIO()
-    database.save(payload)
+    try:
+        database.save(payload)
+    except Exception:
+        # The key file is read again to encrypt.
+        drive_key.require(database.keyfile)
+        raise
     atomic_write(path, payload.getvalue())
 
 

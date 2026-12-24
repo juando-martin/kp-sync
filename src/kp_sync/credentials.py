@@ -20,6 +20,7 @@ from linux_keyctl import (
     KEY_SPEC_USER_KEYRING,
 )
 
+from kp_sync import drive_key
 from kp_sync.config import Config
 from kp_sync.ui.base import UI
 
@@ -279,12 +280,17 @@ class CredentialProvider:
         Without a key file (``key_file = false``) nothing is asked and
         ``None`` is returned: callers tell that from a cancellation by
         the configuration (``SyncEngine._key_file``).
+
+        Raises:
+            kp_sync.drive_key.KeyFileAway: It comes with a key drive
+                that is not plugged in; nothing is asked.
         """
         path = self.config.key_file
         if path is None:
             return None
         if path.is_file() and os.access(path, os.R_OK):
             return path
+        drive_key.require(path)
         selected = ui.file_path(
             f"Key file unavailable at {path}; choose a key file"
         )

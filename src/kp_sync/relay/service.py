@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from kp_sync import log
+from kp_sync import drive_key, log
 from kp_sync.access_ops import (
     CLEANUP_PENDING,
     AccessOperationError,
@@ -74,6 +74,10 @@ def read_key_file(config):
             )
         return config.key_file.read_bytes()
     except OSError as exc:
+        if drive_key.is_away(config.key_file):
+            raise RelayError(
+                str(drive_key.KeyFileAway(config.key_file))
+            ) from exc
         raise RelayError(f"cannot read key file: {exc}") from exc
 
 

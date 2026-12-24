@@ -11,6 +11,7 @@ from pathlib import Path
 from pykeepass import PyKeePass
 from pykeepass.exceptions import CredentialsError
 
+from kp_sync import drive_key
 from kp_sync.access_names import ACCESS_LOCK_FILE
 from kp_sync.baseline import BaselineManager, store_location
 from kp_sync.config import validate_hub_encryption
@@ -190,6 +191,8 @@ def _open_hub(
     engine._browser_attempted = False
     try:
         password, key_file = engine._request_credentials()
+    except drive_key.KeyFileAway as exc:
+        raise SyncError(str(exc)) from exc
     finally:
         # A password from KeePassXC is for this operation only.
         engine._browser_credentials = None
@@ -211,11 +214,15 @@ def _open_hub(
             keyfile=str(key_file) if key_file is not None else None,
         )
     except CredentialsError as exc:
+        if drive_key.is_away(key_file):
+            raise SyncError(str(drive_key.KeyFileAway(key_file))) from exc
         raise SyncError(
             "the password and key file do not open the hub; `kp-sync "
             "forget` drops a cached password"
         ) from exc
     except Exception as exc:
+        if drive_key.is_away(key_file):
+            raise SyncError(str(drive_key.KeyFileAway(key_file))) from exc
         # pykeepass raises assorted parser errors.
         raise SyncError(
             f"the hub cannot be opened: {type(exc).__name__}"

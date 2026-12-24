@@ -629,6 +629,15 @@ class IntegrationTest(unittest.TestCase):
             replace(self.config, key_file=self.home / "absent.keyx")
         )
         self.assertFalse(missing.ok)
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.runtime)}):
+            away = key_check(
+                replace(
+                    self.config,
+                    key_file=Path(self.runtime, "boundvault/kp/pass.key"),
+                )
+            )
+        self.assertTrue(away.ok)
+        self.assertIn("comes with a key drive; plug it in", away.message)
         none = key_check(replace(self.config, key_file=None))
         self.assertTrue(none.ok)
         self.assertIn("password alone", none.message)

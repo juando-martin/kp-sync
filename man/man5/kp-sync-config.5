@@ -111,6 +111,10 @@ storage.
 .B false
 means the database has no key file: its password alone opens it, and
 nothing asks for, checks or stages a key file.
+A key file below
+.I $XDG_RUNTIME_DIR/boundvault/
+comes with a key drive: while it is absent, a synchronization that needs
+it waits for the drive and asks nothing.
 .PP
 .BR hub ", " key_file
 and an endpoint's

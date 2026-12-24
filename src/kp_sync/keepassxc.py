@@ -14,6 +14,7 @@ import os
 import stat
 from pathlib import Path
 
+from kp_sync import drive_key
 from kp_sync.config import Config
 from kp_sync.credentials import copy_slot
 from kp_sync.host_identity import machine_slot
@@ -114,6 +115,15 @@ def test_lookup(config: Config, *, retrieve_password=None) -> dict:
     )
 
     key_file = config.key_file
+    if drive_key.is_away(key_file):
+        return {
+            "matched": True,
+            "opens_database": None,
+            "message": (
+                "A matching entry was found; whether it opens the local "
+                f"hub is not checked: {drive_key.KeyFileAway(key_file)}."
+            ),
+        }
     if key_file is not None and not key_file.is_file():
         key_file = None
     try:

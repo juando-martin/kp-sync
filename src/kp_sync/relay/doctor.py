@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import time
 
+from kp_sync import drive_key
 from kp_sync.relay import users
 from kp_sync.relay.settings import (
     MAX_KEY_FILE,
@@ -67,7 +68,19 @@ def relay_checks(config, *, runner=subprocess.run, now=time.time):
                 )
             )
         except OSError as exc:
-            checks.append(("relay:key-file", False, str(exc)))
+            away = drive_key.is_away(config.key_file)
+            checks.append(
+                (
+                    "relay:key-file",
+                    away,
+                    (
+                        "a relay starts only while the key drive is in: "
+                        f"{drive_key.KeyFileAway(config.key_file)}"
+                        if away
+                        else str(exc)
+                    ),
+                )
+            )
     places = {}
     for name, settings in config.relays.items():
         prefix = f"relay:{name}"

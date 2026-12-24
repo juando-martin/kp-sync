@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
+from kp_sync import drive_key
 from kp_sync.completion import alias_script
 from kp_sync.config import ConfigError, load_config
 from kp_sync.paths import ensure_private_directory
@@ -363,9 +364,12 @@ def setup(
             answers.key_file is not None
             and not Path(answers.key_file).expanduser().is_file()
         ):
+            key_path = Path(answers.key_file).expanduser()
             out(
-                f"Note: the key file {answers.key_file} does not exist yet; "
-                "the first sync needs it."
+                f"Note: {drive_key.KeyFileAway(key_path)} for the first sync."
+                if drive_key.comes_with_drive(key_path)
+                else f"Note: the key file {answers.key_file} does not exist "
+                "yet; the first sync needs it."
             )
     planned = steps(
         host,

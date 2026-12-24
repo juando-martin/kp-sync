@@ -409,6 +409,32 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
   the copy; retyping the same password names the key file instead, and
   a failure (or a keyring error) leaves the run waiting with the earlier
   password still cached.
+- **A key file that comes with a drive (`drive_key.py`).** A `key_file`
+  below `$XDG_RUNTIME_DIR/boundvault/` is there only while a key drive is
+  plugged in: boundvault publishes it before kp-sync's action runs and
+  takes it away with the drive. Its absence is a state, not a fault, known
+  only by that path; a missing key file elsewhere is asked for as before.
+  While it is away:
+  - What needs the credentials raises `KeyFileAway` before any question.
+    The run ends as `pending` with the decision `key-file`, writes nothing
+    and goes on by itself with the sync of the drive's next arrival. The
+    notification comes once, not hourly, and does not name `resolve`.
+  - No password is judged. The cached one is not used (without the key
+    file it opens nothing), so a run that needs none goes on as it does
+    without a cached password. Copy passwords stay cached. A password typed
+    while the drive left is forgotten, as no copy has accepted it.
+  - The drive may leave in the middle of a run. Every failure to open or
+    write a database therefore first asks whether the key file has gone,
+    also a rejected password: a file read while it is removed is not the
+    key. After the copies are written only the optional content hash needs
+    it, which is then left out of the record.
+  - kp-sync makes no copy of the file to last longer than the drive. So a
+    change that needs the password (always with KDBX 3, or a merge) and has
+    not been synchronized when the drive is pulled stays in the hub until
+    the drive is back; the runtime hub is kept meanwhile.
+  - A restore, a relay, a session and `record-database` fail, saying to
+    plug the drive in. Relays and sessions already running keep what they
+    read at their start. `doctor` reports the absence as fine.
 - A copy that opens with neither the cached password nor one learned in the
   run (an old pendrive with a former master key) gets its own key,
   `kp-sync:PROFILE:copy:SLOT`, so its password never replaces the main one.

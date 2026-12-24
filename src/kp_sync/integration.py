@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping
 
+from kp_sync import drive_key
 from kp_sync.config import (
     Config,
     ConfigError,
@@ -1544,16 +1545,21 @@ def doctor(
             and not key_path.is_symlink()
             and os.access(key_path, os.R_OK)
         )
+        key_away = drive_key.is_away(key_path)
         checks.append(
             Check(
                 "key-file",
-                key_ok,
+                key_ok or key_away,
                 (
                     f"key file is readable: {key_path}"
                     if key_ok
                     else (
-                        "configured key file is missing, unreadable, or a "
-                        f"symlink: {key_path}"
+                        f"{drive_key.KeyFileAway(key_path)} to use it"
+                        if key_away
+                        else (
+                            "configured key file is missing, unreadable, or a "
+                            f"symlink: {key_path}"
+                        )
                     )
                 ),
             )

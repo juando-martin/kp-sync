@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import time
 
+from kp_sync import drive_key
 from kp_sync.kdbx import KdbxError, KdbxInfo, inspect_kdbx
 from kp_sync.log import debug, logged
 from kp_sync.ui.base import UI
@@ -162,10 +163,13 @@ def _open_database(
             keyfile=str(key_file) if key_file is not None else None,
         )
     except CredentialsError as exc:
+        drive_key.require(key_file)
         raise VerificationCredentialError(path) from exc
     except OSError:
+        drive_key.require(key_file)
         raise
     except Exception as exc:
+        drive_key.require(key_file)
         # Damage the structural check cannot see surfaces as checksum,
         # parser or XML errors. Only the type: their text quotes bytes.
         raise VerificationError(
@@ -217,6 +221,7 @@ def _verify_with_keepassxc(
         f"{time.monotonic() - started:.3f}s (exit {result.returncode})"
     )
     if result.returncode != 0:
+        drive_key.require(key_file)
         raise VerificationError(
             f"KeePassXC rejected the candidate (exit {result.returncode})"
         )

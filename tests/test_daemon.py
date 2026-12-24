@@ -769,6 +769,40 @@ class DaemonTest(unittest.TestCase):
             controller.tick()
             self.assertEqual(notify.call_count, 2)
 
+    def test_waiting_for_the_key_drive_is_told_once(self):
+        from kp_sync.drive_key import DECISION
+        from kp_sync.pending import PendingStore
+
+        controller = self.controller()
+        controller.config.ui["notify"] = True
+        controller.has_reachable_copy = True
+        pending = PendingStore(controller.directory)
+
+        def told():
+            controller.last_notification = -float("inf")
+            with (
+                patch.dict(os.environ, {"DISPLAY": ":synthetic"}),
+                patch("kp_sync.daemon.apps.notify_user") as notify,
+                patch.object(controller, "queue_sync"),
+            ):
+                controller.tick()
+            return [call.args[0] for call in notify.call_args_list]
+
+        waits = ["KeePass changes wait for the key file: plug it in"]
+        question = ["Pending KeePass decisions; use kp-sync resolve"]
+        pending.save(DECISION, "plug it in", {})
+        self.assertEqual(told(), waits)
+        self.assertEqual(told(), [])
+        self.assertIn("pending", controller.leases.leases)
+        pending.save("sync", "a question", {})
+        self.assertEqual(told(), question)
+        pending.resolve("sync")
+        self.assertEqual(told(), [])
+        pending.resolve(DECISION)
+        self.assertEqual(told(), [])
+        pending.save(DECISION, "plug it in", {})
+        self.assertEqual(told(), waits)
+
     def test_tick_contains_drive_and_inhibitor_failures(self):
         controller = self.controller()
         controller.config.daemon["poll_interval"] = 0

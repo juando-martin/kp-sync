@@ -7,6 +7,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from kp_sync.config import load_config
 from kp_sync.setup_host import SetupError, _write_new, setup
@@ -107,6 +108,18 @@ class SetupHostTest(unittest.TestCase):
             "/run/user/1000/rclone/rclone.conf",
         )
         self.assertNotIn("--desktop", self.ran[0])
+
+    def test_a_key_file_that_comes_with_a_drive(self):
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/1000"}):
+            _, text = self.setup(
+                runtime_hub=True,
+                key_file="/run/user/1000/boundvault/kp-sync/pass.key",
+                remote="Drive:kp",
+                desktop=False,
+                yes=True,
+            )
+        self.assertIn("plug it in for the first sync", text)
+        self.assertNotIn("does not exist yet", text)
 
     def test_a_password_only_database(self):
         status, text = self.setup(

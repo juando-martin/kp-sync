@@ -25,6 +25,10 @@ hold the details; design decisions live in the `design/` chapters.
   this profile through boundvault (default `kp-sync`), so several
   profiles of one computer can use it. `drive-retire --action` takes such
   a name off a drive where the profile has none.
+- `key_file` may name a file that boundvault publishes only while a key
+  drive is plugged in (below `$XDG_RUNTIME_DIR/boundvault/`). While it is
+  away, nothing asks for another key file or takes the password for wrong:
+  what needs it waits for the drive, and `doctor` reports no fault.
 - `drive-retire` also has boundvault seal the drive again without
   kp-sync's action, and asks for each bundle, such as the cloud
   credentials, whether to take it off. The drive can stay plugged in.

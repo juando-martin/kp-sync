@@ -19,6 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
+from kp_sync import drive_key
 from kp_sync.access_names import (
     ACCESS_IDENTITY,
     ACCESS_LEASE,
@@ -600,6 +601,7 @@ class Controller:
         self.stopping = False
         self.last_notification = -float("inf")
         self.pending_error = None
+        self.key_wait_told = False
         self.tick_failures = {}
         self.tick_retry_at = {}
         self.tick_last_error = {}
@@ -2064,6 +2066,11 @@ class Controller:
             )
             return {**outcome, "action": "drive is retired"}
         if not self.config.hub.is_file():
+            if drive_key.is_away(self.config.key_file):
+                raise RuntimeError(
+                    "no database copy yet: "
+                    f"{drive_key.KeyFileAway(self.config.key_file)}"
+                )
             if outcome.get("pending"):
                 raise RuntimeError(
                     "no database copy yet: the synchronization waits for an "
@@ -2621,8 +2628,20 @@ class Controller:
             self.triggers.leases_changed(bool(self.leases.leases))
             if expired:
                 self.triggers.trigger(immediate=True)
+            awaits_key = bool(pending) and set(pending) == {drive_key.DECISION}
+            if awaits_key and not self.pending_error:
+                # Nothing to answer: the drive's arrival goes on. Once.
+                if display and not self.key_wait_told:
+                    self._notify(
+                        "KeePass changes wait for the key file: "
+                        + pending[drive_key.DECISION]["reason"]
+                    )
+                    self.key_wait_told = True
+            elif pending_ok and not pending:
+                self.key_wait_told = False
             if (
                 self.has_reachable_copy
+                and not awaits_key
                 and (pending and display or self.pending_error)
             ) and self.clock() - self.last_notification >= 3600:
                 message = (

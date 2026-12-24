@@ -12,6 +12,7 @@ from pathlib import Path
 from pykeepass import PyKeePass
 from pykeepass.exceptions import CredentialsError
 
+from kp_sync import drive_key
 from kp_sync.baseline import BaselineManager
 from kp_sync.config import Config
 from kp_sync.credentials import CredentialError, CredentialProvider
@@ -131,6 +132,8 @@ def history_data(
 
         info(f"cached password is unavailable for history counts: {exc}")
         password = None
+    if drive_key.is_away(config.key_file):
+        password = None  # alone it opens nothing
     key_file = (
         config.key_file
         if config.key_file is not None and config.key_file.is_file()

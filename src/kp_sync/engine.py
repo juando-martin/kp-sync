@@ -39,9 +39,10 @@ from kp_sync.classify import (
     classify_all,
 )
 from kp_sync.config import Config, EndpointConfig, validate_hub_encryption
-from kp_sync import cloud_contact
+from kp_sync import cloud_contact, drive_key
 from kp_sync.content import content_hash
 from kp_sync.credentials import CredentialError, CredentialProvider
+from kp_sync.drive_key import KeyFileAway
 from kp_sync.drives import DriveEndpoint, DriveError, list_drives
 from kp_sync.endpoints import (
     CommandEndpoint,
@@ -448,6 +449,20 @@ class SyncEngine:
                             result = self._foreign_pending(
                                 exc, attempt, dry_run=dry_run
                             )
+                        except KeyFileAway as exc:
+                            if restore is not None:
+                                raise SyncError(
+                                    f"{exc} and repeat the restore"
+                                ) from exc
+                            result = self._key_file_pending(
+                                exc, attempt, dry_run=dry_run
+                            )
+                        else:
+                            if not dry_run:
+                                # Another question may be open instead.
+                                PendingStore(self.run_directory).resolve(
+                                    drive_key.DECISION
+                                )
                         result = self._report_foreign_skipped(
                             result, dry_run=dry_run
                         )
@@ -2298,14 +2313,8 @@ class SyncEngine:
                     self.config.host,
                     copy_keys,
                     size=candidate_size,
-                    content_hash=(
-                        content_hash(
-                            source.local_path,
-                            password=password,
-                            key_file=key_file,
-                        )
-                        if password is not None
-                        else None
+                    content_hash=self._written_content_hash(
+                        source.local_path, password, key_file
                     ),
                 )
             resolved_inflight = self._completed_inflight_candidates(
@@ -2909,6 +2918,24 @@ class SyncEngine:
             changed=(),
             missing=(),
             pending=exc.reason,
+            restarted=attempt,
+        )
+
+    def _key_file_pending(
+        self, exc: KeyFileAway, attempt: int, *, dry_run: bool
+    ) -> SyncResult:
+        """Wait for the key drive; nothing has been written."""
+        reason = f"{exc}; copies were left unchanged"
+        if not dry_run:
+            PendingStore(self.run_directory).save(
+                drive_key.DECISION, reason, {}
+            )
+        info(f"synchronization waits: {reason}")
+        return SyncResult(
+            current=None,
+            action="pending",
+            classifications={},
+            pending=reason,
             restarted=attempt,
         )
 
@@ -3659,6 +3686,24 @@ class SyncEngine:
                 result[observation.identity] = record.version
         return result
 
+    @staticmethod
+    def _written_content_hash(
+        path: Path, password: str | None, key_file: Path | None
+    ) -> str | None:
+        """The content hash to record for a version just written.
+
+        It is optional. The copies are written, so a key file that left
+        with its drive meanwhile must not keep them from being recorded.
+        """
+        if password is None:
+            return None
+        try:
+            return content_hash(path, password=password, key_file=key_file)
+        except Exception:
+            if drive_key.is_away(key_file):
+                return None
+            raise
+
     def _same_encryption(
         self,
         observation: Observation,
@@ -3687,6 +3732,9 @@ class SyncEngine:
         # provider with a manually cached credential.
         if self.config.credentials.get("keepassxc"):
             return None
+        if drive_key.is_away(self.config.key_file):
+            # Alone it opens nothing, and would be taken for wrong.
+            return None
         try:
             return self.credentials.cached_password()
         except CredentialError as exc:
@@ -3714,7 +3762,13 @@ class SyncEngine:
 
         A cancellation always leaves the password ``None``; the key file
         is ``None`` also for a database without one.
+
+        Raises:
+            KeyFileAway: Before asking anything, or when the drive
+                leaves while a question is open; a password typed then
+                is forgotten, as no copy has accepted it.
         """
+        drive_key.require(self.config.key_file)
         if self.config.credentials.get("keepassxc"):
             if self._browser_credentials is not None:
                 return self._browser_credentials
@@ -3755,12 +3809,21 @@ class SyncEngine:
                 password = self.credentials.password(self.ui)
                 if password is None:
                     return None, None
-                cancelled, key_file = self._key_file()
-                if cancelled:
-                    return None, None
-                if password != previous and not self._opens_an_observed_copy(
-                    password, key_file
-                ):
+                try:
+                    cancelled, key_file = self._key_file()
+                    if cancelled:
+                        return None, None
+                    accepted = (
+                        password == previous
+                        or self._opens_an_observed_copy(password, key_file)
+                    )
+                except KeyFileAway:
+                    if password != previous:
+                        forget = getattr(self.credentials, "forget", None)
+                        if forget is not None:
+                            forget()
+                    raise
+                if not accepted:
                     # A mistyped password must not stay cached until
                     # the keyring times out. Copies may differ after a
                     # password change, so any accepting copy suffices.
@@ -3817,6 +3880,9 @@ class SyncEngine:
             typed = self.ui.password("KeePass database password")
             if typed is None:
                 return reason
+            if drive_key.is_away(self.config.key_file):
+                self._restore_cached_password(cached)
+                drive_key.require(self.config.key_file)
             if typed == cached:
                 if self.config.key_file is None:
                     # No key file to blame: the password is wrong, and
@@ -3841,6 +3907,9 @@ class SyncEngine:
                 verification = self._verify_first_version(
                     source, typed, key_file
                 )
+            except KeyFileAway:
+                self._restore_cached_password(cached)
+                raise
             except VerificationCredentialError as exc:
                 # Neither opens it: keep the earlier password (a daemon
                 # client has already cached the typed one).
@@ -3890,8 +3959,10 @@ class SyncEngine:
                     keyfile=str(key_file) if key_file is not None else None,
                 )
             except CredentialsError:
+                drive_key.require(key_file)
                 continue
             except Exception:
+                drive_key.require(key_file)
                 # Unreadable or damaged copies are judged elsewhere.
                 if strict:
                     continue
@@ -3912,8 +3983,14 @@ class SyncEngine:
                     str(database_path), password=password, keyfile=key_file
                 )
             except CredentialsError:
+                drive_key.require(key_file)
                 continue
+            except OSError:
+                drive_key.require(key_file)
+                raise
             return password, key_file
+        # Without it this copy's password cannot be judged or asked.
+        drive_key.require(self.config.key_file)
         slot = self._copy_slot(database_path)
         cached = self._copy_credential("cached_copy_password", slot)
         if cached is not None:
@@ -3925,10 +4002,15 @@ class SyncEngine:
                         str(database_path), password=cached, keyfile=key_file
                     )
                 except CredentialsError:
+                    drive_key.require(key_file)
                     continue
+                except OSError:
+                    drive_key.require(key_file)
+                    raise
                 self._copy_slots.add(slot)
                 self._known_credentials.append((cached, key_file))
                 return cached, key_file
+            drive_key.require(self.config.key_file)
             self._copy_credential("forget_copy_password", slot)
         password = self.ui.password(
             f"Password for KeePass copy {database_path.name}",
@@ -3959,6 +4041,7 @@ class SyncEngine:
             key_file = self.config.key_file
         else:
             key_file = None
+        drive_key.require(key_file)
         if key_file is not None and not key_file.is_file():
             raise SyncError(f"key file is not readable: {key_file}")
         self._known_credentials.append((password, key_file))

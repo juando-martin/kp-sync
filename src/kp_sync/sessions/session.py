@@ -15,6 +15,7 @@ import time
 from dataclasses import replace
 from pathlib import Path
 
+from kp_sync import drive_key
 from kp_sync.log import error, info, logged
 from kp_sync.lock import file_lock
 from kp_sync.endpoints.base import EndpointFingerprint
@@ -411,6 +412,8 @@ def stage_session(
     config = manager.config
     if not config.hub.is_file() or config.hub.is_symlink():
         raise SessionError("no database copy is available to stage")
+    if drive_key.is_away(config.key_file):
+        raise SessionError(str(drive_key.KeyFileAway(config.key_file)))
     if config.key_file is not None and not config.key_file.is_file():
         raise SessionError(f"key file not found: {config.key_file}")
     manager.store.ensure()
