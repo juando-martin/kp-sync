@@ -1924,30 +1924,53 @@ class Controller:
             )
         )
 
+    def _departing_drive(self, request, drives):
+        """Return the identity of the drive a request releases.
+
+        Without a drive or mountpoint it is the only one attached.
+
+        Raises:
+            RuntimeError: If that names no drive, saying what to type.
+        """
+        identity = request.get("drive_id")
+        if identity is not None:
+            return identity
+        profile = self.config.profile
+        where = f" to profile {profile}" if profile else ""
+        if request.get("mountpoint"):
+            mount = Path(request["mountpoint"]).expanduser().resolve()
+            for drive in drives:
+                if drive.mountpoint == mount:
+                    return drive.identity
+            raise RuntimeError(f"no key drive at {mount} is attached{where}")
+        if not drives:
+            raise RuntimeError(f"no key drive is attached{where}")
+        if len(drives) > 1:
+            option = f" --profile {profile}" if profile else ""
+            places = ", ".join(str(drive.mountpoint) for drive in drives)
+            raise RuntimeError(
+                f"{len(drives)} key drives are attached{where}; name one: "
+                f"kp-sync{option} {request['command']} MOUNTPOINT, where "
+                f"MOUNTPOINT is one of: {places}"
+            )
+        return drives[0].identity
+
     def _detach(self, request, *, eject=False):
         drives = list_drives(
             self.directory,
             remove_stale=False,
             identity_resolver=self.drive_resolver,
         )
-        identity = request.get("drive_id")
-        if identity is None and request.get("mountpoint"):
-            mount = Path(request["mountpoint"]).expanduser().resolve()
-            identity = next(
-                (item.identity for item in drives if item.mountpoint == mount),
-                None,
-            )
-        if (
-            identity is None
-            and not request.get("mountpoint")
-            and len(drives) == 1
-        ):
-            identity = drives[0].identity
-        if identity is None:
-            raise ProtocolError(
-                "detach/down/eject requires a drive identity or mountpoint"
-            )
+        identity = self._departing_drive(request, drives)
         if eject:
+            # Before the final sync, whose own failure would hide it.
+            drive = next(
+                (item for item in drives if item.identity == identity), None
+            )
+            if drive is None:
+                raise RuntimeError(
+                    f"cannot eject drive {identity}: it is not attached"
+                )
             outcome = self.queue_sync({"ui": "none"}).result()
             if (
                 outcome.get("pending")
@@ -1958,11 +1981,6 @@ class Controller:
                     "eject refused: final sync is pending or endpoints are "
                     "unreachable"
                 )
-            drive = next(
-                (item for item in drives if item.identity == identity), None
-            )
-            if drive is None:
-                raise RuntimeError("cannot eject a drive that is not attached")
             import subprocess
 
             try:

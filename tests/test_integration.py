@@ -1118,8 +1118,11 @@ class UdevmonDoctorTest(unittest.TestCase):
         checks, _ = self.checks()
         self.assertFalse(checks["udevmon:owner"].ok)
         self.assertIn(
-            "files own 50-kp-sync kp-sync", checks["udevmon:owner"].message
+            "run udevmon files own 50-kp-sync kp-sync",
+            checks["udevmon:owner"].message,
         )
+        # With boundvault, drive-setup would not mark udevmon's file.
+        self.assertNotIn("drive-setup", checks["udevmon:owner"].message)
         self.udevmon.check["files"] = [dict(drop_in, owner="kp-sync")]
         checks, _ = self.checks()
         self.assertNotIn("udevmon:owner", checks)

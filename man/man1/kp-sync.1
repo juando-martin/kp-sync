@@ -700,7 +700,8 @@ deleted: it and any pending decision are kept and the user is warned.
 .TP
 \fBeject\fR [\fB\-\-drive\-id\fR \fIID\fR] [\fIMOUNTPOINT\fR]
 Run a final synchronization including the drive, then unmount it: the
-clean way to remove a drive. With
+clean way to remove a drive. Without an argument it is the only attached
+drive; with several attached, name one. With
 .B quit_on_last_drive
 and no other drive attached, also does what
 .B down

@@ -45,6 +45,13 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- `eject`, `detach` and `down` without an argument, which take the only
+  attached drive, now say that none is attached, or which ones are and what
+  to type. `eject` of a drive that is not attached says so at once, not
+  after a synchronization.
+- `doctor` advised `drive-setup` for a udevmon file not marked as managed by
+  kp-sync, which does not help with boundvault; it now names only
+  `udevmon files own`. The files in `examples/udevmon` carry the mark.
 - With a key drive attached or KeePassXC open, every suspend and shutdown
   waited for the system's limit (5 to 30 seconds), even with nothing to
   synchronize. The daemon now lets it go on two seconds after the last

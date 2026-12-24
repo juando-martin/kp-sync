@@ -9,6 +9,7 @@ from pathlib import Path
 
 from kp_sync.cli import _build_parser
 from kp_sync.config import load_config
+from kp_sync.udevmon import OWNER
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 UDEVMON = sorted(EXAMPLES.glob("udevmon/*.toml"))
@@ -91,6 +92,10 @@ class ExampleTest(unittest.TestCase):
                 self.assertEqual(len({mode for _, mode, _ in commands}), 1)
                 self.assertIn("mounted", commands[0][2])
                 self.assertEqual(commands[1][2], ["unmounted"])
+                self.assertEqual(
+                    path.read_text().splitlines()[0],
+                    f"# udevmon: managed by {OWNER}",
+                )
                 document = tomllib.loads(path.read_text())
                 # A udevmon drop-in: no [daemon] table, and
                 # kp-sync's actions keep the default order 50, between

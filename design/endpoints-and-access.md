@@ -100,9 +100,11 @@
       last step of its `apply` when udevmon has the feature and `check
       --json` does not already give the drop-in `owner` kp-sync (udevmon
       keeps the line through every later edit). kp-sync never writes the
-      line itself. Optional: an udevmon without the feature works as
+      line itself; the files in `examples/udevmon` carry it. Optional: an udevmon without the feature works as
       before. `doctor` reports (`udevmon:owner`) a drop-in that exists
-      but is not marked, with the fix; `drive-retire` changes nothing
+      but is not marked, and names `files own` as the fix, not
+      `drive-setup`, which leaves udevmon's file alone where boundvault
+      runs the drives; `drive-retire` changes nothing
       about it.
     - *Disabled entries.* A disabled device or action of the profile
       counts as missing: `drive-setup` enables it (an action only when

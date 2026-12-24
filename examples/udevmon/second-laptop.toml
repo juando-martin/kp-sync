@@ -1,3 +1,6 @@
+# udevmon: managed by kp-sync
+# (keep that line first: udevmon's own editor then leaves this file alone)
+#
 # udevmon drop-in for a laptop with a persistent hub
 # (../second-laptop.toml): copy to
 # ~/.config/udevmon/config.d/50-kp-sync.toml (udevmon 0.7.0 or later;

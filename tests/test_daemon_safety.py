@@ -4,6 +4,7 @@
 
 import concurrent.futures
 import contextlib
+import dataclasses
 import json
 import os
 import subprocess
@@ -187,6 +188,90 @@ class SchedulingTest(ControllerCase):
         ):
             controller.handle({"command": "eject", "drive_id": "S:F"})
         self.assertTrue(run.call_args.kwargs["capture_output"])
+
+    def depart(self, attached, **request):
+        """Handle a request with these drives (name to folder)."""
+        controller = self.controller()
+        drives = [
+            SimpleNamespace(identity=name, mountpoint=self.root / folder)
+            for name, folder in attached.items()
+        ]
+        done_sync = done({"action": "unchanged"})
+        with (
+            patch(
+                "kp_sync.daemon.server.list_drives",
+                autospec=True,
+                return_value=drives,
+            ),
+            patch.object(
+                controller, "queue_sync", autospec=True, return_value=done_sync
+            ) as self.synced,
+            patch.object(controller, "_down", autospec=True),
+            patch(
+                "kp_sync.daemon.server.detach_drive", autospec=True
+            ) as detached,
+            patch("subprocess.run") as self.unmounted,
+        ):
+            controller.handle(request)
+        return detached.call_args.args[1]
+
+    def test_without_an_argument_the_only_drive_leaves(self):
+        for command in ("eject", "detach", "down"):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    self.depart({"S:F": "usb"}, command=command), "S:F"
+                )
+        self.depart({"S:F": "usb"}, command="eject")
+        self.assertEqual(
+            self.unmounted.call_args.args[0][-1], str(self.root / "usb")
+        )
+
+    def test_without_an_argument_and_a_drive_it_says_so(self):
+        for command in ("eject", "detach", "down"):
+            with self.subTest(command=command):
+                with self.assertRaisesRegex(
+                    RuntimeError, "^no key drive is attached$"
+                ):
+                    self.depart({}, command=command)
+                self.synced.assert_not_called()
+
+    def test_the_profile_asked_is_named(self):
+        self.config = dataclasses.replace(self.config, profile="beta")
+        with self.assertRaisesRegex(
+            RuntimeError, "^no key drive is attached to profile beta$"
+        ):
+            self.depart({}, command="eject")
+        with self.assertRaisesRegex(
+            RuntimeError, "kp-sync --profile beta eject MOUNTPOINT"
+        ):
+            self.depart({"S:F": "one", "T:G": "two"}, command="eject")
+
+    def test_several_drives_are_listed_and_one_can_be_named(self):
+        both = {"S:F": "one", "T:G": "two"}
+        with self.assertRaises(RuntimeError) as caught:
+            self.depart(both, command="eject")
+        message = str(caught.exception)
+        self.assertIn("kp-sync eject MOUNTPOINT", message)
+        self.assertIn(f"{self.root / 'one'}, {self.root / 'two'}", message)
+        self.synced.assert_not_called()
+        self.unmounted.assert_not_called()
+        two = str(self.root / "two")
+        self.assertEqual(
+            self.depart(both, command="eject", mountpoint=two), "T:G"
+        )
+        with self.assertRaisesRegex(RuntimeError, "no key drive at .*/other"):
+            self.depart(
+                both, command="eject", mountpoint=str(self.root / "other")
+            )
+
+    def test_a_drive_not_attached_is_refused_before_the_sync(self):
+        with self.assertRaisesRegex(RuntimeError, "T:G: it is not attached"):
+            self.depart({"S:F": "usb"}, command="eject", drive_id="T:G")
+        self.synced.assert_not_called()
+        # Its event may come after its record has gone.
+        self.assertEqual(
+            self.depart({}, command="detach", drive_id="T:G"), "T:G"
+        )
 
 
 class DisplayTest(unittest.TestCase):

@@ -448,8 +448,7 @@ def udevmon_checks(
                     False,
                     f"config.d/{udevmon.DROP_IN}.toml is not marked as "
                     "managed by kp-sync, so udevmon's editor would let its "
-                    "key-drive entries be changed; run kp-sync drive-setup "
-                    "again, or udevmon files own "
+                    "key-drive entries be changed; run udevmon files own "
                     f"{udevmon.DROP_IN} {udevmon.OWNER}",
                 )
             )
