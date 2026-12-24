@@ -343,8 +343,8 @@ class SealingTest(SealingCase):
         # Only boundvault acts on the drive: nothing of udevmon's.
         self.assertEqual(self.udevmon.edits(), [])
         self.assertEqual(self.ran(), [])
-        # seal may wait 10 minutes for the passphrase.
-        self.assertGreater(self.vault.timeouts["seal"], 600)
+        # seal may wait 10 minutes for each of two passphrases.
+        self.assertGreater(self.vault.timeouts["seal"], 2 * 600)
         self.assertGreater(self.vault.timeouts["start"], 180)
 
     def test_a_dry_run_and_a_preview_change_nothing(self):

@@ -43,9 +43,10 @@ SETUP_FEATURES = (
     "source-apply",
     "seal-json",
 )
-#: ``seal`` waits up to 10 minutes for the passphrase window, and
+#: ``seal`` waits up to 10 minutes for each of two passphrase windows
+#: (an encrypted source folder's and the signing key's), and
 #: ``start --wait`` 3 minutes for the drive's service.
-SEAL_TIMEOUT = 15 * 60
+SEAL_TIMEOUT = 25 * 60
 START_TIMEOUT = 5 * 60
 
 
