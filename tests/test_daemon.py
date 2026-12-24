@@ -2487,7 +2487,7 @@ class DaemonTest(unittest.TestCase):
         controller.rescue.update.return_value = False
         controller.leases.take("access:test", "access")
         controller.tick()
-        controller.inhibitor.update.assert_called_with(True)
+        controller.inhibitor.update.assert_called_with(True, False)
         controller.close()
         controller.inhibitor.close.assert_called_once()
         controller.rescue.stop.assert_called_once()
@@ -2495,6 +2495,40 @@ class DaemonTest(unittest.TestCase):
         self.assertGreaterEqual(timeout, 0)
         self.assertLessEqual(timeout, self.config.daemon["rescue_wait"])
         self.assertGreaterEqual(len(self.calls), 1)
+
+    def test_the_inhibitor_learns_whether_a_sync_is_pending(self):
+        running, end = threading.Event(), threading.Event()
+        self.addCleanup(end.set)
+
+        def action():
+            running.set()
+            end.wait(10)
+            return SyncResult(
+                current=None, action="unchanged", classifications={}
+            )
+
+        controller = self.controller(action)
+        controller.leases.take("access:test", "access")
+
+        def told():
+            controller.inhibitor = Mock()
+            controller.tick()
+            return controller.inhibitor.update.call_args.args
+
+        self.assertEqual(told(), (True, False))
+        controller.triggers.trigger()
+        self.assertEqual(told(), (True, True))  # due
+        controller.triggers.trigger(immediate=True)
+        self.assertEqual(told(), (True, True))  # started in this tick
+        self.assertTrue(running.wait(5))
+        self.assertEqual(told(), (True, True))
+        # The same run, now waiting for the user.
+        with patch.object(controller.question_turn, "_asking", True):
+            self.assertEqual(told(), (True, False))
+        end.set()
+        self._until(lambda: not controller.inflight)
+        self._until(lambda: not controller.triggers.running)
+        self.assertEqual(told(), (True, False))
 
     def test_failed_run_does_not_retrigger_for_the_same_hub(self):
         def fail():

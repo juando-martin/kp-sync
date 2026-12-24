@@ -21,7 +21,11 @@ from kp_sync.daemon.apps import (
     scan_processes,
 )
 from kp_sync.daemon.dbus import DBusError, DBusMonitor, KEEPASSXC_NAME
-from kp_sync.daemon.inhibit import InhibitError, LogindInhibitor
+from kp_sync.daemon.inhibit import (
+    InhibitError,
+    LogindInhibitor,
+    LogindWatch,
+)
 from kp_sync.daemon.rescue import (
     RescueCoordinator,
     RescueError,
@@ -1512,6 +1516,79 @@ class DesktopTest(unittest.TestCase):
                 inhibitor.update(True)
         self.assertEqual(len(started), 3)
         told.assert_called_once()
+
+    def test_an_announced_suspend_waits_only_for_pending_work(self):
+        now, started = [0.0], []
+        watch = Mock()
+        watch.poll.return_value = False
+
+        def popen(argv, **kwargs):
+            started.append(subprocess.Popen(["cat"], **kwargs))
+            return started[-1]
+
+        inhibitor = LogindInhibitor(
+            popen=popen, clock=lambda: now[0], watch=watch
+        )
+        self.addCleanup(inhibitor.close)
+
+        def held(at, pending=False):
+            now[0] = at
+            inhibitor.update(True, pending)
+            return inhibitor.acquired
+
+        self.assertTrue(held(0))
+        self.assertTrue(held(1000))  # no suspend: also with nothing due
+        watch.poll.return_value = True
+        self.assertTrue(held(1001))
+        self.assertTrue(held(1002.5, pending=True))  # a late save
+        self.assertTrue(held(1010, pending=True))
+        self.assertTrue(held(1011.9))
+        self.assertFalse(held(1012))
+        # Not asked for again until the system is back.
+        self.assertFalse(held(1013, pending=True))
+        self.assertEqual(len(started), 1)
+        watch.poll.return_value = False
+        self.assertTrue(held(5000))
+        self.assertEqual(len(started), 2)
+        # The next suspend has its own two seconds.
+        watch.poll.return_value = True
+        self.assertTrue(held(5001))
+        self.assertFalse(held(5003))
+        inhibitor.update(False)
+        watch.close.assert_called_once()
+
+    def test_the_watch_reads_logind_s_announcements(self):
+        manager = "/org/freedesktop/login1: org.freedesktop.login1.Manager."
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, writer)
+        process = Mock(stdout=os.fdopen(reader, "rb"))
+        process.poll.return_value = None
+        popen = Mock(return_value=process)
+        watch = LogindWatch(popen=popen)
+        self.addCleanup(watch.close)
+        self.assertFalse(watch.poll())
+        self.assertIn("--system", popen.call_args.args[0])
+        for text, begun in (
+            ("Monitoring signals\n", False),
+            (manager + "SessionNew ('3', objectpath '/x')\n", False),
+            (manager + "PrepareForSl", False),
+            ("eep (true,)\n", True),
+            ("", True),
+            (manager + "PrepareForSleep (false,)\n", False),
+            (manager + "PrepareForShutdown (true,)\n", True),
+            (manager + "PrepareForShutdownWithMetadata (false, {})\n", True),
+        ):
+            with self.subTest(text=text):
+                os.write(writer, text.encode())
+                self.assertIs(watch.poll(), begun)
+        process.poll.return_value = 1
+        self.assertFalse(watch.poll())  # its end would not be seen
+        popen.assert_called_once()
+
+    def test_without_gdbus_the_inhibitor_works_as_before(self):
+        watch = LogindWatch(popen=Mock(side_effect=FileNotFoundError))
+        self.assertFalse(watch.poll())
+        watch.close()
 
     def test_inhibitor_forces_release_after_bounded_wait(self):
         class Process:

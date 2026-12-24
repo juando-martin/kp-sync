@@ -249,7 +249,15 @@ command is a short client that sends it a request over a Unix socket.
   (default 90 s). While a lease is held it takes a logind *delay*
   inhibitor for shutdown and sleep, released after the final sync (or
   after logind's `InhibitDelayMaxSec`), so shutdown and suspend wait for
-  it. Logout cannot be delayed this way. logind refuses the inhibitor
+  it. Logout cannot be delayed this way.
+  It is held as long as a lease is, not only while a sync is due, since
+  KeePassXC may save as the screen is locked for the suspend. When logind
+  announces a suspend or shutdown (`PrepareForSleep`,
+  `PrepareForShutdown`, read with `gdbus monitor`), the daemon lets go
+  once no sync was due or running for two seconds (`SETTLE`); a sync that
+  waits for an answer does not count. It takes the inhibitor again when
+  the system is back. Without `gdbus`, logind's limit ends the wait (5 s
+  by default, 30 s on some systems). logind refuses the inhibitor
   while it is suspending, waking up or shutting down; that is no error,
   and it is asked again every five seconds. No unanswered question holds
   the stop (see "one desktop question at a time" in the interaction

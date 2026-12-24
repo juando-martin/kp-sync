@@ -283,8 +283,7 @@ class QuestionTurn:
         self._asking = False
         self._ended = False
         self._waiting = {}  # key -> runs waiting that may share it
-        # Every run waiting for the window; only tests read it, to
-        # know a run waits before they let the open question end.
+        # Every run waiting for the window.
         self._queued = 0
         self._done = {}  # key -> answer, while runs wait for it
 
@@ -335,6 +334,11 @@ class QuestionTurn:
         with self._turn:
             self._ended = True
             self._turn.notify_all()
+
+    def waiting(self):
+        """How many callers wait for an answer now."""
+        with self._turn:
+            return bool(self._asking) + self._queued
 
     def _check(self):
         if self._ended:
@@ -741,14 +745,14 @@ class Controller:
     def production(cls, config):
         """Create a controller with the production system adapters."""
         from kp_sync.daemon.apps import AppManager
-        from kp_sync.daemon.inhibit import LogindInhibitor
+        from kp_sync.daemon.inhibit import LogindInhibitor, LogindWatch
         from kp_sync.daemon.rescue import RescueCoordinator
 
         directory = ensure_run_dir(config.profile)
         return cls(
             config,
             apps=AppManager(config),
-            inhibitor=LogindInhibitor(),
+            inhibitor=LogindInhibitor(watch=LogindWatch()),
             rescue=RescueCoordinator(config, directory),
         )
 
@@ -2616,7 +2620,9 @@ class Controller:
         if self.inhibitor is not None:
             self._tick_step(
                 "inhibitor",
-                lambda: self.inhibitor.update(bool(self.leases.leases)),
+                lambda: self.inhibitor.update(
+                    bool(self.leases.leases), ready or self._work_pending()
+                ),
             )
         if ready:
             future = self.queue_sync({"ui": "none"} if silent else None)
@@ -2632,6 +2638,20 @@ class Controller:
                 and not self.retiring
                 and self.inflight == 0
                 and self.queued_sync is None
+            )
+
+    def _work_pending(self):
+        """Whether a sync is due or running, for the inhibitor.
+
+        One that waits for the user does not count: nobody answers
+        while the system goes to sleep.
+        """
+        asking = self.question_turn.waiting()
+        with self.guard:
+            return (
+                self.triggers.due is not None
+                or self.queued_sync is not None
+                or self.inflight > asking
             )
 
     def _await_applications(self):

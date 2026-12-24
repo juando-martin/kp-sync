@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
+import re
 import subprocess
 import time
 from collections.abc import Callable, Sequence
@@ -17,12 +20,84 @@ RETRY = 60
 #: shutting down, which it says in these words (never translated).
 BUSY_RETRY = 5
 BUSY = "is already running"
+#: Seconds without pending work before an announced suspend or shutdown
+#: may go on: an application can still save while the screen is locked.
+SETTLE = 2
 
 
 class InhibitError(RuntimeError):
     """Raised when logind inhibitor acquisition or release fails."""
 
     pass
+
+
+class LogindWatch:
+    """Learn from logind's signals that the system suspends or stops."""
+
+    _SIGNAL = re.compile(
+        r"\.Manager\.(PrepareForSleep|PrepareForShutdown) \((true|false),"
+    )
+
+    def __init__(self, *, popen: Callable = subprocess.Popen) -> None:
+        """Create the watch; :meth:`poll` starts ``gdbus``."""
+        self._popen = popen
+        self._process: Any | None = None
+        self._buffer = b""
+        self._begun: set[str] = set()
+
+    def poll(self) -> bool:
+        """Whether a suspend or shutdown has been announced.
+
+        ``False`` as well when it cannot be known.
+        """
+        if self._process is None:
+            try:
+                self._process = logged(self._popen)(
+                    [
+                        "gdbus",
+                        "monitor",
+                        "--system",
+                        "--dest",
+                        "org.freedesktop.login1",
+                        "--object-path",
+                        "/org/freedesktop/login1",
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError:
+                return False
+            os.set_blocking(self._process.stdout.fileno(), False)
+        with contextlib.suppress(BlockingIOError):
+            self._buffer += os.read(self._process.stdout.fileno(), 65536)
+        *lines, self._buffer = self._buffer.split(b"\n")
+        for line in lines:
+            found = self._SIGNAL.search(line.decode("utf-8", "replace"))
+            if found and found[2] == "true":
+                self._begun.add(found[1])
+            elif found:
+                self._begun.discard(found[1])
+        if self._process.poll() is not None:
+            # The end of it would not be seen.
+            self._begun.clear()
+        return bool(self._begun)
+
+    def close(self) -> None:
+        """Stop ``gdbus`` and forget what it said."""
+        process, self._process = self._process, None
+        self._buffer = b""
+        self._begun.clear()
+        if process is None:
+            return
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=2)
+        process.stdout.close()
 
 
 class LogindInhibitor:
@@ -36,6 +111,7 @@ class LogindInhibitor:
         release_timeout: float = 3,
         command: Sequence[str] = ("systemd-inhibit",),
         clock: Callable[[], float] = time.monotonic,
+        watch: LogindWatch | None = None,
     ) -> None:
         """Configure the inhibitor subprocess and bounded timeouts.
 
@@ -45,6 +121,8 @@ class LogindInhibitor:
             release_timeout: Per-signal wait, capped at 10 seconds.
             command: Executable and fixed arguments for systemd-inhibit.
             clock: Monotonic clock for the retry after an early exit.
+            watch: Tells when a suspend or shutdown begins; without it
+                the inhibitor is held until logind's limit.
 
         Raises:
             ValueError: If either timeout is not positive.
@@ -58,6 +136,9 @@ class LogindInhibitor:
         self._clock = clock
         self._retry_at = 0.0
         self._busy = False
+        self._watch = watch
+        # When an announced suspend or shutdown last had to wait.
+        self._waited: float | None = None
         self._process: Any | None = None
 
     @property
@@ -146,16 +227,38 @@ class LogindInhibitor:
             )
         return True
 
-    def update(self, active: bool) -> None:
+    def _may_go(self, pending: bool) -> bool:
+        """Whether an announced suspend or shutdown need not wait."""
+        if self._watch is None or not self._watch.poll():
+            self._waited = None
+            return False
+        if self._process is None:
+            return True  # let go already, or never held: too late now
+        if pending or self._waited is None:
+            self._waited = self._clock()
+        return self._clock() - self._waited >= SETTLE
+
+    def update(self, active: bool, pending: bool = True) -> None:
         """Acquire while active work exists, otherwise release.
+
+        Args:
+            active: Something uses the daemon, so a save can come.
+            pending: A sync is due or running. Once a suspend or
+                shutdown has begun, the inhibitor is held only for this.
 
         Raises:
             InhibitError: If it cannot be acquired, or once when the
                 held one exited by itself (no logind, say); a new one is
                 tried after ``RETRY`` seconds.
         """
+        if not active:
+            self.close()
+            return
+        if self._may_go(pending):
+            self.release()
+            return
         process = self._process
-        if active and process is not None and process.poll() is not None:
+        if process is not None and process.poll() is not None:
             self._process = None
             self._retry_at = self._clock() + RETRY
             detail = ""
@@ -169,16 +272,16 @@ class LogindInhibitor:
                 "systemd-inhibit exited: "
                 f"{detail.strip() or process.returncode}"
             )
-        if active:
-            if self.acquired and self._clock() > self._retry_at + BUSY_RETRY:
-                self._busy = False  # held, not about to be refused again
-            if self._clock() >= self._retry_at:
-                self.acquire()
-        else:
-            self.release()
+        if self.acquired and self._clock() > self._retry_at + BUSY_RETRY:
+            self._busy = False  # held, not about to be refused again
+        if self._clock() >= self._retry_at:
+            self.acquire()
 
     def close(self) -> None:
-        """Release the inhibitor."""
+        """Release the inhibitor and stop watching logind."""
+        self._waited = None
+        if self._watch is not None:
+            self._watch.close()
         self.release()
 
     def __enter__(self) -> LogindInhibitor:

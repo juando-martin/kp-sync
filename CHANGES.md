@@ -45,6 +45,10 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- With a key drive attached or KeePassXC open, every suspend and shutdown
+  waited for the system's limit (5 to 30 seconds), even with nothing to
+  synchronize. The daemon now lets it go on two seconds after the last
+  synchronization.
 - Stopping the daemon, also at a logout or shutdown, could take 90 seconds
   when a question was open in a window: another one opened, and systemd
   killed the daemon in the end. Questions are now put off as soon as the
