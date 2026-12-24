@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from kp_sync import drive_key
+from kp_sync import boundvault, drive_key, locked_key
 from kp_sync.completion import alias_script
 from kp_sync.config import ConfigError, load_config
 from kp_sync.paths import ensure_private_directory
@@ -272,6 +272,9 @@ def setup(
     runtime_hub: bool = False,
     key_file: str | None = None,
     no_key_file: bool = False,
+    new_key_file: str | None = None,
+    key_backup: str | None = None,
+    unlocking_key: str | None = None,
     remote: str | None = None,
     rclone_config: str | None = None,
     drive_dir: str | None = None,
@@ -286,8 +289,12 @@ def setup(
     out: Callable[[str], None] = print,
     run: Callable[[Sequence[str]], int] | None = None,
     environ: dict[str, str] | None = None,
+    tool: boundvault.Boundvault | None = None,
 ) -> int:
     """Plan and (unless ``dry_run``) run the setup; the exit status.
+
+    ``new_key_file`` is where the key drive is mounted that opens a new,
+    encrypted key file, and ``key_backup`` where its backup is saved.
 
     ``interactive`` allows questions for missing answers and the
     confirmation; ``run`` runs one kp-sync command line (default: the
@@ -315,6 +322,16 @@ def setup(
         raise SetupError("give --hub or --runtime-hub, not both")
     if key_file is not None and no_key_file:
         raise SetupError("give --key-file or --no-key-file, not both")
+    if new_key_file is not None and (key_file is not None or no_key_file):
+        raise SetupError(
+            "--new-key-file excludes --key-file and --no-key-file"
+        )
+    if new_key_file is None and (key_backup or unlocking_key):
+        raise SetupError(
+            "--key-backup and --unlocking-key are for --new-key-file"
+        )
+    tool = tool or boundvault.Boundvault()
+    new_key = None
     drive_list = [parse_drive(spec) for spec in drives]
     home = Path(env.get("HOME") or Path.home()).expanduser()
     profiles = home / ".config" / "kp-sync"
@@ -329,6 +346,7 @@ def setup(
                 ("--runtime-hub", runtime_hub or None),
                 ("--key-file", key_file),
                 ("--no-key-file", no_key_file or None),
+                ("--new-key-file", new_key_file),
                 ("--remote", remote),
                 ("--rclone-config", rclone_config),
                 ("--drive-dir", drive_dir),
@@ -344,6 +362,19 @@ def setup(
                 + " (edit the profile to change them)."
             )
     else:
+        if (
+            interactive
+            and key_file is None
+            and not no_key_file
+            and new_key_file is None
+            and locked_key.available(tool)
+        ):
+            new_key_file, key_backup = _ask_new_key(answered)
+        if new_key_file is not None:
+            new_key = _plan_new_key(
+                tool, host, home, new_key_file, key_backup, unlocking_key
+            )
+            key_file = str(new_key.place.path)
         answers = _answers(
             host,
             hub=None if runtime_hub else hub,
@@ -362,6 +393,7 @@ def setup(
         _validated(text, env)
         if (
             answers.key_file is not None
+            and new_key is None
             and not Path(answers.key_file).expanduser().is_file()
         ):
             key_path = Path(answers.key_file).expanduser()
@@ -379,6 +411,11 @@ def setup(
         desktop=desktop,
     )
     out(f"kp-sync setup {host} will:")
+    if new_key is not None:
+        out("  First make a new key file, for a new database:")
+        for line in new_key.place.describe():
+            out(f"    {line}")
+        out(f"    Readable backup, read back and compared: {new_key.backup}")
     for number, step in enumerate(planned, 1):
         command = (
             "" if step.argv is None else f": kp-sync {shlex.join(step.argv)}"
@@ -404,6 +441,18 @@ def setup(
         if answered("Proceed? [y/N] ").strip().lower() not in {"y", "yes"}:
             out("Nothing was changed.")
             return 1
+    if new_key is not None:
+        out("==> make the key file")
+        try:
+            locked_key.create(
+                tool, new_key.place, new_key.mount, new_key.backup, out=out
+            )
+        except locked_key.LockedKeyError as exc:
+            raise SetupError(f"{exc}; nothing else was changed") from exc
+        out(
+            "Create the database with it as its key file. "
+            + locked_key.keepassxc_note(new_key.place.path)
+        )
     if run is None:
         from kp_sync.cli import _submit_nested
 
@@ -449,6 +498,61 @@ def setup(
         )
     )
     return 0
+
+
+@dataclass(frozen=True)
+class _NewKey:
+    place: locked_key.Place
+    mount: Path
+    backup: Path
+
+
+def _ask_new_key(ask: Callable[[str], str]) -> tuple[str | None, str | None]:
+    """Offer a new encrypted key file; the drive and the backup."""
+    mount = ask(
+        "For a new database, a key file can be made that is kept encrypted "
+        "here and opened by a key drive. Where is the drive mounted (empty: "
+        "no, use a key file that exists, or none)? "
+    ).strip()
+    if not mount:
+        return None, None
+    return (
+        mount,
+        ask(
+            "Where shall its readable backup be saved (a new file on another "
+            "disk, not here nor on the key drive)? "
+        ).strip(),
+    )
+
+
+def _plan_new_key(
+    tool, host, home: Path, mount: str, backup: str | None, unlocking_key
+) -> _NewKey:
+    if not backup:
+        raise SetupError(
+            "a new key file needs a backup first: give --key-backup PATH"
+        )
+    try:
+        place = locked_key.find_place(
+            tool,
+            host,
+            locked_key.default_file(host, home),
+            unlocking_key=unlocking_key,
+        )
+        planned = _NewKey(
+            place, Path(_absolute(mount)), Path(backup).expanduser().absolute()
+        )
+        if place.exists:
+            raise SetupError(
+                f"{place.file} exists already; if it is this database's, "
+                f"give --key-file {place.path} instead"
+            )
+        locked_key.check_backup_place(
+            planned.backup, planned.mount, place.file
+        )
+    except locked_key.LockedKeyError as exc:
+        raise SetupError(str(exc)) from exc
+    return planned
 
 
 def _answers(

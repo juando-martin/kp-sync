@@ -28,7 +28,15 @@ hold the details; design decisions live in the `design/` chapters.
 - `key_file` may name a file that boundvault publishes only while a key
   drive is plugged in (below `$XDG_RUNTIME_DIR/boundvault/`). While it is
   away, nothing asks for another key file or takes the password for wrong:
-  what needs it waits for the drive, and `doctor` reports no fault.
+  what needs it waits for the drive, and `doctor` reports no fault. If a
+  drive is plugged in and the file is still absent, the messages give
+  boundvault's reason. SSH sessions and relays keep their copy of the key
+  file until they end, also without the drive.
+- `key-file encrypt` keeps a profile's key file encrypted on this computer,
+  through boundvault, so that only a key drive opens it. The original is
+  not deleted. For a new database, `setup --new-key-file` and the New
+  database window make such a key file, after a backup of it was saved
+  and read back. `drive-setup --key-file` prepares further drives for it.
 - `drive-retire` also has boundvault seal the drive again without
   kp-sync's action, and asks for each bundle, such as the cloud
   credentials, whether to take it off. The drive can stay plugged in.

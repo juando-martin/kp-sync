@@ -63,8 +63,11 @@ def ssl_context(settings):
     return context
 
 
-def read_key_file(config):
-    """The key file's bytes, or None when the profile has none."""
+def read_key_file(config, run_dir=None):
+    """The key file's bytes, or None when the profile has none.
+
+    With ``run_dir``, an absent one is explained by the drives there.
+    """
     if config.key_file is None:
         return None
     try:
@@ -77,6 +80,8 @@ def read_key_file(config):
         if drive_key.is_away(config.key_file):
             raise RelayError(
                 str(drive_key.KeyFileAway(config.key_file))
+                if run_dir is None
+                else drive_key.explain(config.key_file, run_dir)
             ) from exc
         raise RelayError(f"cannot read key file: {exc}") from exc
 
@@ -316,7 +321,7 @@ def _run_locked(
         users_file = settings["users_file"] if settings["https_port"] else None
         if users_file is not None and os.path.lexists(users_file):
             users.load(users_file)
-        key = read_key_file(config)
+        key = read_key_file(config, run_dir)
         staging, _, _ = access_paths(config, run_dir)
         abandoned = clear_abandoned(config, run_dir)
         if abandoned:

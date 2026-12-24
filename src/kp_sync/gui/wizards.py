@@ -16,7 +16,9 @@ configuration is shown as plain text.
 from __future__ import annotations
 
 import threading
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt, Signal
 from PySide6.QtWidgets import (
@@ -117,8 +119,18 @@ class KeyFileField(QWidget):
 
     changed = Signal()
 
-    def __init__(self, placeholder: str, *, creatable: bool, suggest=None):
+    def __init__(
+        self,
+        placeholder: str,
+        *,
+        creatable: bool,
+        suggest=None,
+        lock=None,
+        profile=None,
+    ):
         super().__init__()
+        self._lock = lock
+        self._profile = profile or (lambda: "")
         self._suggest = suggest or (lambda: "~/data/kp-sync.keyx")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -134,6 +146,23 @@ class KeyFileField(QWidget):
             self.create.setAccessibleName(tr("Create a new key file"))
             self.create.clicked.connect(self.create_now)
             row.addWidget(self.create)
+        self.locked = None
+        if lock is not None:
+            # Shown once boundvault says that it can.
+            self.locked = QPushButton(tr("Create encrypted..."))
+            self.locked.setAccessibleName(
+                tr("Create a new key file, kept encrypted here")
+            )
+            self.locked.setToolTip(
+                tr("Readable only while a key drive is plugged in")
+            )
+            self.locked.setVisible(False)
+            self.locked.clicked.connect(self.create_locked)
+            row.addWidget(self.locked)
+            self.asking = Task(self)
+            self.asking.done.connect(
+                lambda can, error: self.locked.setVisible(can is True)
+            )
         layout.addLayout(row)
         self.none = QCheckBox(tr("No key file (password only)"))
         self.none.toggled.connect(self._toggled)
@@ -146,7 +175,25 @@ class KeyFileField(QWidget):
         self.edit.setEnabled(not checked)
         if self.create is not None:
             self.create.setEnabled(not checked)
+        if self.locked is not None:
+            self.locked.setEnabled(not checked)
         self.changed.emit()
+
+    def ask_lockable(self) -> None:
+        """Find out, without waiting, whether to offer it encrypted."""
+        if self._lock is not None and not self.asking.running:
+            self.asking.start(self._lock.available)
+
+    def create_locked(self) -> None:
+        profile = self._profile()
+        if not profile:
+            self._show(tr("Give the profile name first."))
+            return
+        dialog = LockedKeyDialog(self._lock, profile, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            path, text = dialog.created
+            self.edit.setText(str(path))
+            self._show(text)
 
     def value(self) -> str | None:
         """The path given, or ``None`` with no key file."""
@@ -191,6 +238,137 @@ class KeyFileField(QWidget):
     def _show(self, text: str) -> None:
         self.message.setText(text)
         self.message.setVisible(bool(text))
+
+
+@dataclass(frozen=True)
+class KeyLocking:
+    """What an encrypted key file needs.
+
+    ``available()`` says whether it can be offered, ``drives()`` lists
+    the mounted drives and ``create(profile, mountpoint, backup,
+    unlocking_key)`` returns its path and what to tell the user.
+    """
+
+    available: Callable
+    drives: Callable
+    create: Callable
+
+
+class LockedKeyDialog(QDialog):
+    """A new key file, kept encrypted here and opened by a key drive."""
+
+    def __init__(self, lock: KeyLocking, profile: str, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QComboBox, QFormLayout
+
+        self.setWindowTitle(tr("Create an encrypted key file"))
+        self._lock = lock
+        self._profile_name = profile
+        self.created = None
+        layout = QVBoxLayout(self)
+        layout.addWidget(
+            _label(
+                tr(
+                    "The key file is kept encrypted on this computer and is "
+                    "readable only while the key drive is plugged in. "
+                    "Before it is used, a readable backup is saved and read "
+                    "back. Choose a place for it that is neither on this "
+                    "computer nor on the key drive, and keep it safe: "
+                    "without it, losing this computer or the drives loses "
+                    "the database."
+                )
+            )
+        )
+        form = QFormLayout()
+        self.drive = QComboBox()
+        self.drive.setAccessibleName(tr("Key drive"))
+        self.drive.currentIndexChanged.connect(self._changed)
+        form.addRow(tr("Key drive"), self.drive)
+        row = QHBoxLayout()
+        self.backup = QLineEdit()
+        self.backup.setAccessibleName(tr("Backup of the key file"))
+        self.backup.textChanged.connect(self._changed)
+        row.addWidget(self.backup, 1)
+        browse = QPushButton(tr("Choose..."))
+        browse.setAutoDefault(False)
+        browse.clicked.connect(self._browse)
+        row.addWidget(browse)
+        form.addRow(tr("Backup of the key file"), row)
+        self.unlocking = QLineEdit()
+        self.unlocking.setPlaceholderText(tr("only if there are several"))
+        self.unlocking.setAccessibleName(tr("Unlocking key"))
+        form.addRow(tr("Unlocking key"), self.unlocking)
+        layout.addLayout(form)
+        self.message = _label("")
+        layout.addWidget(self.message)
+        buttons = QDialogButtonBox()
+        self.create_button = buttons.addButton(
+            tr("Create"), QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self.create_button.clicked.connect(self.create_now)
+        self.close_button = buttons.addButton(
+            QDialogButtonBox.StandardButton.Cancel
+        )
+        self.close_button.clicked.connect(self.reject)
+        layout.addWidget(buttons)
+        self.listing = Task(self)
+        self.listing.done.connect(self._listed)
+        self.acting = Task(self)
+        self.acting.done.connect(self._done)
+        self._changed()
+        self.listing.start(lock.drives)
+        self.resize(560, 320)
+
+    def _listed(self, drives, error) -> None:
+        for drive in drives or ():
+            self.drive.addItem(drive["mountpoint"])
+        if error or not drives:
+            self.message.setText(error or tr("No key drive is mounted."))
+        self._changed()
+
+    def _browse(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, tr("Backup of the key file"), "pass.keyx"
+        )
+        if path:
+            self.backup.setText(path)
+
+    def _changed(self, *_ignored) -> None:
+        self.create_button.setEnabled(
+            not self.acting.running
+            and bool(self.drive.currentText())
+            and bool(self.backup.text().strip())
+        )
+
+    def create_now(self) -> None:
+        if self.acting.running:
+            return
+        arguments = (
+            self._profile_name,
+            self.drive.currentText(),
+            self.backup.text().strip(),
+            self.unlocking.text().strip(),
+        )
+        self.message.setText(tr("Creating it..."))
+        self.acting.start(lambda: self._lock.create(*arguments))
+        self.create_button.setEnabled(False)
+        self.close_button.setEnabled(False)
+
+    def _done(self, created, error) -> None:
+        self.close_button.setEnabled(True)
+        if error:
+            self.message.setText(error)
+            self._changed()
+            return
+        self.created = created
+        self.accept()
+
+    def reject(self):
+        if self.acting.running:
+            return  # it is taken back or completed first
+        super().reject()
 
 
 def preview_text(preview: dict) -> str:
@@ -356,27 +534,44 @@ class PreviewPage(QWizardPage):
         self.view.setAccessibleName(tr("Preview"))
         layout.addWidget(self.view)
         self.ok = False
+        # Only where a bundle would let the drive open the key file.
+        self.key_file = QCheckBox(
+            tr("Also let the drive open this profile's encrypted key file")
+        )
+        self.key_file.setVisible(False)
+        self.key_file.clicked.connect(self.ask)
+        layout.addWidget(self.key_file)
         self.task = Task(self)
         self.task.done.connect(self.shown)
 
     def initializePage(self):
+        self.key_file.setChecked(False)
+        self.key_file.setVisible(False)
+        self.ask()
+
+    def ask(self, *_ignored):
         self.ok = False
+        self.key_file.setEnabled(False)
+        key_file = self.key_file.isChecked()
         self.view.setPlainText(tr("Asking drive-setup for its plan..."))
         wizard = self.wizard()
         drive = wizard.choose.selected()
         name = wizard.naming.name.text().strip()
         rclone = wizard.naming.rclone.isChecked()
         self.task.start(
-            lambda: self._preview(drive["mountpoint"], name, rclone)
+            lambda: self._preview(drive["mountpoint"], name, rclone, key_file)
         )
         self.completeChanged.emit()
 
     def shown(self, preview, error):
+        self.key_file.setEnabled(True)
         if error:
             self.view.setPlainText(tr("It cannot be set up:") + "\n" + error)
         else:
             self.ok = True
             self.view.setPlainText(preview_text(preview))
+            if (preview.get("boundvault") or {}).get("key_bundles"):
+                self.key_file.setVisible(True)
         self.completeChanged.emit()
 
     def isComplete(self):
@@ -418,7 +613,10 @@ class ApplyPage(QWizardPage):
         drive = wizard.choose.selected()
         name = wizard.naming.name.text().strip()
         rclone = wizard.naming.rclone.isChecked()
-        self.task.start(lambda: self._apply(drive["mountpoint"], name, rclone))
+        key_file = wizard.preview_page.key_file.isChecked()
+        self.task.start(
+            lambda: self._apply(drive["mountpoint"], name, rclone, key_file)
+        )
 
     def applied(self, outcome, error):
         self.finished = True
@@ -445,9 +643,9 @@ class DriveWizard(QWizard):
 
     Args:
         list_drives: Returns the mounted removable drives.
-        preview: ``(mountpoint, name, rclone)`` -> the drive-setup
+        preview: ``(mountpoint, name, rclone, key_file)`` -> its
             preview mapping (raises ``CommandError`` when refused).
-        apply: ``(mountpoint, name, rclone)`` -> ``Outcome``.
+        apply: ``(mountpoint, name, rclone, key_file)`` -> ``Outcome``.
     """
 
     def __init__(self, list_drives, preview, apply, parent=None):
@@ -1601,7 +1799,7 @@ class SettingsRecordDialog(QDialog):
 class NewProfilePage(QWizardPage):
     """Profile name, cloud folder, folders, key file and hub."""
 
-    def __init__(self, exists):
+    def __init__(self, exists, lock=None):
         super().__init__()
         self.setTitle(tr("A new database"))
         self.setSubTitle(
@@ -1630,6 +1828,8 @@ class NewProfilePage(QWizardPage):
             suggest=lambda: (
                 f"~/data/{self.profile.text().strip() or 'kp-sync'}.keyx"
             ),
+            lock=lock,
+            profile=lambda: self.profile.text().strip(),
         )
         self.key_file = self.key.edit
         self.key.changed.connect(self.completeChanged)
@@ -1678,6 +1878,9 @@ class NewProfilePage(QWizardPage):
         layout.addWidget(self.desktop)
         self.problem = _label("")
         layout.addWidget(self.problem)
+
+    def initializePage(self):
+        self.key.ask_lockable()
 
     def answers(self):
         from kp_sync.gui.commands import NewDatabase
@@ -2126,6 +2329,8 @@ class NewDatabaseWizard(QWizard):
         apply: ``(answers, saved_path)`` -> ``(succeeded, text)``.
         create: ``(path, password, key_file, name=)`` creates the
             database here (PLAN 28); ``None`` leaves only KeePassXC.
+        lock: How to make a key file that is kept encrypted here;
+            ``None`` never offers it.
     """
 
     def __init__(
@@ -2138,11 +2343,12 @@ class NewDatabaseWizard(QWizard):
         parent=None,
         *,
         create=None,
+        lock: KeyLocking | None = None,
     ):
         super().__init__(parent)
         self.setWindowTitle(tr("New database"))
         self.setWizardStyle(QWizard.WizardStyle.ClassicStyle)
-        self.profile_page = NewProfilePage(exists)
+        self.profile_page = NewProfilePage(exists, lock)
         self.plan_page = NewPlanPage(plan)
         self.database_page = NewDatabasePage(
             open_keepassxc, is_database, create=create
@@ -3491,6 +3697,11 @@ class Wizards:
             commands.new_database_apply,
             parent,
             create=commands.create_database_here,
+            lock=KeyLocking(
+                commands.can_lock_key_file,
+                commands.removable_drives,
+                commands.create_locked_key,
+            ),
         )
 
     def join_database_dialog(self, parent=None) -> JoinDatabaseDialog:
@@ -3526,11 +3737,11 @@ class Wizards:
         config = self.config
         return DriveWizard(
             commands.removable_drives,
-            lambda mount, name, rclone: commands.drive_setup_preview(
-                config, mount, name, rclone=rclone
+            lambda mount, name, rclone, key: commands.drive_setup_preview(
+                config, mount, name, rclone=rclone, key_file=key
             ),
-            lambda mount, name, rclone: commands.drive_setup(
-                config, mount, name, rclone=rclone
+            lambda mount, name, rclone, key: commands.drive_setup(
+                config, mount, name, rclone=rclone, key_file=key
             ),
             parent,
         )

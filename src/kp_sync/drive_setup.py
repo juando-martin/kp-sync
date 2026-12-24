@@ -453,6 +453,7 @@ def preview(
     name: str,
     *,
     rclone: bool = False,
+    key_file: bool = False,
     bundles: tuple[str, ...] = (),
     force_udevmon: bool = False,
     seal_only: bool = False,
@@ -495,6 +496,7 @@ def preview(
             tool=tool,
             bundles=tuple(bundles),
             rclone=rclone,
+            key_file=key_file,
             seal_only=seal_only,
             action=action,
             runner=runner,
@@ -505,6 +507,11 @@ def preview(
     if bundles:
         raise DriveSetupError(
             "--bundle is for boundvault, which this profile does not use here"
+        )
+    if key_file:
+        raise DriveSetupError(
+            "--key-file is for boundvault, which this profile does not use "
+            "here"
         )
     if action:
         raise DriveSetupError(
@@ -543,6 +550,7 @@ def setup(
     name: str,
     *,
     rclone: bool = False,
+    key_file: bool = False,
     bundles: tuple[str, ...] = (),
     force_udevmon: bool = False,
     seal_only: bool = False,
@@ -588,6 +596,7 @@ def setup(
             tool=tool,
             bundles=tuple(bundles),
             rclone=rclone,
+            key_file=key_file,
             seal_only=seal_only,
             action=action,
             runner=runner,
@@ -596,6 +605,32 @@ def setup(
         )
         for line in sealed.lines:
             out(line)
+        if sealed.key_bundles and ask is not None and not dry_run:
+            several = sealed.key_bundles
+            answer = ask(
+                (
+                    f"Add the bundle {several[0]} to the drive?"
+                    if len(several) == 1
+                    else f"Add which bundle ({', '.join(several)})?"
+                ),
+                len(several),
+            )
+            if answer is not None:
+                return setup(
+                    config,
+                    mountpoint,
+                    name,
+                    rclone=rclone,
+                    bundles=(*bundles, several[answer]),
+                    action=action,
+                    runner=runner,
+                    identify=identify,
+                    out=out,
+                    enrol=enrol,
+                    executable=executable,
+                    ask=ask,
+                    restart=restart,
+                )
         if dry_run:
             for line in sealed.hints:
                 out(line)
@@ -616,6 +651,11 @@ def setup(
     if bundles:
         raise DriveSetupError(
             "--bundle is for boundvault, which this profile does not use here"
+        )
+    if key_file:
+        raise DriveSetupError(
+            "--key-file is for boundvault, which this profile does not use "
+            "here"
         )
     if action:
         raise DriveSetupError(

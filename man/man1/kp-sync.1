@@ -595,8 +595,13 @@ Both take a key file path or
 the new database wizard can also
 .B Create key file...
 at a path chosen in a save dialog: a new random KeePassXC key file,
-mode 0600, never written over an existing file. It is the only time
-kp-sync writes a key file; keep a copy of it.
+mode 0600, never written over an existing file. Keep a copy of it.
+Where
+.B boundvault
+can,
+.B Create encrypted...
+makes one that is readable only while a key drive is plugged in, and
+saves a readable backup where you say.
 .B Forget cached passwords
 on the password page does what
 .B forget
@@ -707,7 +712,7 @@ and no other drive attached, also does what
 .B down
 does.
 .TP
-\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-bundle\fR \fINAME\fR]... [\fB\-\-action\fR \fINAME\fR] [\fB\-\-udevmon\fR | \fB\-\-seal\-only\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
+\fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-key\-file\fR] [\fB\-\-bundle\fR \fINAME\fR]... [\fB\-\-action\fR \fINAME\fR] [\fB\-\-udevmon\fR | \fB\-\-seal\-only\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
 Prepare a plugged key drive for this profile (needs udevmon 0.9.0 or
 later): check that udevmon and
 .B lsblk
@@ -754,6 +759,11 @@ adds an existing bundle, and
 .B \-\-rclone
 the one that holds an rclone configuration; which computers can read
 them is decided in boundvault, and the preview shows it.
+.B \-\-key\-file
+adds the one that brings the key to this profile's encrypted key file (see
+.BR "key\-file encrypt" );
+without it you are told, and on a terminal asked, if the drive will not
+open that file.
 If the drive publishes an rclone configuration that the profile does not
 use, the
 .B rclone_config
@@ -1072,7 +1082,26 @@ Also remove this profile's menu and autostart entries; they are kept
 otherwise.
 .RE
 .TP
-\fBsetup\fR \fIHOST\fR [\fB\-\-hub\fR \fIPATH\fR | \fB\-\-runtime\-hub\fR] [\fB\-\-key\-file\fR \fIPATH\fR | \fB\-\-no\-key\-file\fR] [\fB\-\-remote\fR \fIREMOTE\fR] [\fB\-\-rclone\-config\fR \fIPATH\fR] [\fB\-\-drive\-dir\fR \fINAME\fR] [\fB\-\-history\-dir\fR \fINAME\fR] [\fB\-\-drive\fR \fIMOUNT\fR=\fINAME\fR]... [\fB\-\-alias\fR \fINAME\fR] [\fB\-\-no\-desktop\fR] [\fB\-\-dry\-run\fR] [\fB\-\-yes\fR]
+\fBkey\-file encrypt\fR [\fB\-\-file\fR \fIPATH\fR] [\fB\-\-unlocking\-key\fR \fINAME\fR] [\fB\-\-dry\-run\fR] [\fB\-\-yes\fR] \fIMOUNTPOINT\fR
+Keep this profile's key file encrypted on this computer, readable only
+while a key drive is plugged in that brings its unlocking key (needs
+.B boundvault
+with locked files, and the drive mounted at
+.IR MOUNTPOINT ).
+The key file is encrypted as
+.I PATH
+(default
+.RI ~/.config/kp\-sync/ PROFILE .key.age),
+opened with the drive and compared, and only then
+.B key_file
+in the profile is changed. If a step fails, the profile stays as it was.
+The original is not deleted: do so yourself, once you have tried an
+independent copy of it. In KeePassXC, enter the new place once when you
+next unlock the database; it remembers it.
+.B \-\-unlocking\-key
+chooses boundvault's key if there are several.
+.TP
+\fBsetup\fR \fIHOST\fR [\fB\-\-hub\fR \fIPATH\fR | \fB\-\-runtime\-hub\fR] [\fB\-\-key\-file\fR \fIPATH\fR | \fB\-\-no\-key\-file\fR | \fB\-\-new\-key\-file\fR \fIMOUNTPOINT\fR \fB\-\-key\-backup\fR \fIPATH\fR [\fB\-\-unlocking\-key\fR \fINAME\fR]] [\fB\-\-remote\fR \fIREMOTE\fR] [\fB\-\-rclone\-config\fR \fIPATH\fR] [\fB\-\-drive\-dir\fR \fINAME\fR] [\fB\-\-history\-dir\fR \fINAME\fR] [\fB\-\-drive\fR \fIMOUNT\fR=\fINAME\fR]... [\fB\-\-alias\fR \fINAME\fR] [\fB\-\-no\-desktop\fR] [\fB\-\-dry\-run\fR] [\fB\-\-yes\fR]
 Set up this machine for profile
 .IR HOST :
 write
@@ -1095,6 +1124,14 @@ with
 .BR \-\-alias ,
 and
 .BR doctor .
+.B \-\-new\-key\-file
+first makes a key file for a new database, kept encrypted here and opened
+by the key drive mounted there (see
+.BR "key\-file encrypt" );
+its readable backup is saved at
+.B \-\-key\-backup
+and read back before anything uses it, and must be neither on this
+computer nor on the key drive.
 Missing answers are asked on a terminal; elsewhere they must be given,
 with
 .BR \-\-yes .

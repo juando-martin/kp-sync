@@ -192,7 +192,7 @@ def _open_hub(
     try:
         password, key_file = engine._request_credentials()
     except drive_key.KeyFileAway as exc:
-        raise SyncError(str(exc)) from exc
+        raise SyncError(engine._key_file_absent(exc)) from exc
     finally:
         # A password from KeePassXC is for this operation only.
         engine._browser_credentials = None

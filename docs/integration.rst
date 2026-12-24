@@ -42,7 +42,7 @@ Existing extension points
 * **boundvault:** a sealed key drive names the action ``kp-sync``, which
   ``drive-setup`` registers as ``drive-sync up|down --reason``
   (:mod:`kp_sync.boundvault`, :mod:`kp_sync.drive_sealing`,
-  :mod:`kp_sync.rclone_choice`), again only
+  :mod:`kp_sync.rclone_choice`, :mod:`kp_sync.locked_key`), again only
   through its command line and feature names.
 * **rclone credentials:** a separate provider publishes the rclone config;
   kp-sync only reads it and keeps a private per-profile copy

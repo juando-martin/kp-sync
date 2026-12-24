@@ -143,6 +143,7 @@ class SkeletonTest(unittest.TestCase):
                 "drive-sync",
                 "drive-setup",
                 "drive-retire",
+                "key-file",
                 "completion",
                 "setup",
                 "upgrade",

@@ -273,6 +273,53 @@
          rclone endpoint uses, and when `rclone_config` names a path
          outside boundvault's folder, or one in it that the served drives
          together do not publish.
+    - *An encrypted key file (owner, 2026-12-24; `locked_key.py`).*
+      boundvault can keep the KeePass key file encrypted on a computer
+      and publish it only while a drive that brings its unlocking key is
+      plugged in ("A key file that comes with a drive" in the interaction
+      chapter). kp-sync uses it only with the features `locked-files`,
+      `locked-write` and `locked-check`; without them nothing changes.
+      1. *Whose place.* A profile's locked file is called
+         `kp-sync-PROFILE` (`kp-sync` for the default profile), the
+         encrypted file `~/.config/kp-sync/PROFILE.key.age` unless told,
+         and it appears as `kp-sync-PROFILE/NAME` with the name of the
+         original (`pass.keyx` for a new one). The unlocking key is one
+         of `source show` that this computer can read; several are never
+         guessed. A computer that does not seal registers the file by
+         hand: only the sealing one knows the public half.
+      2. *Order.* Register, write through a pipe, have the drive open it
+         and compare (`locked check --against -`), publish
+         (`start --wait`), compare what was published. Only then is it
+         used. A failure takes back what was done here, in reverse order;
+         an encrypted file of unknown origin is named, never deleted, and
+         none is ever replaced.
+      3. *A new one* (`setup --new-key-file`, and **Create encrypted...**
+         in the New database window) is made in memory. Its readable
+         backup is written and read back first, and refused on this
+         computer's own filesystems, in memory and on the key drive: there
+         it would undo the encryption or be lost with it.
+      4. *An existing one* (`key-file encrypt`): `key_file` is changed
+         last. Once the profile names the new place, nothing is taken
+         back. The original stays; kp-sync never deletes it, only names
+         it, and advises to try an independent copy first.
+      5. `drive-setup --key-file` adds the bundle with the unlocking key;
+         without it, a drive that will not open the profile's file is
+         told, and the bundle offered (a question on the terminal, a box
+         in the window). With `--seal-only`, for other computers, any
+         bundle with an unlocking key will do, if it is the only one.
+         After the seal it offers the `key_file` line as it does
+         `rclone_config`, and only for a file with the contents of the
+         present key file; when that is missing it says so.
+      6. `doctor` (`boundvault:key-file`) fails when nothing publishes the
+         profile's key file or its encrypted file is missing, and on the
+         sealing computer warns of drives that do not open it.
+      7. *KeePassXC* must be told the new place once, by the user, at its
+         unlock window: it remembers the place, not the contents. Its
+         `--keyfile` is no help (sources of 2.6.6 and 2.7.10): it tries to
+         unlock at once without a password, which shows an error, and a
+         running KeePassXC gets only the file names. kp-sync does not
+         write KeePassXC's own settings. The advice comes when the place
+         changes.
     - The signing passphrase goes to the SSH agent or its window, never
       through kp-sync; `seal` may wait ten minutes for it, and as long
       before that for the passphrase of an encrypted source folder. A window

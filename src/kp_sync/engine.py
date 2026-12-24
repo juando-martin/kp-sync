@@ -451,8 +451,12 @@ class SyncEngine:
                             )
                         except KeyFileAway as exc:
                             if restore is not None:
+                                why = self._key_file_absent(exc)
                                 raise SyncError(
-                                    f"{exc} and repeat the restore"
+                                    f"{why} and repeat the restore"
+                                    if why == str(exc)
+                                    else f"{why}; repeat the restore once "
+                                    "it is there"
                                 ) from exc
                             result = self._key_file_pending(
                                 exc, attempt, dry_run=dry_run
@@ -2921,11 +2925,15 @@ class SyncEngine:
             restarted=attempt,
         )
 
+    def _key_file_absent(self, exc: KeyFileAway) -> str:
+        """Why it is not there, whether or not a drive is in."""
+        return drive_key.explain(exc.path, self.run_directory)
+
     def _key_file_pending(
         self, exc: KeyFileAway, attempt: int, *, dry_run: bool
     ) -> SyncResult:
         """Wait for the key drive; nothing has been written."""
-        reason = f"{exc}; copies were left unchanged"
+        reason = f"{self._key_file_absent(exc)}; copies were left unchanged"
         if not dry_run:
             PendingStore(self.run_directory).save(
                 drive_key.DECISION, reason, {}

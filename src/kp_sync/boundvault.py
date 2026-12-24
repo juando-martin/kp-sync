@@ -77,13 +77,31 @@ class Boundvault:
         self._features: frozenset[str] | None = None
 
     def run(
-        self, *words: str, input: str = "", timeout: float = 60
+        self,
+        *words: str,
+        input: str = "",
+        timeout: float = 60,
+        secret: bytes | None = None,
     ) -> subprocess.CompletedProcess:
         """Run ``boundvault WORDS``; ``NotInstalled`` if it cannot.
 
-        Its standard input is never the terminal's.
+        Its standard input is never the terminal's. ``secret`` goes
+        there as bytes, such as a key file, instead of ``input``.
         """
         try:
+            if secret is not None:
+                done = self.runner(
+                    ["boundvault", *words],
+                    input=secret,
+                    capture_output=True,
+                    timeout=timeout,
+                )
+                return subprocess.CompletedProcess(
+                    done.args,
+                    done.returncode,
+                    (done.stdout or b"").decode("utf-8", "replace"),
+                    (done.stderr or b"").decode("utf-8", "replace"),
+                )
             return self.runner(
                 ["boundvault", *words],
                 input=input,
@@ -243,6 +261,16 @@ class Boundvault:
                 "key-not-available",
             ),
         )
+
+
+def quoted(value: str) -> str:
+    """A string as TOML (and JSON) writes it."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def table(values: dict) -> str:
+    """A registration as boundvault reads it on standard input."""
+    return json.dumps(values, ensure_ascii=False)
 
 
 def registration(program: str, selection: list[str]) -> dict:

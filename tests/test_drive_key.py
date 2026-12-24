@@ -20,6 +20,7 @@ from kp_sync.endpoints import FileEndpoint
 from kp_sync.engine import SyncEngine, SyncError
 from kp_sync.history import sha256_file
 from kp_sync.pending import PendingStore
+from kp_sync.relay.service import RelayError, read_key_file
 from kp_sync.state import HistoryState
 from kp_sync.ui.base import UI
 from kp_sync.ui.none import NoneUI
@@ -229,6 +230,39 @@ class AwayTest(DriveKeyCase):
         self.assertEqual(merged.password, "left")
         self.assertEqual(merged.url, "https://right.example.test")
 
+    def test_with_a_drive_in_nobody_is_told_to_plug_it_in(self):
+        self.seed()
+        old = self.root / "old.kdbx"
+        shutil.copy(self.hub, old)
+        self.change_both()
+        self.pull()
+        before = self.contents()
+        cached = dict(self.keyring.keys)
+        ui = self.silent()
+        with (
+            patch("kp_sync.drives.list_drives", return_value=["a drive"]),
+            patch.object(
+                drive_key, "_problem", return_value="pass.key.age is damaged"
+            ),
+        ):
+            result = self.engine(ui).sync()
+            with self.assertRaisesRegex(
+                SyncError, "is damaged; repeat the restore once it is there"
+            ):
+                self.engine().restore("file", str(old))
+            config = self.config
+            with self.assertRaisesRegex(RelayError, "is damaged"):
+                read_key_file(config, self.run_dir)
+        # It still waits, asks nothing and judges no password.
+        self.assertEqual(result.action, "pending")
+        self.assertIn("although a key drive is plugged in", result.pending)
+        self.assertIn("pass.key.age is damaged", result.pending)
+        self.assertNotIn("plug it in", result.pending)
+        self.assertEqual(self.decisions(), {drive_key.DECISION})
+        self.assertEqual(ui.mock_calls, [])
+        self.assertEqual(self.contents(), before)
+        self.assertEqual(self.keyring.keys, cached)
+
     def test_one_change_needs_no_key_and_its_password_is_kept(self):
         # As without a cached password: checked by structure alone.
         self.seed()
@@ -400,7 +434,6 @@ class AwayTest(DriveKeyCase):
 class ReportTest(DriveKeyCase):
     def test_doctor_waits_only_for_a_key_file_that_comes_with_a_drive(self):
         from kp_sync.relay.doctor import relay_checks
-        from kp_sync.relay.service import RelayError, read_key_file
 
         def relay(config):
             return {name: ok for name, ok, _ in relay_checks(config)}

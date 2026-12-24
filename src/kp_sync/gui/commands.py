@@ -137,12 +137,20 @@ def removable_drives(*, runner=subprocess.run) -> list[dict]:
 
 
 def drive_setup_preview(
-    config, mountpoint: str | Path, name: str, *, rclone=False, runner=None
+    config,
+    mountpoint: str | Path,
+    name: str,
+    *,
+    rclone=False,
+    key_file=False,
+    runner=None,
 ) -> dict:
     """``drive-setup --dry-run --json``: what setting it up will do."""
     arguments = ["drive-setup", "--dry-run", "--json"]
     if rclone:
         arguments.append("--rclone")
+    if key_file:
+        arguments.append("--key-file")
     outcome = run(
         config,
         *arguments,
@@ -155,12 +163,20 @@ def drive_setup_preview(
 
 
 def drive_setup(
-    config, mountpoint: str | Path, name: str, *, rclone=False, runner=None
+    config,
+    mountpoint: str | Path,
+    name: str,
+    *,
+    rclone=False,
+    key_file=False,
+    runner=None,
 ) -> Outcome:
     """``drive-setup``: register the drive with udevmon and fill it."""
     arguments = ["drive-setup"]
     if rclone:
         arguments.append("--rclone")
+    if key_file:
+        arguments.append("--key-file")
     return run(
         config,
         *arguments,
@@ -664,6 +680,64 @@ def is_database(path: str | Path) -> bool:
     except (KdbxError, OSError, ValueError):
         return False
     return True
+
+
+def can_lock_key_file(*, runner=subprocess.run) -> bool:
+    """Whether a new key file can be kept encrypted on this computer."""
+    from kp_sync import locked_key
+    from kp_sync.boundvault import Boundvault, BoundvaultError
+
+    tool = Boundvault(runner)
+    if not locked_key.available(tool):
+        return False
+    try:
+        return bool(locked_key.unlocking_keys(tool.source_show()))
+    except (BoundvaultError, KeyError, TypeError):
+        return False
+
+
+def create_locked_key(
+    profile: str,
+    mountpoint: str,
+    backup: str,
+    unlocking_key: str | None = None,
+    *,
+    runner=subprocess.run,
+) -> tuple[Path, str]:
+    """Make a key file that is kept encrypted here, with its backup.
+
+    Returns:
+        Where it is while the drive is plugged in, and what to know.
+
+    Raises:
+        CommandError: Refused or failed; nothing was left behind, or
+            the message says what was.
+    """
+    from kp_sync import locked_key
+    from kp_sync.boundvault import Boundvault
+
+    if not backup.strip():
+        raise CommandError("the key file needs a backup: say where")
+    tool = Boundvault(runner)
+    lines: list[str] = []
+    try:
+        place = locked_key.find_place(
+            tool,
+            profile,
+            locked_key.default_file(profile),
+            unlocking_key=unlocking_key or None,
+        )
+        path = locked_key.create(
+            tool,
+            place,
+            Path(mountpoint),
+            Path(backup.strip()).expanduser().absolute(),
+            out=lines.append,
+        )
+    except locked_key.LockedKeyError as exc:
+        raise CommandError(str(exc)) from exc
+    lines.append(locked_key.keepassxc_note(path))
+    return path, "\n".join(lines)
 
 
 def create_database_here(

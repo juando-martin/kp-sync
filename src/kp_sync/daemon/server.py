@@ -601,7 +601,7 @@ class Controller:
         self.stopping = False
         self.last_notification = -float("inf")
         self.pending_error = None
-        self.key_wait_told = False
+        self.key_wait_told: set[str] = set()
         self.tick_failures = {}
         self.tick_retry_at = {}
         self.tick_last_error = {}
@@ -2069,7 +2069,7 @@ class Controller:
             if drive_key.is_away(self.config.key_file):
                 raise RuntimeError(
                     "no database copy yet: "
-                    f"{drive_key.KeyFileAway(self.config.key_file)}"
+                    + drive_key.explain(self.config.key_file, self.directory)
                 )
             if outcome.get("pending"):
                 raise RuntimeError(
@@ -2631,14 +2631,16 @@ class Controller:
             awaits_key = bool(pending) and set(pending) == {drive_key.DECISION}
             if awaits_key and not self.pending_error:
                 # Nothing to answer: the drive's arrival goes on. Once.
-                if display and not self.key_wait_told:
+                # Again only for another reason, as with a drive that is
+                # in but does not open the file.
+                reason = pending[drive_key.DECISION]["reason"]
+                if display and reason not in self.key_wait_told:
                     self._notify(
-                        "KeePass changes wait for the key file: "
-                        + pending[drive_key.DECISION]["reason"]
+                        f"KeePass changes wait for the key file: {reason}"
                     )
-                    self.key_wait_told = True
+                    self.key_wait_told.add(reason)
             elif pending_ok and not pending:
-                self.key_wait_told = False
+                self.key_wait_told.clear()
             if (
                 self.has_reachable_copy
                 and not awaits_key

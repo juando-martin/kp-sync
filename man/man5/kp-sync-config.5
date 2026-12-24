@@ -114,7 +114,11 @@ nothing asks for, checks or stages a key file.
 A key file below
 .I $XDG_RUNTIME_DIR/boundvault/
 comes with a key drive: while it is absent, a synchronization that needs
-it waits for the drive and asks nothing.
+it waits for the drive and asks nothing. SSH sessions and relays that are
+running when the drive leaves keep their copy of it until they end: end
+the session or relay to take it away.
+.B kp\-sync key\-file encrypt
+puts an existing key file there.
 .PP
 .BR hub ", " key_file
 and an endpoint's

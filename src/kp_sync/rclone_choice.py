@@ -163,7 +163,7 @@ def write(config, choice: Choice) -> None:
     )
 
 
-def _take_effect(config, runner, restart) -> str:
+def take_effect(config, runner, restart) -> str:
     """Have a running daemon use the new line, or say what is left."""
     from kp_sync.daemon_restart import restart_when_idle
     from kp_sync.services import ServiceError
@@ -229,5 +229,5 @@ def offer(
         out(f"The profile was not changed ({exc}); add the line by hand.")
         return False
     out(f"Written to {_file(config)}.")
-    out(_take_effect(config, runner, restart))
+    out(take_effect(config, runner, restart))
     return True

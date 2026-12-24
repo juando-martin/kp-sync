@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from kp_sync.boundvault import Boundvault
 from kp_sync.config import load_config
 from kp_sync.setup_host import SetupError, _write_new, setup
 
@@ -28,6 +29,9 @@ class SetupHostTest(unittest.TestCase):
         self.ran = []
         self.failing = None
 
+    def no_boundvault(self, argv, **_):
+        raise FileNotFoundError(argv[0])
+
     def run_command(self, argv):
         self.ran.append(argv)
         return 1 if self.failing and self.failing in argv else 0
@@ -37,6 +41,7 @@ class SetupHostTest(unittest.TestCase):
         options.setdefault("environ", self.environ)
         options.setdefault("run", self.run_command)
         options.setdefault("out", lines.append)
+        options.setdefault("tool", Boundvault(self.no_boundvault))
         status = setup("beta", **options)
         return status, "\n".join(lines)
 

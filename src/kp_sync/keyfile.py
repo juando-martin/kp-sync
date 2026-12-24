@@ -43,9 +43,20 @@ def create_key_file(path: str | Path) -> Path:
     """Write a new random key file at ``path``; return its path.
 
     Raises:
+        KeyFileError: As :func:`save_key_file`.
+    """
+    return save_key_file(path, key_file_text(secrets.token_bytes(32)))
+
+
+def save_key_file(path: str | Path, content: bytes) -> Path:
+    """Write ``content`` as a new key file at ``path``; return its path.
+
+    It is read back from the disk and compared.
+
+    Raises:
         KeyFileError: If the path exists (or is a link), its folder is
-            missing, or writing or syncing its folder fails. A file
-            written in part, or not synced, is removed.
+            missing, or writing, reading back or syncing its folder
+            fails. A file written in part, or not synced, is removed.
     """
     target = Path(path).expanduser()
     if not target.parent.is_dir():
@@ -64,7 +75,7 @@ def create_key_file(path: str | Path) -> Path:
         raise KeyFileError(f"cannot create {target}: {exc}") from exc
     try:
         with os.fdopen(descriptor, "wb") as output:
-            output.write(key_file_text(secrets.token_bytes(32)))
+            output.write(content)
             output.flush()
             os.fsync(output.fileno())
     except OSError as exc:
@@ -76,6 +87,11 @@ def create_key_file(path: str | Path) -> Path:
             os.fsync(directory)
         finally:
             os.close(directory)
+        with target.open("rb") as written:
+            # From the disk, not from memory, where the system obeys.
+            os.posix_fadvise(written.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+            if written.read() != content:
+                raise OSError("it reads back differently")
     except OSError as exc:
         # Not used by anything yet, and it might not survive a crash.
         target.unlink(missing_ok=True)

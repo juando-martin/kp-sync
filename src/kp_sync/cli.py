@@ -37,6 +37,7 @@ COMMANDS = (
     ("drive-sync", "Submit a udevmon drive event to the daemon"),
     ("drive-setup", "Register a key drive with udevmon and fill it"),
     ("drive-retire", "Decommission a key drive, present or not"),
+    ("key-file", "Keep the key file encrypted, opened by a key drive"),
     ("session", "Start a confined remote session"),
     ("service", "Manage the daemon, named SSH sessions, owners and relays"),
     ("relay", "Manage relay users, certificates and remote checks"),
@@ -358,6 +359,12 @@ def _build_parser() -> argparse.ArgumentParser:
                 help="the drive also carries rclone credentials",
             )
             command_parser.add_argument(
+                "--key-file",
+                action="store_true",
+                help="with boundvault: the drive also brings the key that "
+                "opens an encrypted key file",
+            )
+            command_parser.add_argument(
                 "--bundle",
                 action="append",
                 default=[],
@@ -394,6 +401,35 @@ def _build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="with --dry-run: emit the plan as JSON",
             )
+        elif name == "key-file":
+            command_parser.add_argument(
+                "action",
+                choices=("encrypt",),
+                help="encrypt: keep this profile's key file encrypted here "
+                "and use it from there; the original is not deleted",
+            )
+            command_parser.add_argument(
+                "mountpoint", help="where the key drive is mounted"
+            )
+            command_parser.add_argument(
+                "--file",
+                metavar="PATH",
+                help="the encrypted file (default: "
+                "~/.config/kp-sync/PROFILE.key.age)",
+            )
+            command_parser.add_argument(
+                "--unlocking-key",
+                metavar="NAME",
+                help="boundvault's key that opens it, if there are several",
+            )
+            command_parser.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="show what would be done, change nothing",
+            )
+            command_parser.add_argument(
+                "--yes", action="store_true", help="do not ask"
+            )
         elif name == "setup":
             command_parser.add_argument(
                 "host", metavar="HOST", help="profile name, normally the host"
@@ -417,6 +453,24 @@ def _build_parser() -> argparse.ArgumentParser:
                 "--no-key-file",
                 action="store_true",
                 help="the database has no key file: its password opens it",
+            )
+            key.add_argument(
+                "--new-key-file",
+                metavar="MOUNTPOINT",
+                help="for a new database: make a key file, kept encrypted "
+                "here and opened by the key drive mounted there "
+                "(boundvault); needs --key-backup",
+            )
+            command_parser.add_argument(
+                "--key-backup",
+                metavar="PATH",
+                help="where the new key file's readable backup is saved: "
+                "another disk, not this computer nor the key drive",
+            )
+            command_parser.add_argument(
+                "--unlocking-key",
+                metavar="NAME",
+                help="boundvault's key that opens it, if there are several",
             )
             for option, metavar, text in (
                 ("--remote", "REMOTE", "rclone cloud remote, e.g. Drive:kp"),
@@ -949,6 +1003,9 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 runtime_hub=args.runtime_hub,
                 key_file=args.key_file,
                 no_key_file=args.no_key_file,
+                new_key_file=args.new_key_file,
+                key_backup=args.key_backup,
+                unlocking_key=args.unlocking_key,
                 remote=args.remote,
                 rclone_config=args.rclone_config,
                 drive_dir=args.drive_dir,
@@ -1046,6 +1103,7 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                             args.mountpoint,
                             args.name,
                             rclone=args.rclone,
+                            key_file=args.key_file,
                             bundles=tuple(args.bundle),
                             force_udevmon=args.udevmon,
                             seal_only=args.seal_only,
@@ -1069,12 +1127,29 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
                 args.mountpoint,
                 args.name,
                 rclone=args.rclone,
+                key_file=args.key_file,
                 bundles=tuple(args.bundle),
                 force_udevmon=args.udevmon,
                 seal_only=args.seal_only,
                 action=args.action_name,
                 dry_run=args.dry_run,
                 enrol=enrol,
+                ask=_ask_which if sys.stdin.isatty() else None,
+            )
+        except _OPERATIONAL_ERRORS as exc:
+            error(str(exc))
+            return 1
+    if args.command == "key-file":
+        from kp_sync import locked_key
+
+        try:
+            return locked_key.encrypt(
+                load_config(args.config, profile=args.profile),
+                args.mountpoint,
+                file=args.file,
+                unlocking_key=args.unlocking_key,
+                dry_run=args.dry_run,
+                yes=args.yes,
                 ask=_ask_which if sys.stdin.isatty() else None,
             )
         except _OPERATIONAL_ERRORS as exc:

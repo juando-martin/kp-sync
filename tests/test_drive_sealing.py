@@ -52,6 +52,7 @@ class FakeBoundvault:
         self.action_error = ""
         self.changes = []  # what really changed something, in order
         self.timeouts = {}
+        self.locks = {}  # the registered locked files
         self.typed = []  # seals that may ask on the terminal
         self.typed_status = 0
 
@@ -126,6 +127,12 @@ class FakeBoundvault:
                     },
                 },
             )
+        if words[0] == "locked":
+            done = self._locked(argv, words[1:], kwargs.get("input"))
+            if not kwargs.get("text"):
+                done.stdout = done.stdout.encode()
+                done.stderr = done.stderr.encode()
+            return done
         if words[:2] == ["source", "apply"]:
             return self._apply(argv, json.loads(kwargs["input"]))
         if words[0] == "seal":
@@ -146,13 +153,18 @@ class FakeBoundvault:
                             "files": (
                                 []
                                 if self.locked
-                                else [i["dest"] for i in bundle["items"]]
+                                else [
+                                    i["dest"]
+                                    for i in bundle["items"]
+                                    if "dest" in i
+                                ]
                             ),
                         }
                         for bundle in self.bundles
                         if bundle["name"] in self.sealed["bundles"]
                     ],
                     "actions": [{"name": n} for n in self.sealed["actions"]],
+                    "locked": self._opened(),
                 },
             )
         if words == ["status", "--json"]:
@@ -161,6 +173,12 @@ class FakeBoundvault:
             return self._done(argv, {"drives": drives, "target": self.target})
         assert words[0] == "start", words
         self.changes.append("start")
+        for name in [item["name"] for item in self._opened()]:
+            content = self._open(name)
+            if content is not None:
+                path = self._published(name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
         names = self.sealed["actions"]
         return self._done(
             argv,
@@ -179,6 +197,112 @@ class FakeBoundvault:
             },
             1 if self.action_error else 0,
         )
+
+    # -- locked files, as boundvault's DESIGN section 15 has them ------
+    @staticmethod
+    def encrypted(recipient, content):
+        """Unreadable enough to notice a readable copy."""
+        return recipient.encode() + b"\n" + bytes(b ^ 0x55 for b in content)
+
+    def _published(self, name):
+        root = Path(os.environ["XDG_RUNTIME_DIR"], "boundvault")
+        return root / self.locks[name]["dest"]
+
+    def _brought(self):
+        """The unlocking keys that the drive has for this computer."""
+        carried = (self.sealed or {}).get("bundles", ())
+        return {
+            item["name"]: item["recipient"]
+            for bundle in self.bundles
+            if bundle["name"] in carried and not self.locked
+            for item in bundle["items"]
+            if item["type"] == "unlock-key"
+        }
+
+    def _open(self, name):
+        table = self.locks[name]
+        try:
+            data = Path(table["file"]).read_bytes()
+        except OSError:
+            return None
+        recipient, _, content = data.partition(b"\n")
+        if recipient.decode() != self._brought().get(table["key"]):
+            return None
+        return bytes(b ^ 0x55 for b in content)
+
+    def _opened(self):
+        return [
+            {
+                "name": name,
+                "dest": table["dest"],
+                "state": "unusable" if self._open(name) is None else "ok",
+                "problem": (
+                    f"cannot open {table['file']}"
+                    if self._open(name) is None
+                    else ""
+                ),
+            }
+            for name, table in self.locks.items()
+            if table["key"] in self._brought()
+        ]
+
+    def _locked(self, argv, words, given):
+        def refused(result, error):
+            return self._done(argv, {"result": result, "error": error}, 1)
+
+        if words[0] in self.failing:
+            status, result, error = self.failing[words[0]]
+            return self._done(argv, {"result": result, "error": error}, status)
+        if words == ["list", "--json"]:
+            entries = [
+                {
+                    "name": name,
+                    **{k: table[k] for k in ("key", "recipient", "file")},
+                    "path": str(self._published(name)),
+                    "exists": os.path.exists(table["file"]),
+                    "previous": False,
+                    "problem": "",
+                }
+                for name, table in self.locks.items()
+            ]
+            return self._done(argv, entries)
+        what, name = words[0], next(
+            word
+            for word in words[1:]
+            if word not in ("--json", "--against", "-")
+        )
+        if what == "add":
+            table = json.loads(given)
+            assert set(table) == {"key", "recipient", "file", "dest"}, table
+            if self.locks.get(name, table) != table:
+                return refused("exists", "registered differently")
+            self.locks[name] = table
+        elif what == "remove":
+            assert words == ["remove", name], words  # it has no --json
+            del self.locks[name]
+            self.changes.append("locked remove")
+            return subprocess.CompletedProcess(argv, 0, "Forgotten.", "")
+        elif what == "write":
+            assert words == ["write", "--json", name], words
+            assert isinstance(given, bytes) and given, given
+            file = Path(self.locks[name]["file"])
+            if file.exists():
+                return refused("exists", f"{file} exists")
+            file.parent.mkdir(parents=True, exist_ok=True)
+            recipient = self.locks[name]["recipient"]
+            file.write_bytes(self.encrypted(recipient, given))
+        else:
+            assert words[1:5] == ["--against", "-", "--json", name], words
+            if self.locks[name]["key"] not in self._brought():
+                return refused("key-not-on-drive", "no such key")
+            content = self._open(name)
+            if content is None:
+                return refused("unusable", "cannot be opened")
+            if content != given:
+                return refused("different", "not the same")
+            return self._done(argv, {"result": "ok"})
+        self.changes.append(f"locked {what}")
+        return self._done(argv, {"result": "ok"})
 
     def _apply(self, argv, steps):
         listed = json.loads(json.dumps(self.listed))

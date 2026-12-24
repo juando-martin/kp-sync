@@ -547,7 +547,8 @@ command printed is shown.
 - **New key drive** (G4, Drives page): pick a mounted writable removable
   drive (the rescue's read-only `lsblk`/`findmnt` discovery), name it
   for udevmon or boundvault (and whether it carries rclone
-  credentials), see `drive-setup --dry-run --json` (kp-sync's
+  credentials; in the preview, where a bundle would let it open the
+  profile's encrypted key file, a box to add that), see `drive-setup --dry-run --json` (kp-sync's
   explanation and udevmon's own dry run), then **Set up** runs
   `drive-setup`; udevmon or boundvault then attaches the drive and the daemon synchronizes it.
 - **Retire** (Drives page, a selected drive): `drive-retire --json`
@@ -653,7 +654,9 @@ command printed is shown.
   database" in the examples guide: profile name (refused when it
   exists), cloud folder, drive and history folders, key file (a path,
   with **Create key file...** to write a new one there, or **No key
-  file (password only)**; PLAN 26), hub in
+  file (password only)**; PLAN 26; where boundvault can, **Create
+  encrypted...** asks for the key drive and the backup's place and makes
+  one that only the drive opens), hub in
   RAM or a persistent path, desktop entries (off: they replace the
   KeePassXC entries). The plan is the cloud folder check (rclone
   `lsjson`: missing, empty, or in use, which is refused since it may

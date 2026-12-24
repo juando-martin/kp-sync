@@ -2677,12 +2677,12 @@ class DriveWizardTest(QtCase):
         self.release = threading.Event()
         self.release.set()
 
-        def default_preview(mount, name, rclone):
-            self.previews.append((mount, name, rclone))
+        def default_preview(mount, name, rclone, key_file):
+            self.previews.append((mount, name, rclone, key_file))
             return dict(PREVIEW, rclone=rclone)
 
-        def default_apply(mount, name, rclone):
-            self.applied.append((mount, name, rclone))
+        def default_apply(mount, name, rclone, key_file):
+            self.applied.append((mount, name, rclone, key_file))
             self.release.wait(5)
             return Outcome(0, "Drive key-daily is set up.")
 
@@ -2720,7 +2720,7 @@ class DriveWizardTest(QtCase):
         wizard = self.wizard()
         self.to_preview(wizard)
         self.wait_for(wizard.preview_page.isComplete)
-        self.assertEqual(self.previews, [("/m", "key-daily", False)])
+        self.assertEqual(self.previews, [("/m", "key-daily", False, False)])
         self.assertIn(
             "would add device key-daily",
             wizard.preview_page.view.toPlainText(),
@@ -2731,7 +2731,7 @@ class DriveWizardTest(QtCase):
         self.assertEqual(commit.text(), "Set up")
         wizard.next()
         self.wait_for(lambda: self.applied)
-        self.assertEqual(self.applied, [("/m", "key-daily", False)])
+        self.assertEqual(self.applied, [("/m", "key-daily", False, False)])
         cancel = wizard.button(QWizard.WizardButton.CancelButton)
         self.assertFalse(cancel.isEnabled())
         wizard.reject()
@@ -2750,8 +2750,30 @@ class DriveWizardTest(QtCase):
         self.settle(None, 0.1)
         self.assertEqual(len(self.applied), 1)
 
+    def test_the_key_file_s_bundle_is_offered_where_it_is_missing(self):
+        def ask(mount, name, rclone, key_file):
+            self.previews.append(key_file)
+            missing = [] if key_file else ["keepass"]
+            return dict(PREVIEW, boundvault={"key_bundles": missing})
+
+        wizard = self.wizard(preview=ask)
+        self.to_preview(wizard)
+        page = wizard.preview_page
+        self.wait_for(page.isComplete)
+        self.assertTrue(page.key_file.isVisible())
+        self.assertFalse(page.key_file.isChecked())
+        page.key_file.click()
+        # What is set up was shown first.
+        self.assertFalse(page.isComplete())
+        self.wait_for(page.isComplete)
+        self.assertEqual(self.previews, [False, True])
+        self.assertTrue(page.key_file.isVisible())
+        wizard.next()
+        self.wait_for(lambda: wizard.apply_page.finished)
+        self.assertEqual(self.applied, [("/m", "key-daily", False, True)])
+
     def test_a_refused_preview_cannot_be_applied(self):
-        def refuse(mount, name, rclone):
+        def refuse(mount, name, rclone, key_file):
             raise CommandError("ERROR: not a mounted directory: /m")
 
         wizard = self.wizard(preview=refuse)
@@ -2768,7 +2790,7 @@ class DriveWizardTest(QtCase):
 
     def test_a_failed_setup_is_shown(self):
         wizard = self.wizard(
-            apply=lambda mount, name, rclone: Outcome(
+            apply=lambda mount, name, rclone, key_file: Outcome(
                 1, "ERROR: udevmon failed"
             )
         )
@@ -2800,6 +2822,92 @@ class DriveWizardTest(QtCase):
         self.assertEqual(
             wizard.choose.problem.textFormat(), Qt.TextFormat.PlainText
         )
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 is not installed")
+class LockedKeyDialogTest(QtCase):
+    wait_for = DriveWizardTest.wait_for
+
+    def lock(self, available=True, error=None):
+        from kp_sync.gui.wizards import KeyLocking
+
+        self.created = []
+
+        def create(*arguments):
+            self.created.append(arguments)
+            if error:
+                raise CommandError(error)
+            return "/run/x/pass.keyx", "Saved. In KeePassXC, enter it once."
+
+        return KeyLocking(
+            lambda: available,
+            lambda: [{"identity": "S:1", "mountpoint": "/m"}],
+            create,
+        )
+
+    def field(self, **options):
+        from kp_sync.gui.wizards import KeyFileField
+
+        profile = options.pop("profile", "work")
+        field = KeyFileField(
+            "",
+            creatable=True,
+            lock=self.lock(**options),
+            profile=lambda: profile,
+        )
+        self.addCleanup(field.deleteLater)
+        field.show()
+        field.ask_lockable()
+        self.wait_for(lambda: not field.asking.running)
+        return field
+
+    def test_it_is_offered_only_where_boundvault_can(self):
+        self.assertTrue(self.field().locked.isVisible())
+        self.assertFalse(self.field(available=False).locked.isVisible())
+        field = self.field(profile="")
+        field.locked.click()
+        self.assertIn("profile name first", field.message.text())
+
+    def dialog(self, **options):
+        from kp_sync.gui.wizards import LockedKeyDialog
+
+        dialog = LockedKeyDialog(self.lock(**options), "work")
+        self.addCleanup(dialog.deleteLater)
+        dialog.show()
+        self.wait_for(lambda: dialog.drive.count())
+        # No key file without a backup.
+        self.assertFalse(dialog.create_button.isEnabled())
+        dialog.backup.setText("/other/pass.keyx")
+        self.assertTrue(dialog.create_button.isEnabled())
+        dialog.create_button.click()
+        self.assertFalse(dialog.create_button.isEnabled())
+        dialog.reject()
+        self.assertTrue(dialog.isVisible())
+        self.wait_for(lambda: not dialog.acting.running)
+        self.assertEqual(
+            self.created, [("work", "/m", "/other/pass.keyx", "")]
+        )
+        return dialog
+
+    def test_the_new_key_file_is_the_answer(self):
+        from PySide6.QtWidgets import QDialog
+
+        dialog = self.dialog()
+        self.assertEqual(dialog.result(), QDialog.DialogCode.Accepted)
+        with patch("kp_sync.gui.wizards.LockedKeyDialog") as opened:
+            opened.return_value = dialog
+            dialog.exec = lambda: QDialog.DialogCode.Accepted
+            field = self.field()
+            field.locked.click()
+        self.assertEqual(field.value(), "/run/x/pass.keyx")
+        self.assertIn("KeePassXC", field.message.text())
+
+    def test_a_refusal_is_shown_and_can_be_repeated(self):
+        dialog = self.dialog(error="no backup there; nothing was left behind")
+        self.assertTrue(dialog.isVisible())
+        self.assertIsNone(dialog.created)
+        self.assertIn("nothing was left", dialog.message.text())
+        self.assertTrue(dialog.create_button.isEnabled())
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

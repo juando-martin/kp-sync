@@ -433,8 +433,16 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
     not been synchronized when the drive is pulled stays in the hub until
     the drive is back; the runtime hub is kept meanwhile.
   - A restore, a relay, a session and `record-database` fail, saying to
-    plug the drive in. Relays and sessions already running keep what they
-    read at their start. `doctor` reports the absence as fine.
+    plug the drive in. `doctor` reports the absence as fine.
+  - Relays and SSH sessions already running keep the copy they made at
+    their start, also after the drive has left; ending the session or
+    relay takes it away (owner, 2026-12-24).
+  - With a key drive of the profile attached, "plug it in" would be wrong:
+    the messages then say that the file is absent although a drive is in,
+    with boundvault's reason (`locked` in `status --json`) or a pointer to
+    `boundvault status` (`drive_key.explain`), and `doctor` fails. It waits
+    all the same and judges no password. The notification comes once for
+    each reason.
 - A copy that opens with neither the cached password nor one learned in the
   run (an old pendrive with a former master key) gets its own key,
   `kp-sync:PROFILE:copy:SLOT`, so its password never replaces the main one.
@@ -467,6 +475,8 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
   hex, with the first four bytes of their SHA-256 as `Hash`), mode 0600,
   never overwriting (an existing path is refused) and never creating
   its directory. Everything else below still holds for it.
+  The one that is kept encrypted is under "An encrypted key file" in the
+  endpoints chapter.
 - The key file is read from its configured path; it is copied only into
   `$XDG_RUNTIME_DIR` (the directories exported to sessions), never
   elsewhere. If it

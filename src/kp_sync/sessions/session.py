@@ -413,7 +413,9 @@ def stage_session(
     if not config.hub.is_file() or config.hub.is_symlink():
         raise SessionError("no database copy is available to stage")
     if drive_key.is_away(config.key_file):
-        raise SessionError(str(drive_key.KeyFileAway(config.key_file)))
+        raise SessionError(
+            drive_key.explain(config.key_file, manager.run_directory)
+        )
     if config.key_file is not None and not config.key_file.is_file():
         raise SessionError(f"key file not found: {config.key_file}")
     manager.store.ensure()

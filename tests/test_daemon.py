@@ -793,6 +793,14 @@ class DaemonTest(unittest.TestCase):
         pending.save(DECISION, "plug it in", {})
         self.assertEqual(told(), waits)
         self.assertEqual(told(), [])
+        # Plugged in, but it does not open the file: that is news, once.
+        pending.save(DECISION, "it is damaged", {})
+        self.assertEqual(
+            told(), ["KeePass changes wait for the key file: it is damaged"]
+        )
+        self.assertEqual(told(), [])
+        pending.save(DECISION, "plug it in", {})
+        self.assertEqual(told(), [])
         self.assertIn("pending", controller.leases.leases)
         pending.save("sync", "a question", {})
         self.assertEqual(told(), question)

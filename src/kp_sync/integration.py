@@ -698,6 +698,7 @@ def boundvault_checks(
         )
     )
     checks += _published_checks(config, status, runtime_dir)
+    checks += _locked_checks(tool, config, status, names)
     return checks + _sealing_checks(tool, retired, names, required=True)
 
 
@@ -750,6 +751,76 @@ def _published_checks(
             )
         )
     return checks
+
+
+def _locked_checks(
+    tool, config: Config, status: dict, names: list[str]
+) -> list[Check]:
+    """Whether something publishes a key file of a key drive."""
+    from kp_sync import locked_key
+    from kp_sync.boundvault import BoundvaultError
+
+    name = "boundvault:key-file"
+    path = config.key_file
+    if not drive_key.comes_with_drive(path):
+        return []
+    if not locked_key.available(tool):
+        # A bundle may bring it; drive or no drive, key-file says more.
+        return []
+    try:
+        entry = locked_key.entry_at(locked_key.registered(tool), path)
+        shown = tool.source_show() if "source-show" in tool.features() else {}
+    except BoundvaultError as exc:
+        return [Check(name, False, str(exc))]
+    if entry is None:
+        running = [d for d in status.get("drives") or () if d.get("running")]
+        if path.is_file() or not running:
+            # A drive may carry the file itself: only one tells.
+            return [
+                Check(
+                    name,
+                    True,
+                    f"no encrypted file of this computer is {path}; a key "
+                    "drive has to carry it",
+                )
+            ]
+        return [
+            Check(
+                name,
+                False,
+                f"nothing publishes the key file {path}: no encrypted file "
+                "is registered for it (boundvault locked list), and the "
+                "drive plugged in does not carry it",
+            )
+        ]
+    problem = entry.get("problem") or (
+        None
+        if entry.get("exists")
+        else f"the encrypted file {entry.get('file')} is missing"
+    )
+    if problem:
+        return [Check(name, False, f"locked file {entry['name']}: {problem}")]
+    needed = set(locked_key.bundles_for(shown, entry))
+    lacking = [
+        str(drive.get("name"))
+        for drive in shown.get("drives") or ()
+        if set(names) & set((drive.get("after") or {}).get("actions") or ())
+        and not needed
+        & {b["name"] for b in (drive["after"].get("bundles") or ())}
+    ]
+    return [
+        Check(
+            name,
+            True,
+            (
+                "WARNING: these key drives do not open the key file: "
+                f"{', '.join(lacking)}; plug each in and run kp-sync "
+                "drive-setup --key-file MOUNTPOINT NAME"
+                if lacking and shown.get("can_seal")
+                else f"the key file is kept encrypted in {entry['file']}"
+            ),
+        )
+    ]
 
 
 def _profile_words(config: Config) -> list[str]:
@@ -1546,15 +1617,22 @@ def doctor(
             and os.access(key_path, os.R_OK)
         )
         key_away = drive_key.is_away(key_path)
+        away = str(drive_key.KeyFileAway(key_path))
+        # With a drive in, its absence is a fault that has a reason.
+        absent = (
+            drive_key.explain(key_path, run_directory, runner=runner)
+            if key_away
+            else away
+        )
         checks.append(
             Check(
                 "key-file",
-                key_ok or key_away,
+                key_ok or key_away and absent == away,
                 (
                     f"key file is readable: {key_path}"
                     if key_ok
                     else (
-                        f"{drive_key.KeyFileAway(key_path)} to use it"
+                        (f"{away} to use it" if absent == away else absent)
                         if key_away
                         else (
                             "configured key file is missing, unreadable, or a "

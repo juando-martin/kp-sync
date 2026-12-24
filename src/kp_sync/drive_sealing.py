@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from kp_sync import boundvault, rclone_choice, udevmon
+from kp_sync import boundvault, locked_key, rclone_choice, udevmon
 from kp_sync.drive_setup import (
     DriveSetupError,
     _profile_args,
@@ -71,6 +71,9 @@ class SealedPlan:
     seal_only: bool = False
     #: About ``rclone_config``: for a dry run, which asks nothing.
     hints: list[str] = field(default_factory=list)
+    #: Bundles of which the drive needs one to open the profile's key
+    #: file, and will have none.
+    key_bundles: list[str] = field(default_factory=list)
 
 
 def _udevmon_actions(runner: Runner) -> list[dict]:
@@ -191,7 +194,42 @@ def _carried(state: dict) -> str:
     return "; ".join(parts) or "nothing"
 
 
-def _plan_seal(result, tool, shown, config, name, bundles, rclone) -> None:
+def _add_key_bundle(result, tool, shown, config, chosen: list[str]) -> None:
+    """Add the bundle with what opens an encrypted key file."""
+    found = locked_key.key_bundles(
+        tool, config, shown, others=result.seal_only
+    )
+    if set(found) & set(chosen):
+        return
+    if len(found) != 1:
+        raise DriveSetupError(
+            "no boundvault bundle holds an unlocking key for the key file; "
+            "make one with boundvault source new-key NAME BUNDLE"
+            if not found
+            else "several boundvault bundles hold an unlocking key "
+            f"({_names(found)}); choose with --bundle NAME"
+        )
+    chosen += found
+
+
+def _note_missing_key(result, tool, shown, config, after: dict) -> None:
+    carried = [b["name"] for b in after.get("bundles") or ()]
+    try:
+        missing = locked_key.missing_bundles(tool, config, shown, carried)
+    except boundvault.BoundvaultError as exc:
+        result.lines.append(f"Whether it opens the key file: {exc}.")
+        return
+    if missing:
+        result.key_bundles = missing
+        result.lines.append(
+            "The drive will not open this profile's encrypted key file: "
+            f"that needs the bundle {' or '.join(missing)} (--key-file)."
+        )
+
+
+def _plan_seal(
+    result, tool, shown, config, name, bundles, rclone, key_file
+) -> None:
     """Plan on the computer that seals drives."""
     lines = result.lines
     listed = shown["drive"].get("name")
@@ -206,6 +244,8 @@ def _plan_seal(result, tool, shown, config, name, bundles, rclone) -> None:
         )
     result.device = listed or name
     chosen = _choose_bundles(shown, config, bundles, rclone)
+    if key_file:
+        _add_key_bundle(result, tool, shown, config, chosen)
     change = {
         "do": "drive-set",
         "name": result.device,
@@ -248,6 +288,7 @@ def _plan_seal(result, tool, shown, config, name, bundles, rclone) -> None:
     else:
         lines.append("boundvault: the drive need not be sealed again.")
     if not result.seal_only:
+        _note_missing_key(result, tool, shown, config, drive["after"] or {})
         result.hints = (
             _hints_after_seal(config, shown, drive["after"] or {})
             if result.seal
@@ -328,11 +369,11 @@ def _hints_after_seal(config, shown: dict, after: dict) -> list[str]:
     )
 
 
-def _plan_sealed_elsewhere(result, tool, bundles, rclone) -> None:
+def _plan_sealed_elsewhere(result, tool, config, bundles, asked) -> None:
     """Plan on a computer that only receives drives."""
     name = result.action_name
     seal = f"run {_seal_command(name)} on the computer that seals your drives"
-    if bundles or rclone:
+    if bundles or asked:
         raise DriveSetupError(
             "this computer does not seal drives, so it cannot choose what "
             f"one carries; {seal}, or use --udevmon to register it with "
@@ -359,6 +400,15 @@ def _plan_sealed_elsewhere(result, tool, bundles, rclone) -> None:
         result.lines.append(
             "boundvault: this computer cannot read all that it carries now ("
             f"{found.get('error') or found.get('result')})."
+        )
+    try:
+        problem = locked_key.not_opened(tool, config, found)
+    except boundvault.BoundvaultError as exc:
+        problem = f"not checked: {exc}"
+    if problem:
+        result.lines.append(
+            "Warning: the drive does not open this profile's encrypted key "
+            f"file: {problem}."
         )
 
 
@@ -521,6 +571,7 @@ def plan_sealed(
     tool: boundvault.Boundvault,
     bundles: tuple[str, ...] = (),
     rclone: bool = False,
+    key_file: bool = False,
     seal_only: bool = False,
     action: str | None = None,
     runner: Runner = subprocess.run,
@@ -558,7 +609,9 @@ def plan_sealed(
         result.lines += serial_warning(serial)
         if shown["can_seal"]:
             result.seal_only = seal_only
-            _plan_seal(result, tool, shown, config, name, bundles, rclone)
+            _plan_seal(
+                result, tool, shown, config, name, bundles, rclone, key_file
+            )
         elif seal_only:
             raise DriveSetupError(
                 "this computer does not seal drives ("
@@ -566,7 +619,9 @@ def plan_sealed(
                 "nothing was changed"
             )
         else:
-            _plan_sealed_elsewhere(result, tool, bundles, rclone)
+            _plan_sealed_elsewhere(
+                result, tool, config, bundles, rclone or key_file
+            )
             result.hints = _hints(config, tool, mount)
         if seal_only:
             result.lines.append(
@@ -631,6 +686,7 @@ def preview_sealed(planned: SealedPlan) -> dict:
             "action": planned.action_name,
             "register": planned.register,
             "seal_only": planned.seal_only,
+            "key_bundles": list(planned.key_bundles),
         },
     }
 
@@ -715,6 +771,15 @@ def apply_sealed(
         done = "run the command again to attach it"
         if config is not None:
             _offer_rclone(planned, tool, config, out, ask, runner, restart)
+            locked_key.offer(
+                tool,
+                config,
+                planned.mount,
+                out=out,
+                ask=ask,
+                runner=runner,
+                restart=restart,
+            )
         # A drive that is served already gets its action again only if
         # something changed, and then as "resealed", which starts
         # nothing: attach it here instead.

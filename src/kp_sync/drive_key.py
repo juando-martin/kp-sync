@@ -10,7 +10,9 @@ interaction chapter.
 """
 
 import os
+import subprocess
 from pathlib import Path
+from typing import Callable
 
 #: The pending decision that means only that the drive is awaited.
 DECISION = "key-file"
@@ -30,18 +32,82 @@ class KeyFileAway(RuntimeError):
         self.path = Path(path)
 
 
+def folder() -> Path | None:
+    """Where boundvault publishes files; ``None`` if nowhere."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime:
+        return None
+    return Path(os.path.normpath(Path(runtime) / "boundvault"))
+
+
 def comes_with_drive(path: str | os.PathLike[str] | None) -> bool:
     """Whether a key file's path is in boundvault's runtime folder."""
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if path is None or not runtime:
+    place = folder()
+    if path is None or place is None:
         return False
-    folder = Path(os.path.normpath(Path(runtime) / "boundvault"))
-    return folder in Path(os.path.normpath(path)).parents
+    return place in Path(os.path.normpath(path)).parents
 
 
 def is_away(path: str | os.PathLike[str] | None) -> bool:
     """Whether a key file that comes with a drive is absent now."""
     return comes_with_drive(path) and not os.path.isfile(path)
+
+
+def explain(
+    path: str | os.PathLike[str],
+    run_directory: str | os.PathLike[str],
+    *,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    identify: Callable[..., str] | None = None,
+) -> str:
+    """Why an absent key file is not there, for the user.
+
+    Without a key drive, that it comes with one. With one plugged in,
+    plugging it in is no advice: then what boundvault says of it.
+    """
+    from kp_sync.drives import DriveError, identify_drive, list_drives
+
+    away = str(KeyFileAway(path))
+    try:
+        attached = list_drives(
+            run_directory,
+            remove_stale=False,
+            identity_resolver=identify or identify_drive,
+        )
+    except (DriveError, OSError):
+        return away
+    if not attached:
+        return away
+    return (
+        f"the key file {path} is absent although a key drive is plugged in: "
+        + _problem(Path(path), runner)
+    )
+
+
+def _problem(path: Path, runner) -> str:
+    """What ``boundvault status`` says about the file at ``path``."""
+    from kp_sync.boundvault import Boundvault, BoundvaultError
+
+    look = "see boundvault status"
+    try:
+        status = Boundvault(runner).json("status", "--json")
+        dest = str(Path(os.path.normpath(path)).relative_to(folder()))
+        found = [
+            item
+            for drive in status.get("drives") or ()
+            for item in drive.get("locked") or ()
+            if item.get("dest") == dest
+        ]
+        said = next((i["problem"] for i in found if i.get("problem")), None)
+        if said:
+            return f"{said} ({look})"
+        if found or not any(
+            "locked" in drive for drive in status.get("drives") or ()
+        ):
+            return look
+        return f"the drive does not bring the key that opens it ({look})"
+    except (BoundvaultError, AttributeError, TypeError, ValueError):
+        return look
 
 
 def require(path: str | os.PathLike[str] | None) -> None:
