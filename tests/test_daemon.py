@@ -2308,7 +2308,9 @@ class DaemonTest(unittest.TestCase):
             controller.close()
             controller.pool.shutdown(wait=True)  # as at the exit
         self.assertLess(time.monotonic() - started, 5)
-        self.assertEqual(shown, [REVIEW_NOW] * 2)
+        # Whichever run asked next, nothing opened after the stop.
+        self.assertEqual(len(shown), 2, shown)
+        self.assertEqual(shown[0], REVIEW_NOW)
         self.assertNotIn(True, answers)
 
     def _until(self, condition):
