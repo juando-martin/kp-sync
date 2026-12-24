@@ -638,6 +638,19 @@ class IntegrationTest(unittest.TestCase):
             )
         self.assertTrue(away.ok)
         self.assertIn("comes with a key drive; plug it in", away.message)
+        # With a drive in, its absence is a fault.
+        with (
+            patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.runtime)}),
+            patch("kp_sync.drives.list_drives", return_value=["a drive"]),
+        ):
+            absent = key_check(
+                replace(
+                    self.config,
+                    key_file=Path(self.runtime, "boundvault/kp/pass.key"),
+                )
+            )
+        self.assertFalse(absent.ok)
+        self.assertIn("see boundvault status", absent.message)
         none = key_check(replace(self.config, key_file=None))
         self.assertTrue(none.ok)
         self.assertIn("password alone", none.message)

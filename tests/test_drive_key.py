@@ -3,6 +3,7 @@
 """A key file that is there only while a key drive is plugged in."""
 
 import builtins
+import contextlib
 import json
 import os
 import shutil
@@ -230,29 +231,28 @@ class AwayTest(DriveKeyCase):
         self.assertEqual(merged.password, "left")
         self.assertEqual(merged.url, "https://right.example.test")
 
-    def test_with_a_drive_in_nobody_is_told_to_plug_it_in(self):
-        self.seed()
-        old = self.root / "old.kdbx"
-        shutil.copy(self.hub, old)
-        self.change_both()
-        self.pull()
-        before = self.contents()
-        cached = dict(self.keyring.keys)
-        ui = self.silent()
+    @contextlib.contextmanager
+    def useless_drive(self):
+        """A drive is in, but it does not open the key file."""
         with (
             patch("kp_sync.drives.list_drives", return_value=["a drive"]),
             patch.object(
                 drive_key, "_problem", return_value="pass.key.age is damaged"
             ),
         ):
+            yield
+
+    def test_with_a_drive_in_nobody_is_told_to_plug_it_in(self):
+        self.seed()
+        self.change_both()
+        self.pull()
+        before = self.contents()
+        cached = dict(self.keyring.keys)
+        ui = self.silent()
+        with self.useless_drive():
             result = self.engine(ui).sync()
-            with self.assertRaisesRegex(
-                SyncError, "is damaged; repeat the restore once it is there"
-            ):
-                self.engine().restore("file", str(old))
-            config = self.config
             with self.assertRaisesRegex(RelayError, "is damaged"):
-                read_key_file(config, self.run_dir)
+                read_key_file(self.config, self.run_dir)
         # It still waits, asks nothing and judges no password.
         self.assertEqual(result.action, "pending")
         self.assertIn("although a key drive is plugged in", result.pending)
@@ -361,6 +361,11 @@ class AwayTest(DriveKeyCase):
         self.engine().sync()
         self.pull()
         with self.assertRaisesRegex(SyncError, "plug it in and repeat"):
+            self.engine().restore("file", str(old))
+        with (
+            self.useless_drive(),
+            self.assertRaisesRegex(SyncError, "damaged; repeat the restore"),
+        ):
             self.engine().restore("file", str(old))
         self.assertEqual(self.decisions(), set())
 

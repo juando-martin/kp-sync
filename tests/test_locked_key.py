@@ -171,6 +171,9 @@ class CreateTest(LockedCase):
         self.vault.failing = {}
         with patch.object(self.vault, "_opened", return_value=[]):
             self.failed("did not publish")
+        with patch.object(self.vault, "_open", return_value=b"another"):
+            with patch.object(locked_key, "_check", return_value=None):
+                self.failed("is not the key file")
         real = self.vault._locked
 
         def interrupted(argv, words, given):
