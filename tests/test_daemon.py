@@ -2253,6 +2253,102 @@ class DaemonTest(unittest.TestCase):
         self.assertIsInstance(desktop, _TakingTurns)
         self.assertIs(desktop.turn, controller.question_turn)
 
+    def test_an_open_question_does_not_hold_the_stop(self):
+        # Live check: the signal that stops the daemon also ends its
+        # open window, and the run waiting for that window then opened
+        # its own, for which the process waited until it was killed.
+        from kp_sync.engine import REVIEW_NOW
+        from kp_sync.ui.base import UIUnavailable
+
+        ended, second, late = (threading.Event() for _ in range(3))
+        self.addCleanup(late.set)
+        shown, answers = [], []
+
+        def confirm(prompt, *, default=False):
+            shown.append(prompt)
+            if len(shown) == 1:
+                ended.wait(10)
+                raise UIUnavailable("the Qt helper exited with status -15")
+            second.set()
+            late.wait(10)
+            return True
+
+        backend = create_autospec(UI, instance=True)
+        backend.confirm.side_effect = confirm
+        controller = self.controller()
+
+        def engine(ui):
+            def sync(*, dry_run=False):
+                if not isinstance(ui, UnlockedUI):
+                    self.fail("unexpected interface")
+                for prompt in (REVIEW_NOW, "And this?"):
+                    try:
+                        answers.append(ui.confirm(prompt))
+                    except UIUnavailable as exc:
+                        answers.append(str(exc))
+                return SyncResult(
+                    current=None, action="unchanged", classifications={}
+                )
+
+            return Mock(sync=sync)
+
+        controller.engine_factory = engine
+
+        def create(mode, **_):
+            return backend if mode == "gui" else NoneUI()
+
+        with patch("kp_sync.daemon.server.create_ui", create):
+            controller.queue_sync({"ui": "gui"})
+            self._until(lambda: shown)
+            controller.queue_sync({"ui": "gui"})
+            self._until(lambda: controller.question_turn._queued)
+            ended.set()
+            self.assertTrue(second.wait(5))
+            started = time.monotonic()
+            controller.close()
+            controller.pool.shutdown(wait=True)  # as at the exit
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(shown, [REVIEW_NOW] * 2)
+        self.assertNotIn(True, answers)
+
+    def _until(self, condition):
+        for _ in range(500):
+            if condition():
+                return
+            time.sleep(0.01)
+        self.fail("it did not happen")
+
+    def test_after_the_end_nothing_is_asked(self):
+        from kp_sync.daemon.server import QuestionTurn
+        from kp_sync.ui.base import UIUnavailable
+
+        turn = QuestionTurn()
+        shown = Mock()
+        held = threading.Event()
+        self.addCleanup(held.set)
+        raised = []
+
+        def ask(call):
+            try:
+                turn.ask("key", call)
+            except UIUnavailable as exc:
+                raised.append(str(exc))
+
+        threads = [
+            threading.Thread(target=ask, args=(call,), daemon=True)
+            for call in (lambda: held.wait(10), shown)
+        ]
+        threads[0].start()
+        self._until(lambda: turn._asking)
+        threads[1].start()
+        self._until(lambda: turn._queued)
+        turn.end()
+        for thread in threads:
+            thread.join(5)
+        ask(shown)
+        self.assertEqual(raised, ["the daemon is stopping"] * 3)
+        shown.assert_not_called()
+
     def test_a_later_question_is_asked_again(self):
         from kp_sync.daemon.server import QuestionTurn
 

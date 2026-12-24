@@ -9,10 +9,14 @@ import time
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from kp_sync.log import logged
+from kp_sync.log import info, logged
 
 #: Seconds before replacing an inhibitor that exited by itself.
 RETRY = 60
+#: The same while logind refuses because it is suspending, waking up or
+#: shutting down, which it says in these words (never translated).
+BUSY_RETRY = 5
+BUSY = "is already running"
 
 
 class InhibitError(RuntimeError):
@@ -53,6 +57,7 @@ class LogindInhibitor:
         self.command = tuple(command)
         self._clock = clock
         self._retry_at = 0.0
+        self._busy = False
         self._process: Any | None = None
 
     @property
@@ -98,6 +103,8 @@ class LogindInhibitor:
                     process.stderr.read().decode("utf-8", "replace").strip()
                 )
             self._process = None
+            if self._refused_for_now(detail):
+                return
             raise InhibitError(
                 "systemd-inhibit exited before acquiring the lock: "
                 f"{detail or process.returncode}"
@@ -126,6 +133,19 @@ class LogindInhibitor:
                 f"cannot release logind delay inhibitor: {exc}"
             ) from exc
 
+    def _refused_for_now(self, detail: str) -> bool:
+        """Whether logind is only busy: then retry soon, say it once."""
+        if BUSY not in detail:
+            return False
+        self._retry_at = self._clock() + BUSY_RETRY
+        if not self._busy:
+            self._busy = True
+            info(
+                "shutdown and sleep are not delayed for a sync yet: the "
+                "system is just suspending, waking up or shutting down"
+            )
+        return True
+
     def update(self, active: bool) -> None:
         """Acquire while active work exists, otherwise release.
 
@@ -142,12 +162,16 @@ class LogindInhibitor:
             if process.stderr is not None:
                 with process.stderr:
                     detail = process.stderr.read().decode("utf-8", "replace")
+            if self._refused_for_now(detail):
+                return
             raise InhibitError(
                 "shutdown and sleep are not delayed for a sync: "
                 "systemd-inhibit exited: "
                 f"{detail.strip() or process.returncode}"
             )
         if active:
+            if self.acquired and self._clock() > self._retry_at + BUSY_RETRY:
+                self._busy = False  # held, not about to be refused again
             if self._clock() >= self._retry_at:
                 self.acquire()
         else:

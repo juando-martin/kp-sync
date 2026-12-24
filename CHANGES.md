@@ -45,6 +45,12 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Fixed
 
+- Stopping the daemon, also at a logout or shutdown, could take 90 seconds
+  when a question was open in a window: another one opened, and systemd
+  killed the daemon in the end. Questions are now put off as soon as the
+  daemon begins to stop.
+- "Failed to inhibit ... is already running" just after a login or waking
+  up is no error any more; the request is repeated every 5 seconds.
 - `drive-setup` and `drive-retire` could not seal a drive where no program
   is installed that asks for the signing key's passphrase in a window. In
   a terminal they now ask there.

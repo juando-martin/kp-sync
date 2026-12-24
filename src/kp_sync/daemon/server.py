@@ -88,7 +88,7 @@ from kp_sync.paths import (
 )
 from kp_sync.pending import PendingError, PendingStore, _read_private_json
 from kp_sync.sessions.session import SessionManager, unfinished_reason
-from kp_sync.ui.base import UI
+from kp_sync.ui.base import UI, UIUnavailable
 from kp_sync.ui.factory import create_ui, progress_backend
 from kp_sync.ui.none import NoneUI
 from kp_sync.ui.progress import SyncProgress
@@ -270,11 +270,18 @@ class QuestionTurn:
     and only while runs wait for it. Safety confirmations (entry or
     size drops, foreign copies, a copy's key file) name no copy, so
     each run asks its own.
+
+    :meth:`end` defers every question once the daemon stops, open ones
+    included: Python waits for its worker threads before it exits, and
+    systemd's signal ends an open window without an answer, after which
+    the next run or question would open another. So each question runs
+    in a thread of its own that nothing waits for.
     """
 
     def __init__(self):
         self._turn = threading.Condition()
         self._asking = False
+        self._ended = False
         self._waiting = {}  # key -> runs waiting that may share it
         # Every run waiting for the window; only tests read it, to
         # know a run waits before they let the open question end.
@@ -282,8 +289,14 @@ class QuestionTurn:
         self._done = {}  # key -> answer, while runs wait for it
 
     def ask(self, key, call):
-        """Return ``call()``, or the answer just given to ``key``."""
+        """Return ``call()``, or the answer just given to ``key``.
+
+        Raises:
+            UIUnavailable: The daemon is stopping; also when it begins
+                to while the question is open.
+        """
         with self._turn:
+            self._check()
             share = key is not None and self._asking
             if share:
                 self._waiting[key] = self._waiting.get(key, 0) + 1
@@ -291,6 +304,7 @@ class QuestionTurn:
             try:
                 while self._asking:
                     self._turn.wait()
+                    self._check()
                     # Kept per key: another question starting first
                     # does not take this one's answer away.
                     if share and key in self._done:
@@ -306,7 +320,7 @@ class QuestionTurn:
             self._asking = True
         answered = False
         try:
-            answer = call()
+            answer = self._run(call)
             answered = True
             return answer
         finally:
@@ -315,6 +329,34 @@ class QuestionTurn:
                 if answered and key is not None and key in self._waiting:
                     self._done[key] = answer
                 self._turn.notify_all()
+
+    def end(self):
+        """Defer the open question, the waiting ones and all later."""
+        with self._turn:
+            self._ended = True
+            self._turn.notify_all()
+
+    def _check(self):
+        if self._ended:
+            raise UIUnavailable("the daemon is stopping")
+
+    def _run(self, call):
+        future = concurrent.futures.Future()
+
+        def answer():
+            try:
+                future.set_result(call())
+            except BaseException as exc:
+                future.set_exception(exc)
+            with self._turn:
+                self._turn.notify_all()
+
+        threading.Thread(target=log.carried(answer), daemon=True).start()
+        with self._turn:
+            while not future.done():
+                self._check()
+                self._turn.wait()
+        return future.result()
 
 
 class _TakingTurns(UI):
@@ -2633,6 +2675,9 @@ class Controller:
             configured, and closes adapters and worker pools.
         """
         self.stopping = True
+        # Whatever run waits for an answer then ends, or lets the final
+        # sync go first. The rescue question below does not pass here.
+        self.question_turn.end()
         deadline = self.clock() + 85
         self._await_applications()
         reserve = (

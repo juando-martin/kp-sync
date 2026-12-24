@@ -249,7 +249,11 @@ command is a short client that sends it a request over a Unix socket.
   (default 90 s). While a lease is held it takes a logind *delay*
   inhibitor for shutdown and sleep, released after the final sync (or
   after logind's `InhibitDelayMaxSec`), so shutdown and suspend wait for
-  it. Logout cannot be delayed this way.
+  it. Logout cannot be delayed this way. logind refuses the inhibitor
+  while it is suspending, waking up or shutting down; that is no error,
+  and it is asked again every five seconds. No unanswered question holds
+  the stop (see "one desktop question at a time" in the interaction
+  chapter).
   *Order.* When the user's systemd stops, KeePassXC must save before the
   final sync, and the provider must withdraw the credentials after it.
   Each user of something is ordered `After=` its provider, so it stops

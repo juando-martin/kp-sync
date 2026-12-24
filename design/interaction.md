@@ -216,7 +216,12 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
   of asking again; the password is still checked against its own
   copies. Every other question, safety confirmations above all (they
   name no copy), is asked of each run. An answer is kept only while
-  runs wait for it, never for a later question.
+  runs wait for it, never for a later question. When the daemon begins
+  to stop, the open question, the waiting ones and all later ones defer
+  at once (`QuestionTurn.end`): systemd's signal also ends an open
+  window, and without this the next run opened its own, for which the
+  process waited until systemd killed it. Only the rescue question is
+  asked after that.
 - **Idempotent triggers.** udevmon fires `startup` again on every restart.
   `attach` of an attached drive and `up` or `run` with the application
   already running only cause a sync.

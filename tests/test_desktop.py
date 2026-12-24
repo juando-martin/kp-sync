@@ -1472,6 +1472,47 @@ class DesktopTest(unittest.TestCase):
             inhibitor.update(True)
         self.assertEqual(len(started), 2)
 
+    def test_a_busy_logind_is_no_error_and_asked_again_soon(self):
+        words = (
+            "Failed to inhibit: The operation inhibition has been requested "
+            "for is already running"
+        )
+        now = [100.0]
+        started = []
+
+        def popen(argv, **kwargs):
+            started.append(
+                subprocess.Popen(
+                    ["sh", "-c", 'echo "$1" >&2; exit 1', "sh", words],
+                    **kwargs,
+                )
+            )
+            if len(started) == 2:
+                started[-1].wait()  # refused before the first look
+            return started[-1]
+
+        inhibitor = LogindInhibitor(popen=popen, clock=lambda: now[0])
+        self.addCleanup(inhibitor.close)
+        with patch("kp_sync.daemon.inhibit.info") as told:
+            with patch.object(subprocess.Popen, "poll", return_value=None):
+                inhibitor.update(True)
+                inhibitor.update(True)
+            started[0].wait()
+            inhibitor.update(True)
+            now[0] += 4
+            inhibitor.update(True)
+            self.assertEqual(len(started), 1)
+            now[0] += 2
+            inhibitor.update(True)
+            inhibitor.update(True)
+            self.assertEqual(len(started), 2)
+            now[0] += 6
+            with patch.object(subprocess.Popen, "poll", return_value=None):
+                inhibitor.update(True)
+                inhibitor.update(True)
+        self.assertEqual(len(started), 3)
+        told.assert_called_once()
+
     def test_inhibitor_forces_release_after_bounded_wait(self):
         class Process:
             def __init__(self):
