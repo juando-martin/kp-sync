@@ -30,7 +30,7 @@ hold the details; design decisions live in the `design/` chapters.
   away, nothing asks for another key file or takes the password for wrong:
   what needs it waits for the drive, and `doctor` reports no fault. If a
   drive is plugged in and the file is still absent, the messages give
-  boundvault's reason. SSH sessions and relays keep their copy of the key
+  boundvault's reason, and kp-sync goes on once the file is there. SSH sessions and relays keep their copy of the key
   file until they end, also without the drive.
 - `key-file encrypt` keeps a profile's key file encrypted on this computer,
   through boundvault, so that only a key drive opens it. The original is

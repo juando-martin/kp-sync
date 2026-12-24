@@ -443,6 +443,14 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
     `boundvault status` (`drive_key.explain`), and `doctor` fails. It waits
     all the same and judges no password. The notification comes once for
     each reason.
+  - The file can come back without an arrival: boundvault publishes a
+    repaired one and runs no program. So when only the decision `key-file`
+    is pending, the daemon's tick looks for the file and synchronizes once
+    when it is there. If the drive's `up` found no hub and so started no
+    application, it is repeated instead, unless the drive has left or
+    something was started since.
+  - After "review now?" it is looked for once more, before the password is
+    asked: the drive may have left while that window was open.
 - A copy that opens with neither the cached password nor one learned in the
   run (an old pendrive with a former master key) gets its own key,
   `kp-sync:PROFILE:copy:SLOT`, so its password never replaces the main one.

@@ -602,6 +602,10 @@ class Controller:
         self.last_notification = -float("inf")
         self.pending_error = None
         self.key_wait_told: set[str] = set()
+        # Whether the return of the key file has been acted on, and the
+        # drive's arrival that could start nothing without it.
+        self.key_return_seen = False
+        self.unlaunched = None
         self.tick_failures = {}
         self.tick_retry_at = {}
         self.tick_last_error = {}
@@ -2001,6 +2005,45 @@ class Controller:
         with self.guard:
             detach_drive(self.directory, identity)
             self.leases.release(f"drive:{identity}")
+            if (self.unlaunched or {}).get("drive_id") == identity:
+                self.unlaunched = None
+
+    def _waits_for_key_file(self):
+        """Whether only the key file of a key drive is waited for."""
+        if drive_key.is_away(self.config.key_file):
+            return True
+        # It may have come since the synchronization ended.
+        decisions = PendingStore(self.directory).load()["decisions"]
+        return set(decisions) == {drive_key.DECISION}
+
+    def _key_file_returned(self, awaits_key):
+        """Go on when the key file is there again without an arrival.
+
+        boundvault publishes a repaired one and runs no program then.
+        Returns an arrival to repeat, if its application did not start.
+        """
+        if not drive_key.comes_with_drive(
+            self.config.key_file
+        ) or drive_key.is_away(self.config.key_file):
+            self.key_return_seen = False
+            return None
+        if not awaits_key and self.unlaunched is None:
+            self.key_return_seen = False
+            return None
+        if (
+            self.key_return_seen
+            or self.stopping
+            or self.inflight
+            or self.queued_sync is not None
+            or self.triggers.running
+        ):
+            return None  # done, or an arrival, say, is seeing to it
+        # Once for each return: the poll repeats a run that fails.
+        self.key_return_seen = True
+        request, self.unlaunched = self.unlaunched, None
+        if request is None:
+            self.triggers.trigger(immediate=True)
+        return request
 
     def _run(self, request, connection):
         if self.apps is None:
@@ -2015,6 +2058,7 @@ class Controller:
                     environment=request.get("environment", {}),
                 )
             if existing is not None:
+                self.unlaunched = None
                 self._refresh_apps(force=True)
                 return {"action": "activated existing application"}
         # A bounded prestart cannot leave a terminal question using the
@@ -2066,6 +2110,12 @@ class Controller:
             )
             return {**outcome, "action": "drive is retired"}
         if not self.config.hub.is_file():
+            if request["command"] == "up" and self._waits_for_key_file():
+                with self.guard:
+                    if f"drive:{request.get('drive_id')}" in (
+                        self.leases.leases
+                    ):
+                        self.unlaunched = dict(request)
             if drive_key.is_away(self.config.key_file):
                 raise RuntimeError(
                     "no database copy yet: "
@@ -2114,6 +2164,7 @@ class Controller:
                 interactive=request.get("interactive", False),
                 environment=request.get("environment", {}),
             )
+        self.unlaunched = None
         self._refresh_apps(force=True)
         return outcome
 
@@ -2654,8 +2705,14 @@ class Controller:
                 )
                 self._notify(message)
                 self.last_notification = self.clock()
+            arrival = (
+                self._key_file_returned(awaits_key) if pending_ok else None
+            )
             ready = self.triggers.ready() and self.pending_error is None
             silent = self.triggers.start() if ready else False
+        if arrival is not None:
+            info("the key file is there: repeating the drive's arrival")
+            self.accept(arrival)
         if self.inhibitor is not None:
             self._tick_step(
                 "inhibitor",

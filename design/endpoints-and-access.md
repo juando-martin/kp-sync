@@ -297,7 +297,8 @@
          in the New database window) is made in memory. Its readable
          backup is written and read back first, and refused on this
          computer's own filesystems, in memory and on the key drive: there
-         it would undo the encryption or be lost with it.
+         it would undo the encryption or be lost with it. Another disk
+         inside the computer is accepted, and the manual warns of it.
       4. *An existing one* (`key-file encrypt`): `key_file` is changed
          last. Once the profile names the new place, nothing is taken
          back. The original stays; kp-sync never deletes it, only names

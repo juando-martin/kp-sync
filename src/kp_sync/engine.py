@@ -433,6 +433,9 @@ class SyncEngine:
                 self.config.sync["lock_timeout"],
                 ask_first=self.config.ui["ask_first"],
                 on_pause=lambda: self._credentials_hook("pause_run"),
+                before_password=lambda: drive_key.require(
+                    self.config.key_file
+                ),
             )
             self._credentials_hook("begin_run")
             try:
@@ -6030,8 +6033,11 @@ class _UnlockedUI(UI):
         *,
         ask_first=False,
         on_pause=None,
+        before_password=None,
     ) -> None:
         self.backend = backend
+        #: Raises if a password is of no use now.
+        self.before_password = before_password
         self.on_pause = on_pause
         self.lock_fd = lock_fd
         self.timeout = timeout
@@ -6072,6 +6078,9 @@ class _UnlockedUI(UI):
         """Request a password only after the first-question gate."""
         if not self._approve():
             return None
+        if self.before_password is not None:
+            # The key drive may have left while the opener was open.
+            self.before_password()
         if slot is None:
             return self._call(self.backend.password, prompt)
         return self._call(self.backend.password, prompt, slot=slot)
@@ -6080,6 +6089,8 @@ class _UnlockedUI(UI):
         """Request external credentials outside the flock and gate."""
         if not self._approve():
             return None
+        if self.before_password is not None:
+            self.before_password()
         return self._call(self.backend.credential_lookup, lookup)
 
     def file_path(self, prompt: str) -> Path | None:

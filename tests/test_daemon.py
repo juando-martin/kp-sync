@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -810,6 +811,178 @@ class DaemonTest(unittest.TestCase):
         self.assertEqual(told(), [])
         pending.save(DECISION, "plug it in", {})
         self.assertEqual(told(), waits)
+
+    def _key_drive_controller(self):
+        """A daemon whose key file comes with a drive; it is away."""
+        from kp_sync.drive_key import DECISION
+        from kp_sync.pending import PendingStore
+
+        self.config = replace(
+            self.config, key_file=self.root / "boundvault/kp-sync/pass.key"
+        )
+        self.config.key_file.parent.mkdir(parents=True)
+
+        def sync():
+            pending = PendingStore(controller.directory)
+            if self.config.key_file.is_file():
+                pending.resolve(DECISION)
+                self.config.hub.parent.mkdir(parents=True, exist_ok=True)
+                self.config.hub.write_bytes(b"synthetic")
+                return SyncResult(
+                    current=hashlib.sha256(b"synthetic").hexdigest(),
+                    action="committed",
+                    classifications={},
+                )
+            pending.save(DECISION, "it is damaged", {})
+            return SyncResult(
+                current=None,
+                action="pending",
+                classifications={},
+                pending="it is damaged",
+            )
+
+        controller = self.controller(sync)
+        controller.drive_resolver = lambda mount, **_: "SERIAL:UUID"
+        controller.apps = Mock()
+        controller.apps.running_pids.return_value = []
+        controller.apps.refresh.return_value = []
+        controller.config.daemon["poll_interval"] = 0
+        # The drive stays, though no filesystem has its identity.
+        controller._reconcile_drives = lambda: (set(), False)
+        return controller
+
+    def _tick_and_settle(self, controller):
+        """One tick, and the end of what it started."""
+        accepted = []
+        real = controller.accept
+
+        def accept(request, owner=None):
+            accepted.append((request["command"], real(request, owner)))
+            return accepted[-1][1]
+
+        with patch.object(controller, "accept", accept):
+            controller.tick()
+        for _, future in accepted:
+            future.exception(5)
+        deadline = time.monotonic() + 5
+        while (
+            controller.queued_sync is not None
+            or controller.inflight
+            or controller.triggers.running
+        ):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        return [command for command, _ in accepted]
+
+    def test_the_key_file_s_return_is_noticed_without_an_arrival(self):
+        controller = self._key_drive_controller()
+        controller.queue_sync().result(5)
+        self._tick_and_settle(controller)
+        waiting = len(self.calls)
+        self._tick_and_settle(controller)
+        self.assertEqual(len(self.calls), waiting)  # still away
+        self.config.key_file.write_bytes(b"key")
+        self.assertEqual(self._tick_and_settle(controller), [])
+        self.assertEqual(len(self.calls), waiting + 1)
+        self._tick_and_settle(controller)
+        self.assertEqual(len(self.calls), waiting + 1)
+        controller.apps.start.assert_not_called()
+
+    def test_a_return_that_does_not_help_is_acted_on_once(self):
+        from kp_sync.drive_key import DECISION
+        from kp_sync.pending import PendingStore
+
+        controller = self._key_drive_controller()
+        PendingStore(controller.directory).save(DECISION, "away", {})
+        self.config.key_file.write_bytes(b"key")
+        with patch.object(controller, "queue_sync") as queue:
+            queue.return_value.add_done_callback = lambda done: done(None)
+            for _ in range(3):
+                controller.tick()
+            self.assertEqual(queue.call_count, 1)
+            # Away and back once more is another return.
+            self.config.key_file.unlink()
+            controller.tick()
+            self.config.key_file.write_bytes(b"key")
+            controller.tick()
+            self.assertEqual(queue.call_count, 2)
+            # With a question open it waits for the answer.
+            self.config.key_file.unlink()
+            controller.tick()
+            PendingStore(controller.directory).save("sync", "a question", {})
+            self.config.key_file.write_bytes(b"key")
+            controller.tick()
+            self.assertEqual(queue.call_count, 2)
+
+    def _arrival(self, controller):
+        with self.assertRaisesRegex(RuntimeError, "no database copy yet"):
+            controller.handle(
+                {
+                    "command": "up",
+                    "drive_id": "SERIAL:UUID",
+                    "mountpoint": str(self.root),
+                    "reason": "mounted",
+                }
+            )
+        controller.apps.start.assert_not_called()
+
+    def test_an_arrival_without_the_key_file_is_repeated(self):
+        for manual in (False, True):
+            with self.subTest(manual=manual):
+                controller = self._key_drive_controller()
+                self._arrival(controller)
+                self.assertEqual(self._tick_and_settle(controller), [])
+                self.config.key_file.write_bytes(b"key")
+                if manual:  # a sync by hand took the decision away
+                    controller.queue_sync().result(5)
+                self.assertEqual(self._tick_and_settle(controller), ["up"])
+                controller.apps.start.assert_called_once()
+                self.assertEqual(self._tick_and_settle(controller), [])
+                controller.apps.start.assert_called_once()
+                shutil.rmtree(self.root / "boundvault")
+                self.config.hub.unlink()
+
+    def test_an_arrival_that_still_waits_is_not_repeated_for_ever(self):
+        # The decision may be about another key file than the profile's.
+        from kp_sync.drive_key import DECISION
+        from kp_sync.pending import PendingStore
+
+        controller = self._key_drive_controller()
+
+        class Engine:
+            def sync(self, *, dry_run=False):
+                PendingStore(controller.directory).save(DECISION, "away", {})
+                return SyncResult(
+                    current=None,
+                    action="pending",
+                    classifications={},
+                    pending="away",
+                )
+
+        controller.engine_factory = lambda ui: Engine()
+        self._arrival(controller)
+        self.config.key_file.write_bytes(b"key")
+        self.assertEqual(self._tick_and_settle(controller), ["up"])
+        for _ in range(3):
+            self.assertEqual(self._tick_and_settle(controller), [])
+
+    def test_an_arrival_is_not_repeated_once_the_drive_left(self):
+        controller = self._key_drive_controller()
+        self._arrival(controller)
+        controller.handle({"command": "detach", "drive_id": "SERIAL:UUID"})
+        self.config.key_file.write_bytes(b"key")
+        self.assertEqual(self._tick_and_settle(controller), [])
+        controller.apps.start.assert_not_called()
+
+    def test_an_arrival_is_not_repeated_after_another_start(self):
+        controller = self._key_drive_controller()
+        self._arrival(controller)
+        self.config.key_file.write_bytes(b"key")
+        controller.apps.activate_existing.return_value = None
+        controller.handle({"command": "run"})
+        controller.apps.start.assert_called_once()
+        self.assertEqual(self._tick_and_settle(controller), [])
+        controller.apps.start.assert_called_once()
 
     def test_tick_contains_drive_and_inhibitor_failures(self):
         controller = self.controller()

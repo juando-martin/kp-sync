@@ -308,6 +308,41 @@ class AwayTest(DriveKeyCase):
         ui.notify.assert_not_called()
         self.assertEqual(self.keyring.keys, {})
 
+    def test_a_drive_pulled_before_the_answer_to_review_now(self):
+        self.seed()
+        self.change_both()
+        self.keyring.keys = {}
+        self.config.ui["ask_first"] = True
+        ui = self.silent()
+
+        def yes(_prompt, *, default=False):
+            self.pull()
+            return True
+
+        ui.confirm.side_effect = yes
+        self.assert_waits(self.engine(ui).sync())
+        self.assertEqual(ui.confirm.call_count, 1)
+        ui.password.assert_not_called()
+        ui.credential_lookup.assert_not_called()
+
+    def test_keepassxc_is_not_asked_once_the_drive_left_either(self):
+        self.seed()
+        self.change_both()
+        self.keyring.keys = {}
+        self.config.ui["ask_first"] = True
+        self.config.credentials["keepassxc"] = {"url": "kp-sync://test"}
+        ui = self.silent()
+
+        def yes(_prompt, *, default=False):
+            self.pull()
+            return True
+
+        ui.confirm.side_effect = yes
+        ui.credential_lookup.return_value = None
+        self.assert_waits(self.engine(ui).sync())
+        ui.credential_lookup.assert_not_called()
+        ui.password.assert_not_called()
+
     def test_a_copys_own_password_is_kept_until_the_key_is_back(self):
         self.seed()
         engine = self.engine(self.silent())
