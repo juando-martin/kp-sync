@@ -17,5 +17,6 @@ loads a profile, reads a keyring, or contacts an endpoint.
    internals
    modules
    cli
+   privacy
    contributing
    reusing-documentation
