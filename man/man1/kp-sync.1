@@ -376,7 +376,13 @@ Status never probes endpoints: it shows what the last synchronization
 recorded, not whether a copy is reachable now. Use
 .B sync \-\-dry\-run
 for fresh observations. When the daemon is running it is asked for its
-live state; otherwise the runtime directory is read.
+live state; otherwise the runtime directory is read. A key drive is shown
+by its name in
+.BR [drives.aliases] ,
+.B boundvault
+or
+.BR udevmon ,
+the first that has one, with its identity below.
 .RS
 .TP
 .B \-\-long
@@ -386,7 +392,8 @@ hashes are for display only.
 .TP
 .B \-\-json
 Print one JSON object with full hashes and machine-readable identities,
-for scripts.
+for scripts. The names of drives are only those of
+.BR [drives.aliases] .
 .PP
 Exits with status 10 when the recorded state says a synchronization would
 change something.

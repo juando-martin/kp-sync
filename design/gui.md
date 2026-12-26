@@ -693,11 +693,9 @@ command printed is shown.
   staging file and its own folder only after both succeeded. Only
   **Create it here...** asks for the password, and keeps it for that
   creation alone; the first sync asks for it again.
-- **Drive names** (Drives page): a `[drives.aliases]` name, else the
-  udevmon device whose match has both `drive_serial` and `fs_uuid`
-  (`devices list --json`, read-only, at most once a minute; a name
-  given to two drives, or two names to one, is not used), else the
-  identity, which has its own column.
+- **Drive names** (Drives page): as in the text of `status` ("Status
+  presentation" in the configuration/commands chapter), read at most once
+  a minute, and the identity has its own column.
 - **Set up another machine** (Machines page): the steps as text to
   read and copy (install from PyPI, `kp-sync setup HOST --dry-run`, then
   `setup`, udevmon, `doctor`) with a link to the guide built from the

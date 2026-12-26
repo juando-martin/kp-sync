@@ -157,7 +157,8 @@ mistake. Keys:
   authorization, mount matching or drive selection. Do not key them by
   mount path or filesystem label. Validate identity keys and require
   non-empty names without terminal control characters. Unconfigured
-  drives retain their technical identity. Duplicate aliases are allowed;
+  drives take the name described in "Status presentation", else retain
+  their technical identity. Duplicate aliases are allowed;
   always show the technical identity on a secondary line to disambiguate.
   Labels are local profile configuration, not shared-history metadata.
   Aliases are validated as complete drive identities and non-empty display
@@ -276,6 +277,20 @@ Use configured endpoint names plus remote paths for cloud copies, host
 names for hubs, optional drive aliases, and host/session identifiers for
 SSH sessions. Missing names fall back to technical identities; do not
 guess a friendly name from unavailable runtime records.
+
+A drive's name is, in this order (`drive_names.py`): its
+`[drives.aliases]` entry; its name in boundvault's source folder
+(`source show --json`); the udevmon device whose match has both
+`drive_serial` and `fs_uuid` (`devices list --json`); its identity.
+boundvault goes before udevmon because its commands take that name, while
+a drive moved to it may keep an older udevmon device. A name given to two
+drives, or two names to one, is not used. Only a computer that seals has
+the source folder: elsewhere boundvault knows no names, and the file
+system's label is not taken for one, since it is known only while the
+drive is in and is often the same on all. Both programs are asked at the
+same time, for at most two seconds, only for a drive without an alias, and
+without asking for a passphrase; without an answer the identity is shown.
+`status --json` does not ask them: its `name` is the alias or the identity.
 
 Distinguish cached synchronization observations from current lifecycle
 evidence. Label versions as recorded, do not infer reachability from copy

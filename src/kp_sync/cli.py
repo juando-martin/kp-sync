@@ -1672,8 +1672,13 @@ def _dispatch(parser: argparse.ArgumentParser, args) -> int:
         if args.command == "status" and args.json:
             print(json.dumps(result_dict, sort_keys=True))
         elif args.command == "status":
+            from kp_sync.drive_names import name_drives
+
             _print_status(
-                result_dict,
+                {
+                    **result_dict,
+                    "copies": name_drives(result_dict.get("copies") or {}),
+                },
                 long=args.long,
                 versions=status_versions,
             )

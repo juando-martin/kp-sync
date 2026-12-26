@@ -4283,15 +4283,16 @@ def run(config, run_directory, *, tray: bool = False) -> int:
         return 1
     try:
         settings = QSettings(str(settings_path()), QSettings.Format.IniFormat)
+        from kp_sync import drive_names
         from kp_sync.credentials import CredentialProvider
         from kp_sync.daemon.client import Client
         from kp_sync.gui.wizards import Wizards
 
-        drive_names = model.Cached(model.udevmon_drive_names, model.NAMES_FOR)
+        names = model.Cached(drive_names.find, model.NAMES_FOR)
 
         window = MainWindow(
             lambda: model.read_snapshot(
-                config, run_directory, drive_names=drive_names
+                config, run_directory, drive_names=names
             ),
             profile=config.profile,
             settings=settings,

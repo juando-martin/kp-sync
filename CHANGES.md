@@ -51,6 +51,9 @@ hold the details; design decisions live in the `design/` chapters.
 
 ### Changed
 
+- The Drives page shows a key drive by its name in boundvault too, where
+  drives are sealed, and `status` shows the names of boundvault and
+  udevmon, not only those of `[drives.aliases]`.
 - With `rclone_config`, rclone runs without the variables `RCLONE_CONFIG`
   and `RCLONE_CONFIG_*`, which could replace the account in that file.
   `RCLONE_CONFIG_PASS`, the password of an encrypted file, still applies.

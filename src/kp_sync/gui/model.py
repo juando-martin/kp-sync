@@ -46,8 +46,8 @@ class Snapshot:
         password: Whether the profile's password is cached in the
             kernel keyring (None: unknown); the password itself is
             never read.
-        drive_names: udevmon's device name for each drive identity
-            (``SERIAL:FS_UUID``) it names; empty when unknown.
+        drive_names: boundvault's or udevmon's name for each drive
+            identity (``SERIAL:FS_UUID``); empty when unknown.
     """
 
     status: dict[str, Any]
@@ -75,8 +75,9 @@ def read_snapshot(
             start a daemon.
         credentials: The ``CredentialProvider`` to ask whether a
             password is cached (tests pass one with a fake keyring).
-        drive_names: Returns udevmon's names by drive identity (see
-            :func:`udevmon_drive_names`); its failure leaves them out.
+        drive_names: Returns names by drive identity (see
+            :func:`kp_sync.drive_names.find`); its failure leaves them
+            out.
 
     Returns:
         The daemon's answer when it runs, else the cached status.
@@ -95,43 +96,6 @@ def read_snapshot(
         password=_password_cached(config, credentials),
         drive_names=names,
     )
-
-
-def udevmon_drive_names(*, runner=None) -> dict[str, str]:
-    """udevmon's device names by ``SERIAL:FS_UUID``; read-only.
-
-    Only devices whose match has both ``drive_serial`` and ``fs_uuid``
-    name a drive, as ``drive-retire`` resolves them; a name given to
-    two identities, or two names to one, is left out. No udevmon:
-    no names.
-    """
-    import subprocess
-
-    from kp_sync import udevmon
-
-    tool = udevmon.Udevmon(runner or subprocess.run)
-    try:
-        devices = tool.devices()
-    except (udevmon.UdevmonError, OSError):
-        return {}
-    found: dict[str, set[str]] = {}
-    for device in devices:
-        match = device.get("match") if isinstance(device, dict) else None
-        name = device.get("name") if isinstance(device, dict) else None
-        if not isinstance(match, dict) or not isinstance(name, str):
-            continue
-        serial, fs_uuid = match.get("drive_serial"), match.get("fs_uuid")
-        if isinstance(serial, str) and isinstance(fs_uuid, str):
-            found.setdefault(f"{serial}:{fs_uuid}", set()).add(name)
-    owners: dict[str, int] = {}
-    for names in found.values():
-        for name in names:
-            owners[name] = owners.get(name, 0) + 1
-    return {
-        identity: next(iter(names))
-        for identity, names in found.items()
-        if len(names) == 1 and owners[next(iter(names))] == 1
-    }
 
 
 def _password_cached(config: Config, credentials) -> bool | None:
@@ -264,7 +228,7 @@ def drives(
     and ``technical`` (``SERIAL:FS_UUID``) besides the copy's fields;
     an attached drive with no record yet is listed with only its
     identity. A drive the status names only by its identity (no
-    ``[drives.aliases]`` entry) takes its udevmon name from ``names``.
+    ``[drives.aliases]`` entry) takes its name from ``names``.
     """
     names = names or {}
     attached = {
@@ -444,7 +408,7 @@ def another_machine_text(profile: str | None, url: str | None) -> str:
     return "\n".join(lines)
 
 
-#: Seconds udevmon's drive names are reused before asking it again.
+#: Seconds the drives' names are reused before asking for them again.
 NAMES_FOR = 60.0
 
 

@@ -181,9 +181,11 @@ class Udevmon:
                 + f"; udevmon {_version_text(MIN_VERSION)} or later is needed"
             )
 
-    def devices(self) -> list[dict]:
+    def devices(self, *, timeout: float = 60) -> list[dict]:
         """``devices list --json``: every device, in reading order."""
-        return _entries(self.json("devices", "list"), "devices list")
+        return _entries(
+            self.json("devices", "list", timeout=timeout), "devices list"
+        )
 
     def actions(self) -> list[dict]:
         """``actions list --json``: every action, defaults filled in."""
