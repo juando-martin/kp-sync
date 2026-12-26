@@ -8,6 +8,7 @@ import io
 import os
 import threading
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock, create_autospec, patch
 
 from kp_sync.daemon.client import ClientError
@@ -72,6 +73,127 @@ class ReasonTest(DepartureCase):
         self.assertFalse(self.attached())
         self.assertFalse(self.hub.exists())
 
+    def test_a_repeated_arrival_after_the_release_starts_nothing(self):
+        self.arrive()
+        lease = self.controller.leases.leases[LEASE]
+        self.send("down", reason="logout")
+        self.arrive("attach")  # a later stay does not make it valid
+        self.start.reset_mock()
+        self.controller.accept(
+            {
+                "command": "up",
+                "drive_id": DRIVE,
+                "ui": "none",
+                "mountpoint": str(self.mount),
+                "repeated": lease,
+            }
+        ).result(5)
+        self.assertEqual(self.controller.leases.leases[LEASE], lease)
+        self.start.assert_not_called()
+
+    def test_a_logout_that_leaves_changes_behind_keeps_the_drive(self):
+        outcomes = (
+            {"pending": "synthetic"},
+            {"missing": (LEASE,)},
+            {"missing": ("cloud:gd",)},
+        )
+        working = self.controller.engine_factory
+        for changes in outcomes:
+            for command, arrival in (("down", "up"), ("detach", "attach")):
+                with self.subTest(changes, command=command):
+                    self.controller.engine_factory = working
+                    self.arrive(arrival)
+
+                    def factory(ui):
+                        engine = working(ui)
+                        run = engine.sync
+                        engine.sync = lambda **options: replace(
+                            run(**options), **changes
+                        )
+                        return engine
+
+                    self.controller.engine_factory = factory
+                    self.send(command, reason="logout")
+                    kept = changes != outcomes[-1]
+                    self.assertEqual(self.attached(), kept)
+
+    def test_a_drive_kept_by_the_logout_does_not_keep_applications(self):
+        other = "drive:OTHER:5678"
+        self.arrive()
+        self.controller.leases.take(other, "drive")
+        self.controller.leaving.add(other)
+        self.send("down", reason="logout")
+        self.assertIn("stop", self.events)
+        # A logout itself says so, before its synchronization.
+        self.arrive()
+        self.controller.engine_factory = lambda ui: 1 / 0
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(ZeroDivisionError),
+        ):
+            self.send("down", reason="logout")
+        self.assertIn(LEASE, self.controller.leaving)
+        self.controller.engine_factory = lambda ui: self.engine()
+        self.arrive()  # a new login
+        self.assertNotIn(LEASE, self.controller.leaving)
+
+    def repeat(self, lease):
+        self.start.reset_mock()
+        return self.controller.accept(
+            {
+                "command": "up",
+                "drive_id": DRIVE,
+                "ui": "none",
+                "mountpoint": str(self.mount),
+                "repeated": lease,
+            }
+        ).result(5)
+
+    def test_a_repeated_arrival_of_a_kept_drive_starts_nothing(self):
+        self.arrive()
+        lease = self.controller.leases.leases[LEASE]
+        self.controller.leaving.add(LEASE)
+        self.repeat(lease)
+        self.start.assert_not_called()
+        self.assertIn(LEASE, self.controller.leaving)
+        self.controller.leaving.clear()
+        self.repeat(lease)
+        self.start.assert_called_once()
+
+    def test_a_drive_released_while_it_is_looked_at_stays_released(self):
+        self.arrive()
+        lease = self.controller.leases.leases[LEASE]
+        resolve = self.controller.drive_resolver
+
+        def released(mount):
+            with self.controller.guard:
+                self.controller.leases.release(LEASE)
+            return resolve(mount)
+
+        self.controller.drive_resolver = released
+        self.repeat(lease)
+        self.assertFalse(self.attached())
+        self.start.assert_not_called()
+
+    def test_a_logout_forgets_the_arrival_that_waits_for_the_key(self):
+        self.arrive()
+        for identity, left in ((DRIVE, False), ("OTHER:5678", True)):
+            with self.subTest(identity):
+                self.arrive()
+                waiting = {"command": "up", "drive_id": identity}
+                self.controller.unlaunched = waiting
+                self.controller.engine_factory, working = (
+                    lambda ui: 1 / 0
+                ), self.controller.engine_factory
+                with (
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaises(ZeroDivisionError),
+                ):
+                    self.send("down", reason="logout")
+                self.controller.engine_factory = working
+                self.assertTrue(self.attached())
+                self.assertEqual(self.controller.unlaunched is not None, left)
+
     def test_a_logout_in_secondary_mode_closes_nothing(self):
         self.arrive("attach")
         self.send("detach", reason="logout")
@@ -86,8 +208,9 @@ class ReasonTest(DepartureCase):
         self.assertEqual(self.events, ["sync with drive"])
         self.assertFalse(self.attached())
 
-    def test_a_logout_detaches_even_if_its_syncs_fail(self):
+    def test_a_logout_whose_sync_fails_keeps_the_drive_for_the_next(self):
         self.arrive()
+        working = self.controller.engine_factory
         self.controller.engine_factory = lambda ui: 1 / 0
         with (
             contextlib.redirect_stderr(io.StringIO()),
@@ -95,8 +218,12 @@ class ReasonTest(DepartureCase):
         ):
             self.send("down", reason="logout")
         self.assertEqual(self.events, ["stop"])
-        self.assertFalse(self.attached())
+        self.assertTrue(self.attached())
         self.assertTrue(self.hub.exists())
+        # As the daemon's last sync does.
+        self.controller.engine_factory = working
+        self.controller.queue_sync({"ui": "none"}).result(5)
+        self.assertEqual(self.events, ["stop", "sync with drive"])
 
     def test_a_logout_asks_nobody(self):
         self.arrive()

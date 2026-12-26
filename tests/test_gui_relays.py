@@ -118,6 +118,16 @@ class RelaysPageTest(QtCase):
         self.wait_for(lambda: not page.reading.running)
         return page
 
+    def test_a_relay_that_waits_for_its_key_file(self):
+        page = self.page([{**ROWS[1], "waiting": "plug it in"}])
+        self.assertEqual(
+            page.table.item(0, 4).text(), "waiting for the key file"
+        )
+        self.assertIn("plug it in", page.table.item(0, 4).toolTip())
+        page.table.selectRow(0)
+        self.assertTrue(page.stop.isEnabled())
+        self.assertFalse(page.start.isEnabled())
+
     def test_rows(self):
         page = self.page()
         cells = [
@@ -136,6 +146,7 @@ class RelaysPageTest(QtCase):
                 "0",
             ],
         )
+        self.assertEqual(cells[1][4], "active")
         self.assertEqual(cells[1][2], "HTTPS 9443, HTTP 8080")
         self.assertIn("2028", cells[1][5])
         self.assertEqual(cells[1][6], "unreadable")

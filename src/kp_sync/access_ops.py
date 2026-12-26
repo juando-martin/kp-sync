@@ -31,6 +31,9 @@ ACCESS_DISPLAY_NAME = "relay"
 #: The daemon's refusal of BEGIN while the last END's cleanup finishes;
 #: the relay retries BEGIN while it sees this text.
 CLEANUP_PENDING = "the relay's cleanup is pending"
+#: In a refused BEGIN when nothing waits for an answer, so that the
+#: relay can repeat it.
+COPIES_NOT_REACHED = "some copies were not reached"
 _UPLOAD_ID = re.compile(r"[0-9a-f]{32}\Z")
 _OPERATIONS = {"GET", "PUT", "DELETE", "MOVE", "BEGIN", "END"}
 

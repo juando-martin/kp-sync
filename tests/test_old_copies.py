@@ -13,6 +13,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -329,6 +330,22 @@ class SupersededTest(unittest.TestCase):
             state.prune()
         (group,) = state.superseded.values()
         self.assertEqual(set(group), {self.sha(name) for name in "456"})
+
+    def test_what_nothing_replaced_takes_no_place(self):
+        state = HistoryState()
+        self.commit(state, "0")
+        self.commit(state, "1", ("0",))
+        kept = {self.sha("1"): state.versions[self.sha("1")]}
+        lost = {
+            self.sha(name): replace(
+                state.versions[self.sha("0")], generation=90 + int(name)
+            )
+            for name in "789"
+        }
+        settled = settle_superseded(
+            {}, kept, {**state.versions, **lost}, limit=1
+        )
+        self.assertEqual(set(settled[self.sha("1")]), {self.sha("0")})
 
 
 if __name__ == "__main__":

@@ -127,6 +127,9 @@ def other_ui(timeout: int = 600) -> tuple[str, UI] | None:
 class QtUI(CustomCommandUI):
     """Desktop backend showing Qt windows from a helper process."""
 
+    # The helper answers null; Python's status 1 is an error in it.
+    cancelled = None
+
     def __init__(self, *, timeout: int = 600, command=None) -> None:
         """Create the backend.
 

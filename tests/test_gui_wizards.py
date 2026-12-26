@@ -2881,6 +2881,8 @@ class LockedKeyDialogTest(QtCase):
         self.assertTrue(dialog.create_button.isEnabled())
         dialog.create_button.click()
         self.assertFalse(dialog.create_button.isEnabled())
+        inputs = (dialog.drive, dialog.backup, dialog.browse, dialog.unlocking)
+        self.assertFalse(any(widget.isEnabled() for widget in inputs))
         dialog.reject()
         self.assertTrue(dialog.isVisible())
         self.wait_for(lambda: not dialog.acting.running)
@@ -2908,6 +2910,7 @@ class LockedKeyDialogTest(QtCase):
         self.assertIsNone(dialog.created)
         self.assertIn("nothing was left", dialog.message.text())
         self.assertTrue(dialog.create_button.isEnabled())
+        self.assertTrue(dialog.backup.isEnabled())
 
 
 @unittest.skipUnless(HAVE_QT, "PySide6 is not installed")

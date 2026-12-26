@@ -673,6 +673,15 @@ def manage_service(
     state = _state(unit, runner=runner)
     if action == "status":
         print(f"{unit}: {state}")
+        if resource == "relay" and state in _ACTIVE_STATES:
+            from kp_sync.paths import ensure_run_dir
+            from kp_sync.relay import waiting
+
+            why = waiting.reason(
+                config, ensure_run_dir(config.profile), runner=runner
+            )
+            if why is not None:
+                print(f"waiting: {why}")
         return 0 if state in _ACTIVE_STATES else 1
     if action == "start":
         if state in _ACTIVE_STATES:

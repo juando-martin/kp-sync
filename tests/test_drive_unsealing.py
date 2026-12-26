@@ -191,6 +191,11 @@ class RetireTest(SealingCase):
         self.assertEqual(self.vault.sealed["bundles"], [])
         self.retire(ask=self.fail)  # none is left to ask about
 
+    def test_a_bundle_no_longer_listed_is_said_before_it_goes(self):
+        self.vault.listed["key-daily"]["bundles"] = []
+        self.retire(confirm=None)
+        self.assertIn("bundle cloud is still on it", self.shown())
+
     def test_a_wrong_bundle_is_refused_before_anything_changes(self):
         for options in (
             {"drop_bundles": ("nope",)},

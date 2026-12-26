@@ -116,7 +116,8 @@ A key file below
 comes with a key drive: while it is absent, a synchronization that needs
 it waits for the drive and asks nothing. SSH sessions and relays that are
 running when the drive leaves keep their copy of it until they end: end
-the session or relay to take it away.
+the session or relay to take it away. A relay started while it is absent
+waits for the drive.
 .B kp\-sync key\-file encrypt
 puts an existing key file there.
 .PP

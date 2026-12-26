@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Juan Domingo Martín
+import errno
 import hashlib
 import json
 import subprocess
@@ -452,6 +453,28 @@ class DriveTest(unittest.TestCase):
                     remove()
                     self.assertSettled(events)
                 self.assertFalse(store.root.exists())
+
+    def test_the_old_file_stays_if_the_new_one_may_not_be_written(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "new"
+            source.write_bytes(b"new")
+            folder = Path(temp) / "drive"
+            folder.mkdir()
+            endpoint = FileEndpoint("history", folder / "state.json")
+            endpoint.path.write_bytes(b"old")
+            endpoint.removable = True
+            with (
+                patch(
+                    "kp_sync.endpoints.file.sync_filesystem",
+                    side_effect=OSError(errno.EIO, "I/O error"),
+                ),
+                self.assertRaises(EndpointUnavailable),
+            ):
+                endpoint.store(source)
+            self.assertEqual(
+                {path.read_bytes() for path in folder.iterdir()},
+                {b"old", b"new"},
+            )
 
     def test_a_local_file_does_not_wait_for_its_filesystem(self):
         with (

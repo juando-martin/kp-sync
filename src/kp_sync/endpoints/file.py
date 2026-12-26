@@ -339,10 +339,11 @@ class FileEndpoint(Endpoint):
                 os.replace(temp_name, self.path)
                 temp_name = None
             else:
-                # The new file is on the drive before the old one goes.
+                # The new file is on the drive before the old one goes;
+                # if that is not certain, the old one stays.
+                displaced, temp_name = temp_name, None
                 self.settle()
-                os.unlink(temp_name)
-                temp_name = None
+                os.unlink(displaced)
             self.settle()
         except OSError as exc:
             if exc.errno == errno.EROFS and self.removable:

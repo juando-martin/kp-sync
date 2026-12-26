@@ -191,6 +191,15 @@ class UITest(unittest.TestCase):
         with patch("sys.stdin.isatty", return_value=True):
             self.assertIsInstance(create_ui("auto"), TTYUI)
 
+    def test_enter_gives_zenitys_safe_answer(self):
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with patch("kp_sync.ui.gui._run_dialog", return_value=done) as run:
+            for default in (False, True):
+                ZenityUI().confirm("Merge?", default=default)
+                self.assertIs(
+                    "--default-cancel" in run.call_args.args[0], not default
+                )
+
     def test_the_default_gui_is_qt_with_pyside6_and_zenity_without(self):
         from kp_sync.config import load_config
         from kp_sync.ui.qt import AutoQtUI, QtUI

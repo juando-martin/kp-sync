@@ -34,6 +34,7 @@ from kp_sync.access_ops import (
     ACCESS_DISPLAY_NAME,
     ACCESS_TTL_SECONDS,
     CLEANUP_PENDING,
+    COPIES_NOT_REACHED,
     AccessOperationError,
     access_paths,
     access_identity,
@@ -258,6 +259,15 @@ class RemoteUI(UI):
         return self._ask("review", conflicts)
 
 
+def _not_reached(outcome) -> str:
+    """What to add to a refused BEGIN if only copies were missing."""
+    if not isinstance(outcome, dict) or outcome.get("pending"):
+        return ""
+    if outcome.get("missing") or outcome.get("action") == "unavailable":
+        return f": {COPIES_NOT_REACHED}"
+    return ""
+
+
 class QuestionTurn:
     """One desktop question at a time for all of a daemon's runs.
 
@@ -335,11 +345,6 @@ class QuestionTurn:
         with self._turn:
             self._ended = True
             self._turn.notify_all()
-
-    def waiting(self):
-        """How many callers wait for an answer now."""
-        with self._turn:
-            return bool(self._asking) + self._queued
 
     def _check(self):
         if self._ended:
@@ -552,6 +557,10 @@ class Controller:
         self.guard = threading.RLock()
         self.sync_gate = threading.Lock()
         self.question_turn = QuestionTurn()
+        # Runs that wait for an answer; a launch may also ask.
+        self.asking_runs = 0
+        # Leases of drives reported by a logout and still attached.
+        self.leaving = set()
         # Questions open longer than WAIT_NOTICE (PLAN 37); the timer
         # is replaced in tests.
         self.unanswered = 0
@@ -1439,10 +1448,14 @@ class Controller:
         timer = self.timer(self.WAIT_NOTICE, still_open)
         timer.daemon = True
         timer.start()
+        with self.guard:
+            self.asking_runs += 1
         try:
             yield
         finally:
             timer.cancel()
+            with self.guard:
+                self.asking_runs -= 1
             with lock:
                 done[0] = True
                 if fired.is_set():
@@ -1562,6 +1575,8 @@ class Controller:
                 "KeePassXC; drive hooks for this machine should use "
                 "drive-sync --mode secondary (attach/detach)"
             )
+        if self._repeats_nothing(request):
+            return {"action": "drive event ignored"}
         if command in {"attach", "up"} and request.get("mountpoint"):
             mount = Path(request["mountpoint"]).expanduser().resolve()
             actual = self.drive_resolver(mount)
@@ -1571,6 +1586,9 @@ class Controller:
                     "drive identity does not match the mounted filesystem"
                 )
             with self.guard:
+                # The look at the drive takes time.
+                if self._repeats_nothing(request):
+                    return {"action": "drive event ignored"}
                 drive = register_drive(
                     self.directory,
                     mount,
@@ -1579,6 +1597,7 @@ class Controller:
                 )
                 self.found_gone.pop(drive.identity, None)
                 self.leases.take(f"drive:{drive.identity}", "drive")
+                self.leaving.discard(f"drive:{drive.identity}")
             request = {**request, "drive_id": drive.identity}
             with file_lock(
                 ensure_run_dir() / "keydisk.lock",
@@ -1600,7 +1619,7 @@ class Controller:
                 # Nobody is left to answer a question.
                 request = {**request, "ui": "none"}
                 if here:
-                    return self._log_out(request, connection)
+                    return self._log_out(request, connection, drive.identity)
             elif here or drive is None:
                 return self.queue_sync(request, connection).result()
         if request.get("drive_event") and request.get("drive_id"):
@@ -1712,10 +1731,11 @@ class Controller:
             )
         created = not database.exists()
         if created:
-            self.queue_sync(request, connection).result()
+            outcome = self.queue_sync(request, connection).result()
             if not self.config.hub.is_file() or self.config.hub.is_symlink():
                 raise AccessOperationError(
                     "no database copy is available for access staging"
+                    + _not_reached(outcome)
                 )
             atomic_copy(self.config.hub, database)
         with self.guard:
@@ -1738,7 +1758,7 @@ class Controller:
             if not clean:
                 raise AccessOperationError(
                     "the relay's access could not start because its "
-                    "pre-sync is pending or incomplete"
+                    "pre-sync is pending or incomplete" + _not_reached(outcome)
                 )
         return {"action": access_result("BEGIN")}
 
@@ -2016,6 +2036,23 @@ class Controller:
         decisions = PendingStore(self.directory).load()["decisions"]
         return set(decisions) == {drive_key.DECISION}
 
+    def _repeats_nothing(self, request):
+        """Whether a repeated arrival's drive left or was logged out."""
+        if "repeated" not in request:
+            return False
+        name = f"drive:{request['drive_id']}"
+        with self.guard:
+            held = self.leases.leases.get(name)
+            if (
+                held is not None
+                # Not an equal one, of a later arrival.
+                and held is request["repeated"]
+                and name not in self.leaving
+            ):
+                return False
+        info("the arrival is not repeated: the drive was released")
+        return True
+
     def _key_file_returned(self, awaits_key):
         """Go on when the key file is there again without an arrival.
 
@@ -2168,27 +2205,47 @@ class Controller:
         self._refresh_apps(force=True)
         return outcome
 
-    def _log_out(self, request, connection):
+    def _log_out(self, request, connection, identity):
         """End a drive's stay while it is still mounted.
 
         It gets the last changes before it is detached: those until
         now, in case the application takes long to close, and then
         what it saves while closing.
         """
-        try:
-            if request["command"] == "detach" or not self._ends_session(
-                request
-            ):
-                return self.queue_sync(request, connection).result()
-            try:
-                self.queue_sync(request, connection).result()
-            except Exception as exc:
-                error(f"sync before closing applications failed: {exc}")
-            self._stop_applications()
+        with self.guard:
+            self.leaving.add(f"drive:{identity}")
+            if (self.unlaunched or {}).get("drive_id") == identity:
+                # With the key file back it is only synchronized.
+                self.unlaunched = None
+        if request["command"] == "detach" or not self._ends_session(request):
             outcome = self.queue_sync(request, connection).result()
-        finally:
-            self._detach(request)
+            self._release_saved(request, identity, outcome)
+            return outcome
+        try:
+            self.queue_sync(request, connection).result()
+        except Exception as exc:
+            error(f"sync before closing applications failed: {exc}")
+        self._stop_applications()
+        outcome = self.queue_sync(request, connection).result()
+        self._release_saved(request, identity, outcome)
         return self._remove_safe_hub(outcome)
+
+    def _release_saved(self, request, identity, outcome):
+        """Detach a drive at a logout, unless it lacks changes.
+
+        A sync that fails, or leaves this drive or a decision behind,
+        leaves it attached for the next one: a poll, or the daemon's
+        last. It is released at the latest when it is found gone, or
+        with the daemon.
+        """
+        missing = outcome.get("missing") or ()
+        if outcome.get("pending") or f"drive:{identity}" in missing:
+            info(
+                f"drive {identity} stays attached after the logout: its "
+                "last synchronization is not complete"
+            )
+            return
+        self._detach(request)
 
     def _ends_session(self, request):
         """Whether this departure closes the applications."""
@@ -2196,7 +2253,10 @@ class Controller:
         own = f"drive:{request.get('drive_id')}"
         with self.guard:
             others = any(
-                lease.kind == "drive" and name != own and name not in retired
+                lease.kind == "drive"
+                and name != own
+                and name not in retired
+                and name not in self.leaving
                 for name, lease in self.leases.leases.items()
             )
         return (
@@ -2708,6 +2768,9 @@ class Controller:
             arrival = (
                 self._key_file_returned(awaits_key) if pending_ok else None
             )
+            if arrival is not None:
+                lease = self.leases.leases.get(f"drive:{arrival['drive_id']}")
+                arrival = {**arrival, "repeated": lease}
             ready = self.triggers.ready() and self.pending_error is None
             silent = self.triggers.start() if ready else False
         if arrival is not None:
@@ -2716,9 +2779,7 @@ class Controller:
         if self.inhibitor is not None:
             self._tick_step(
                 "inhibitor",
-                lambda: self.inhibitor.update(
-                    bool(self.leases.leases), ready or self._work_pending()
-                ),
+                lambda: self._update_inhibitor(ready),
             )
         if ready:
             future = self.queue_sync({"ui": "none"} if silent else None)
@@ -2736,14 +2797,19 @@ class Controller:
                 and self.queued_sync is None
             )
 
+    def _update_inhibitor(self, ready):
+        pending = ready or self._work_pending()
+        # The last lease may go before the sync that it leaves to do.
+        self.inhibitor.update(bool(self.leases.leases) or pending, pending)
+
     def _work_pending(self):
         """Whether a sync is due or running, for the inhibitor.
 
         One that waits for the user does not count: nobody answers
         while the system goes to sleep.
         """
-        asking = self.question_turn.waiting()
         with self.guard:
+            asking = self.asking_runs
             return (
                 self.triggers.due is not None
                 or self.queued_sync is not None
@@ -3103,7 +3169,11 @@ class Server:
             concurrent.futures.CancelledError,
         ) as exc:
             # A relay retries BEGIN while the old cleanup runs.
-            report = info if CLEANUP_PENDING in str(exc) else error
+            # It also logs the last refusal itself.
+            retried = (CLEANUP_PENDING, COPIES_NOT_REACHED)
+            report = (
+                info if any(text in str(exc) for text in retried) else error
+            )
             report(f"daemon request failed: {exc}")
             if traced is not None:
                 traced.close()

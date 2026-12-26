@@ -232,6 +232,11 @@ def plan(
         f"(--drop-bundle {bundle['name']})."
         for bundle in result.bundles
     ]
+    lines += [
+        f"boundvault: bundle {name} is still on it but no longer listed for "
+        "it in the source folder: sealing takes it off."
+        for name in result.leaving
+    ]
     if result.mount is None:
         lines += [
             "boundvault: the drive is not plugged in, so it is not sealed "

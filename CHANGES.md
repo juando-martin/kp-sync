@@ -30,8 +30,10 @@ hold the details; design decisions live in the `design/` chapters.
   away, nothing asks for another key file or takes the password for wrong:
   what needs it waits for the drive, and `doctor` reports no fault. If a
   drive is plugged in and the file is still absent, the messages give
-  boundvault's reason, and kp-sync goes on once the file is there. SSH sessions and relays keep their copy of the key
-  file until they end, also without the drive.
+  boundvault's reason, and kp-sync goes on once the file is there. SSH
+  sessions and relays keep their copy of the key file until they end, also
+  without the drive. A relay started without it, such as at login, waits
+  for the drive; `service status` and the Relays page say so.
 - `key-file encrypt` keeps a profile's key file encrypted on this computer,
   through boundvault, so that only a key drive opens it. The original is
   not deleted. For a new database, `setup --new-key-file` and the New
@@ -44,6 +46,8 @@ hold the details; design decisions live in the `design/` chapters.
   udevmon's actions also run them, says which drives must be sealed
   again, and warns when the drive and the profile do not name the same
   rclone configuration. `upgrade` keeps kp-sync's registered action up to date.
+- `doctor` warns when the rclone access to a Google Drive opens the whole
+  Drive (`scope = drive`) and not only kp-sync's own files (`drive.file`).
 
 ### Changed
 
@@ -118,6 +122,13 @@ hold the details; design decisions live in the `design/` chapters.
   the upgrade.
 - Plugging in a retired key drive started KeePassXC, and unplugging it
   closed it. It now does neither.
+- If a key drive could not finish writing a new history file, the old one
+  was removed all the same; it is now kept beside it.
+- A synchronization still running after the last drive was released did
+  not delay a suspend or shutdown, nor did one while another question was
+  open.
+- With zenity's questions the Enter key now gives the safe answer.
+- An error in the Qt helper was taken for a cancelled question.
 - After changing from a Wayland to an X11 session without the daemon
   stopping in between, its dialogs could still look for the old session.
 

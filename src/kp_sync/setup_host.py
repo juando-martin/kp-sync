@@ -416,6 +416,8 @@ def setup(
         for line in new_key.place.describe():
             out(f"    {line}")
         out(f"    Readable backup, read back and compared: {new_key.backup}")
+        if new_key.note:
+            out(f"    {new_key.note}")
     for number, step in enumerate(planned, 1):
         command = (
             "" if step.argv is None else f": kp-sync {shlex.join(step.argv)}"
@@ -505,6 +507,7 @@ class _NewKey:
     place: locked_key.Place
     mount: Path
     backup: Path
+    note: str | None = None
 
 
 def _ask_new_key(ask: Callable[[str], str]) -> tuple[str | None, str | None]:
@@ -539,20 +542,17 @@ def _plan_new_key(
             locked_key.default_file(host, home),
             unlocking_key=unlocking_key,
         )
-        planned = _NewKey(
-            place, Path(_absolute(mount)), Path(backup).expanduser().absolute()
-        )
+        drive = Path(_absolute(mount))
+        saved = Path(backup).expanduser().absolute()
         if place.exists:
             raise SetupError(
                 f"{place.file} exists already; if it is this database's, "
                 f"give --key-file {place.path} instead"
             )
-        locked_key.check_backup_place(
-            planned.backup, planned.mount, place.file
-        )
+        note = locked_key.check_backup_place(saved, drive, place.file)
     except locked_key.LockedKeyError as exc:
         raise SetupError(str(exc)) from exc
-    return planned
+    return _NewKey(place, drive, saved, note)
 
 
 def _answers(

@@ -757,7 +757,17 @@ def apply_sealed(
         if planned.register:
             tool.register(planned.action_name, planned.action)
         if planned.steps:
-            tool.source_apply(planned.steps, dry_run=False)
+            reply = tool.source_apply(planned.steps, dry_run=False)
+            if not planned.seal and any(
+                drive.get("name") == planned.device
+                and drive.get("seal_needed") is not False
+                for drive in reply.get("drives") or ()
+            ):
+                raise DriveSetupError(
+                    "the drive must be sealed after all, which was not "
+                    "planned: something changed meanwhile; run the command "
+                    "again"
+                )
         if planned.seal:
             done = (
                 "boundvault's source folder has the change, but the drive is "

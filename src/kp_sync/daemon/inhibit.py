@@ -38,12 +38,19 @@ class LogindWatch:
         r"\.Manager\.(PrepareForSleep|PrepareForShutdown) \((true|false),"
     )
 
-    def __init__(self, *, popen: Callable = subprocess.Popen) -> None:
+    def __init__(
+        self,
+        *,
+        popen: Callable = subprocess.Popen,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         """Create the watch; :meth:`poll` starts ``gdbus``."""
         self._popen = popen
         self._process: Any | None = None
         self._buffer = b""
         self._begun: set[str] = set()
+        self._clock = clock
+        self._retry_at = 0.0
 
     def poll(self) -> bool:
         """Whether a suspend or shutdown has been announced.
@@ -51,6 +58,8 @@ class LogindWatch:
         ``False`` as well when it cannot be known.
         """
         if self._process is None:
+            if self._clock() < self._retry_at:
+                return False
             try:
                 self._process = logged(self._popen)(
                     [
@@ -79,8 +88,10 @@ class LogindWatch:
             elif found:
                 self._begun.discard(found[1])
         if self._process.poll() is not None:
-            # The end of it would not be seen.
-            self._begun.clear()
+            # The end of it would not be seen. Another one is started,
+            # but not at every tick.
+            self.close()
+            self._retry_at = self._clock() + RETRY
         return bool(self._begun)
 
     def close(self) -> None:

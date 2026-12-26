@@ -860,6 +860,69 @@ class IntegrationTest(unittest.TestCase):
                     any(item.name == "reach:cloud" for item in checks), ok
                 )
 
+    def test_doctor_warns_of_access_to_the_whole_google_drive(self):
+        external = self.root / "scope.conf"
+        plain = self.root / "xdg/rclone/rclone.conf"
+        plain.parent.mkdir(parents=True)
+
+        def runner(argv, **kwargs):
+            output = "Drive:\n" if argv[1:2] == ["listremotes"] else "[]"
+            return subprocess.CompletedProcess(argv, 0, output, "")
+
+        secret = "client_secret = 100%hidden\ntoken = {hidden}\n"
+        remote = "[other]\ntype = drive\nscope = drive\n[Drive]\n" + secret
+        for text, whole in (
+            (remote + "type = drive\nscope = drive\n", True),
+            (remote + "type = drive\n", True),  # rclone's default
+            (remote + "type = drive\nscope =\n", True),
+            (remote + "type = drive\nscope = drive.file,drive\n", True),
+            (remote + "type = drive\nscope = drive.file\n", False),
+            (remote + "type = drive\nscope = drive.readonly\n", False),
+            (remote + "type = dropbox\nscope = drive\n", False),
+            ("# Encrypted rclone\n\nRCLONE_ENCRYPT_V0:\nhidden\n", False),
+        ):
+            for path, usual in (
+                (external, plain),
+                (None, plain),
+                (None, self.root / ".rclone.conf"),
+            ):
+                with self.subTest(text=text, path=path, usual=usual):
+                    plain.unlink(missing_ok=True)
+                    (path or usual).write_text(text)
+                    configured = replace(
+                        self.config,
+                        endpoints=(
+                            EndpointConfig(
+                                "cloud",
+                                "rclone",
+                                remote="Drive:kp",
+                                rclone_config=path,
+                                reach_check=False,
+                            ),
+                        ),
+                    )
+                    errors = io.StringIO()
+                    with (
+                        patch.dict(
+                            os.environ,
+                            {
+                                "XDG_CONFIG_HOME": str(self.root / "xdg"),
+                                "HOME": str(self.root),
+                            },
+                        ),
+                        contextlib.redirect_stderr(errors),
+                    ):
+                        os.environ.pop("RCLONE_CONFIG", None)
+                        checks = _rclone_checks(
+                            configured, runner, self.runtime
+                        )
+                    found = [c for c in checks if c.name.endswith(":scope")]
+                    self.assertEqual(bool(found), whole)
+                    self.assertTrue(all(c.ok for c in checks), checks)
+                    if whole:
+                        self.assertIn("WARNING", found[0].message)
+                    self.assertNotIn("hidden", f"{checks}{errors.getvalue()}")
+
     def test_doctor_reports_unpublished_rclone_credentials(self):
         configured = replace(
             self.config,

@@ -393,12 +393,13 @@ def relays(config, *, runner=subprocess.run) -> list[dict]:
     ``db_path``, ``state`` (its unit's, or ``unknown``),
     ``certificate`` (:func:`certificate`), ``users_file``, ``users``
     (a count, or ``None`` when the file cannot be read),
-    ``users_error``, ``written`` (the table as the file has it) and
+    ``users_error``, ``waiting`` (why an active one does not serve yet,
+    or ``None``), ``written`` (the table as the file has it) and
     ``refused`` (recent refusals not yet allowed, from
     :func:`kp_sync.relay.refusals.recent`).
     """
     from kp_sync.paths import ensure_run_dir
-    from kp_sync.relay import hosts, refusals
+    from kp_sync.relay import hosts, refusals, waiting
     from kp_sync.services import ServiceError, _state, service_unit
 
     run_dir = ensure_run_dir(config.profile)
@@ -413,6 +414,11 @@ def relays(config, *, runner=subprocess.run) -> list[dict]:
             state = _state(service_unit(config, "relay", name), runner=runner)
         except ServiceError:
             state = "unknown"
+        waits = (
+            waiting.reason(config, run_dir, runner=runner)
+            if state == "active"
+            else None
+        )
         try:
             count, problem = len(users.load(settings["users_file"])), None
         except users.UsersError as exc:
@@ -425,6 +431,7 @@ def relays(config, *, runner=subprocess.run) -> list[dict]:
                 "http_port": settings["http_port"],
                 "db_path": config.access.get("db_path"),
                 "state": state,
+                "waiting": waits,
                 "certificate": certificate(
                     settings["tls_cert"], runner=runner
                 ),

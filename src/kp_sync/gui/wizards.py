@@ -293,6 +293,7 @@ class LockedKeyDialog(QDialog):
         browse.setAutoDefault(False)
         browse.clicked.connect(self._browse)
         row.addWidget(browse)
+        self.browse = browse
         form.addRow(tr("Backup of the key file"), row)
         self.unlocking = QLineEdit()
         self.unlocking.setPlaceholderText(tr("only if there are several"))
@@ -354,10 +355,20 @@ class LockedKeyDialog(QDialog):
         self.message.setText(tr("Creating it..."))
         self.acting.start(lambda: self._lock.create(*arguments))
         self.create_button.setEnabled(False)
-        self.close_button.setEnabled(False)
+        self._set_inputs(False)
+
+    def _set_inputs(self, enabled: bool) -> None:
+        for widget in (
+            self.drive,
+            self.backup,
+            self.browse,
+            self.unlocking,
+            self.close_button,
+        ):
+            widget.setEnabled(enabled)
 
     def _done(self, created, error) -> None:
-        self.close_button.setEnabled(True)
+        self._set_inputs(True)
         if error:
             self.message.setText(error)
             self._changed()

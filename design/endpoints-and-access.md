@@ -286,7 +286,10 @@
          original (`pass.keyx` for a new one). The unlocking key is one
          of `source show` that this computer can read; several are never
          guessed. A computer that does not seal registers the file by
-         hand: only the sealing one knows the public half.
+         hand: only the sealing one knows the public half. If the place
+         has another file name than the present key file, `key-file
+         encrypt` and the offered `key_file` line say so where sessions
+         are enabled: the other host sees the local file's name.
       2. *Order.* Register, write through a pipe, have the drive open it
          and compare (`locked check --against -`), publish
          (`start --wait`), compare what was published. Only then is it
@@ -296,9 +299,15 @@
       3. *A new one* (`setup --new-key-file`, and **Create encrypted...**
          in the New database window) is made in memory. Its readable
          backup is written and read back first, and refused on this
-         computer's own filesystems, in memory and on the key drive: there
-         it would undo the encryption or be lost with it. Another disk
-         inside the computer is accepted, and the manual warns of it.
+         computer's own filesystems, in memory, and in any partition of
+         the disks that hold the home folder, `/`, the encrypted file or
+         the key drive: there it would undo the encryption or be lost
+         with it. Another disk inside the computer is accepted, and the
+         manual warns of it. The disks come from `/sys`, for btrfs also
+         from its list of devices and for ZFS from `zpool list`; where
+         they cannot be told, that is said, not refused. Both files are
+         written, read back and taken back through their open folders, so
+         that a disk mounted there meanwhile is not touched.
       4. *An existing one* (`key-file encrypt`): `key_file` is changed
          last. Once the profile names the new place, nothing is taken
          back. The original stays; kp-sync never deletes it, only names
@@ -464,7 +473,7 @@
     | `up` | `mounted`, `login` | attach; in main mode start the application |
     | `up` | `resealed`, `recovered` | attach only; in main mode the drive's departure still ends the session |
     | `down` | `unmounted` | the departure described above |
-    | `down` | `logout` | with the drive still attached: sync, quit the applications, sync again; then detach it and, once safe, remove a runtime hub. It asks nothing, as nobody is there; it is no drive event, or a mounted drive would be kept |
+    | `down` | `logout` | with the drive still attached: sync, quit the applications, sync again; then detach it and, once safe, remove a runtime hub. If that last sync fails, it stays attached for the next one, a poll or the daemon's last; so it does if the sync leaves a decision or this drive behind. It is released once it is found gone, and closing the applications does not wait for it. It asks nothing, as nobody is there; it is no drive event, or a mounted drive would be kept |
     | `down` | `stopped`, `resealed`, `recovered` | drive mounted, or not attached here: only a sync. Drive gone: as `unmounted` |
 
     The first sync of a `logout` is there because closing the

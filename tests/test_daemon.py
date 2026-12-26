@@ -2740,8 +2740,15 @@ class DaemonTest(unittest.TestCase):
         self.assertTrue(running.wait(5))
         self.assertEqual(told(), (True, True))
         # The same run, now waiting for the user.
-        with patch.object(controller.question_turn, "_asking", True):
+        with controller._answer_wait("confirm"):
             self.assertEqual(told(), (True, False))
+        # Another window, as a launch's, does not hide the run.
+        with patch.object(controller.question_turn, "_asking", True):
+            self.assertEqual(told(), (True, True))
+        # Nor does the end of the last lease.
+        controller.leases.release("access:test")
+        self.assertEqual(told(), (True, True))
+        controller.leases.take("access:test", "access")
         end.set()
         self._until(lambda: not controller.inflight)
         self._until(lambda: not controller.triggers.running)

@@ -395,8 +395,14 @@ def settle_superseded(
     newest = sorted(
         generations, key=lambda sha: (generations[sha], sha), reverse=True
     )
-    for sha in newest[:limit]:
-        for target in kept_descendants(sha):
+    kept = 0
+    for sha in newest:
+        if kept >= limit:
+            break
+        targets = kept_descendants(sha)
+        # One that nothing replaced takes no other's place.
+        kept += bool(targets)
+        for target in targets:
             settled.setdefault(target, {})[sha] = generations[sha]
     return settled
 

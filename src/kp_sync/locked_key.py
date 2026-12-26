@@ -26,6 +26,7 @@ from typing import Callable
 from kp_sync import boundvault, drive_key
 from kp_sync.boundvault import BoundvaultError
 from kp_sync.keyfile import KeyFileError, key_file_text, save_key_file
+from kp_sync.log import logged
 
 FEATURES = ("locked-files", "locked-write", "locked-check", "start-json")
 #: boundvault's own limit is higher; a relay's is this.
@@ -51,6 +52,18 @@ def keepassxc_note(path: Path) -> str:
         f"In KeePassXC, enter {path} once in the key file field when you "
         "next unlock the database, with the drive plugged in; it remembers "
         "the place."
+    )
+
+
+def session_note(config, path: Path) -> str | None:
+    """What SSH sessions notice, if the file's name changes there."""
+    old = config.key_file
+    if old is None or old.name == path.name or not config.sessions["enabled"]:
+        return None
+    return (
+        f"In SSH sessions the key file is then called {path.name}, no longer "
+        f"{old.name}: choose it once more in KeePassXC on the other host. To "
+        "keep the old name, register the file with boundvault under it."
     )
 
 
@@ -281,10 +294,40 @@ def _forget(tool, name: str) -> None:
         )
 
 
-def _fill(tool, place: Place, content: bytes, mount: Path, undo: list) -> None:
+def _hold(folder: Path, held: contextlib.ExitStack) -> int:
+    """Open a folder until ``held`` ends.
+
+    What is done through it cannot reach another disk that is mounted
+    there meanwhile, and its own cannot be unmounted.
+    """
+    try:
+        opened = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    except FileNotFoundError as exc:
+        raise LockedKeyError(f"the folder {folder} does not exist") from exc
+    except OSError as exc:
+        raise LockedKeyError(f"cannot open {folder}: {exc}") from exc
+    held.callback(os.close, opened)
+    return opened
+
+
+def _read_in(folder: int, name: str) -> bytes:
+    opened = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
+    with os.fdopen(opened, "rb") as file:
+        return file.read()
+
+
+def _fill(
+    tool,
+    place: Place,
+    content: bytes,
+    mount: Path,
+    undo: list,
+    held: contextlib.ExitStack,
+) -> None:
     """Register, write, have the drive open it, publish and compare.
 
-    ``undo`` gets what takes back each step that was done here.
+    ``undo`` gets what takes back each step that was done here, before
+    ``held`` ends.
     """
     if place.table:
         added = tool.json(
@@ -301,6 +344,8 @@ def _fill(tool, place: Place, content: bytes, mount: Path, undo: list) -> None:
         # Refused if the file appeared meanwhile: never --replace. After
         # any other failure it is not known whose file is there, if one
         # is: it is named then, never deleted.
+        place.file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        folder = _hold(place.file.parent, held)
         try:
             tool.json("locked", "write", "--json", place.name, secret=content)
         except BaseException as exc:
@@ -310,7 +355,9 @@ def _fill(tool, place: Place, content: bytes, mount: Path, undo: list) -> None:
                     "look whose it is before you remove it"
                 ) from exc
             raise
-        undo.append(lambda: place.file.unlink(missing_ok=True))
+        written = b""  # until it is read, it is left and that is said
+        undo.append(lambda: _remove_own(folder, place.file, written))
+        written = _read_in(folder, place.file.name)
         place.exists = True
     problem = _check(tool, place, content, mount)
     if problem is not None:
@@ -340,14 +387,132 @@ def _taken_back(undo: list) -> str:
     return "nothing was left behind"
 
 
+def _remove_own(folder: int, path: Path, content: bytes) -> None:
+    """Remove a file made here, and only that.
+
+    ``folder`` is where it was made: its drive may have gone, and
+    another file be found at its path.
+    """
+    try:
+        ours = _read_in(folder, path.name) == content
+    except OSError as exc:
+        raise LockedKeyError(
+            f"{path} cannot be removed ({exc.strerror}); do so yourself"
+        ) from exc
+    if not ours:
+        raise LockedKeyError(f"{path} is another file now; it was left")
+    os.unlink(path.name, dir_fd=folder)
+
+
+def _filesystem(path: Path) -> tuple[str, str]:
+    """The type and the source of the filesystem a folder is on.
+
+    Its device number does not lead there: btrfs has one for each
+    subvolume, which the list of mounts does not know.
+    """
+    try:
+        opened = os.open(path, os.O_PATH)
+        try:
+            info = Path(f"/proc/self/fdinfo/{opened}").read_text()
+        finally:
+            os.close(opened)
+        number = re.search(r"^mnt_id:\s*(\d+)", info, re.MULTILINE)
+        for line in Path("/proc/self/mountinfo").read_text().splitlines():
+            fields, _, rest = line.partition(" - ")
+            if number and fields.split()[0] == number[1]:
+                kind, source, *_ = rest.split()
+                return kind, source
+    except (OSError, ValueError):
+        pass
+    return "", ""
+
+
+def _in_memory(path: Path) -> bool:
+    """Whether a folder is on a filesystem that a restart empties."""
+    return _filesystem(path)[0] in {"tmpfs", "ramfs", "devtmpfs"}
+
+
+def _members(kind: str, source: str, runner: Runner) -> list[Path]:
+    """The block devices of a filesystem with several, in ``/sys``."""
+    blocks = Path("/sys/class/block")
+    if kind == "zfs":
+        pool = source.partition("/")[0].partition("@")[0]
+        try:
+            done = logged(runner)(
+                ["zpool", "list", "-vHPL", pool],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if done.returncode:
+            return []
+        words = [line.split() for line in done.stdout.splitlines()]
+        return [
+            blocks / Path(line[0]).name
+            for line in words
+            if line and line[0].startswith("/dev/")
+        ]
+    if kind == "btrfs":
+        own = Path(source).resolve().name
+        # It may be unmounted meanwhile; there may be more than ``own``.
+        with contextlib.suppress(OSError):
+            for folder in Path("/sys/fs/btrfs").glob("*/devices"):
+                names = [device.name for device in folder.iterdir()]
+                if own in names:
+                    return [blocks / name for name in names]
+    return []
+
+
+def _disks(path: Path, runner: Runner = subprocess.run) -> set[str] | None:
+    """The disks a folder's filesystem is on; ``None`` if not known."""
+    try:
+        device = path.stat().st_dev
+    except OSError as exc:
+        raise LockedKeyError(f"cannot look at {path}: {exc}") from exc
+    number = f"{os.major(device)}:{os.minor(device)}"
+    block = Path("/sys/dev/block") / number
+    pending = (
+        [block]
+        if block.exists()
+        else _members(*_filesystem(path), runner=runner)
+    )
+    found = set()
+    while pending:
+        block = pending.pop()
+        if not block.exists():
+            return None  # one that cannot be told may be any
+        block = block.resolve()
+        below = block / "slaves"
+        members = list(below.iterdir()) if below.is_dir() else []
+        if members:  # encrypted, or a volume of several
+            pending += members
+        elif (block / "partition").exists():
+            found.add(block.parent.name)
+        else:
+            found.add(block.name)
+    return found or None
+
+
 def _same_device(path: Path, other: Path) -> bool:
     with contextlib.suppress(OSError):
         return path.stat().st_dev == other.stat().st_dev
     return False
 
 
-def check_backup_place(backup: Path, mount: Path, file: Path) -> None:
+def _same_folder(opened: int, folder: Path) -> None:
+    """Refuse to go on if another folder is there than ``opened``."""
+    if not os.path.samestat(os.fstat(opened), folder.stat()):
+        raise LockedKeyError(f"another disk or drive is at {folder} now")
+
+
+def check_backup_place(backup: Path, mount: Path, file: Path) -> str | None:
     """Refuse a place that would undo what the encryption is for.
+
+    Returns:
+        What the user must see to, if the disks cannot be told.
 
     Raises:
         LockedKeyError: On this computer's disk, in memory, on the key
@@ -358,10 +523,16 @@ def check_backup_place(backup: Path, mount: Path, file: Path) -> None:
         raise LockedKeyError(f"the folder {folder} does not exist")
     if os.path.lexists(backup):
         raise LockedKeyError(f"{backup} exists already; choose a new name")
-    if _same_device(folder, mount):
+    disks, stick = _disks(folder), _disks(mount)
+    if _same_device(folder, mount) or (disks or set()) & (stick or set()):
         raise LockedKeyError(
             f"{folder} is on the key drive: whoever finds the drive would "
             "have the key file. Choose another disk or drive"
+        )
+    if _in_memory(folder):
+        raise LockedKeyError(
+            f"{folder} is in memory: a restart empties it. Choose another "
+            "disk or drive that you keep safe"
         )
     here = [Path.home(), Path("/")]
     here += [p for p in (file.parent, drive_key.folder()) if p is not None]
@@ -372,6 +543,20 @@ def check_backup_place(backup: Path, mount: Path, file: Path) -> None:
             f"{folder} is on this computer, where the readable key file is "
             "not to stay. Choose another disk or drive that you keep safe"
         )
+    kept = [Path.home(), Path("/"), file.parent]
+    own = [_disks(place) for place in kept if place.is_dir()]
+    if any((disks or set()) & (found or set()) for found in own):
+        raise LockedKeyError(
+            f"{folder} is on the same disk as this computer's own files, "
+            "and would be lost with them. Choose another disk or drive "
+            "that you keep safe"
+        )
+    if disks is None or stick is None or None in own:
+        return (
+            f"Whether {folder} is on another disk than this computer's "
+            "files and the key drive cannot be told here: make sure of it."
+        )
+    return None
 
 
 def create(
@@ -399,21 +584,27 @@ def create(
             f"{place.file} exists already. If no database uses it, remove "
             "it yourself and repeat this; it may be the only way into one"
         )
-    check_backup_place(backup, mount, place.file)
     content = key_file_text(secrets.token_bytes(32))
     undo: list = []
-    try:
-        save_key_file(backup, content)
-        undo.append(lambda: backup.unlink(missing_ok=True))
-        out(f"Backup saved and read back: {backup}")
-        _fill(tool, place, content, mount, undo)
-    except BaseException as exc:
-        left = _taken_back(undo)
-        if isinstance(exc, (OSError, RuntimeError, KeyFileError)):
-            raise LockedKeyError(
-                f"{exc}; no key file was made, {left}"
-            ) from exc
-        raise
+    with contextlib.ExitStack() as held:
+        folder = _hold(backup.parent, held)
+        note = check_backup_place(backup, mount, place.file)
+        if note:
+            out(note)
+        try:
+            _same_folder(folder, backup.parent)
+            save_key_file(backup, content, folder=folder)
+            undo.append(lambda: _remove_own(folder, backup, content))
+            _same_folder(folder, backup.parent)
+            out(f"Backup saved and read back: {backup}")
+            _fill(tool, place, content, mount, undo, held)
+        except BaseException as exc:
+            left = _taken_back(undo)
+            if isinstance(exc, (OSError, RuntimeError, KeyFileError)):
+                raise LockedKeyError(
+                    f"{exc}; no key file was made, {left}"
+                ) from exc
+            raise
     out(f"The key file is at {place.path} while the drive is plugged in.")
     out(
         "Keep the backup apart from this computer and from the drives: "
@@ -468,23 +659,24 @@ def move(
     original = config.key_file
     content = read_current(config)
     undo: list = []
-    try:
-        _fill(tool, place, content, mount, undo)
-        use(config, place.path, out=out, runner=runner, restart=restart)
-    except BaseException as exc:
-        if undo and _named_by_profile(config, place.path):
-            # Only what came after failed: the profile needs it all.
-            raise LockedKeyError(
-                f"{exc or type(exc).__name__}; the encrypted key file is in "
-                f"place, and the profile may name {place.path} already: "
-                "look at its key_file line"
-            ) from exc
-        left = _taken_back(undo)
-        if isinstance(exc, (OSError, RuntimeError, ValueError)):
-            raise LockedKeyError(
-                f"{exc}; the profile still uses {original}, and {left}"
-            ) from exc
-        raise
+    with contextlib.ExitStack() as held:
+        try:
+            _fill(tool, place, content, mount, undo, held)
+            use(config, place.path, out=out, runner=runner, restart=restart)
+        except BaseException as exc:
+            if undo and _named_by_profile(config, place.path):
+                # Only what came after failed: the profile needs it all.
+                raise LockedKeyError(
+                    f"{exc or type(exc).__name__}; the encrypted key file is "
+                    f"in place, and the profile may name {place.path} "
+                    "already: look at its key_file line"
+                ) from exc
+            left = _taken_back(undo)
+            if isinstance(exc, (OSError, RuntimeError, ValueError)):
+                raise LockedKeyError(
+                    f"{exc}; the profile still uses {original}, and {left}"
+                ) from exc
+            raise
     out(keepassxc_note(place.path))
     out(
         f"The readable key file is still at {original}. kp-sync does not "
@@ -537,6 +729,9 @@ def encrypt(
     out(f"Key file now: {original} (it stays; kp-sync never deletes it)")
     for line in place.describe():
         out(line)
+    note = session_note(config, place.path)
+    if note:
+        out(note)
     if place.exists:
         out("The encrypted file exists already; it is only compared.")
     out(
@@ -593,6 +788,7 @@ def use(
     Raises:
         ConfigError: If the file cannot be changed; it is as it was.
     """
+    from kp_sync.config import load_config
     from kp_sync.config_edit import ConfigEditError, edit_config
     from kp_sync.rclone_choice import take_effect
 
@@ -601,6 +797,15 @@ def use(
         raise ConfigEditError("this configuration has no file to change")
 
     def change(document) -> None:
+        # The very text that is edited: a later change of the file is
+        # refused by the edit itself.
+        now = load_config(
+            None if config.profile else source,
+            profile=config.profile,
+            contents=document.as_string().encode("utf-8"),
+        )
+        if (now.key_file, now.hub) != (config.key_file, config.hub):
+            raise ConfigEditError(f"{source} was changed meanwhile")
         document["key_file"] = str(path)
 
     edit_config(source, change, profile=config.profile)
@@ -677,6 +882,9 @@ def offer(
     for number, entry in enumerate(entries, 1):
         mark = f" [{number}]" if len(entries) > 1 else ""
         out(f"  key_file = {boundvault.quoted(entry['path'])}{mark}")
+        note = session_note(config, Path(entry["path"]))
+        if note:
+            out(note)
     if ask is None:
         out("Nobody to ask: the profile stays as it is.")
         return False

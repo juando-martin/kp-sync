@@ -491,6 +491,24 @@ class SealingTest(SealingCase):
         self.assertEqual(self.vault.changes, ["apply", "start"])
         self.assertIn("need not be sealed", self.shown())
 
+    def test_a_drive_that_needs_a_seal_after_all_is_not_served(self):
+        self.set_up()
+        self.vault.changes.clear()
+        real = boundvault.Boundvault.source_apply
+
+        def changed_meanwhile(tool, steps, *, dry_run):
+            self.vault.unsure = not dry_run
+            return real(tool, steps, dry_run=dry_run)
+
+        with (
+            patch.object(
+                boundvault.Boundvault, "source_apply", changed_meanwhile
+            ),
+            self.assertRaisesRegex(DriveSetupError, "sealed after all"),
+        ):
+            self.set_up()
+        self.assertEqual(self.vault.changes, ["apply"])
+
     def test_not_known_is_not_up_to_date(self):
         self.set_up()
         self.vault.changes.clear()

@@ -147,6 +147,21 @@ nothing further there. Not yet reviewed in detail: the rest of
 
 None open.
 
+### Reviews of changes
+
+The next one starts after the merge of the last entry's branch.
+
+- 2026-12-26, `5eb78dc..5bff900` (everything since the review of
+  `1c1087b..5eb78dc` on 2026-12-22, with the fixes of that one), in four
+  parts: data, daemon, key file and boundvault, windows and `doctor`. 43
+  findings, 17 accepted and fixed on `review-2026-12-26`. The fixes were
+  reviewed too (`5bff900..27385b2`): seven findings, all fixed. Left as is: an old file of unknown bytes with a new time
+  wins while the key file is away (accepted limit in the history
+  chapter); `foreign_check` other than `always` also turns off the
+  comparison of old files; a history store that is the only one and
+  cannot be written fails the run; a second `down` for a drive acts
+  again, since it may be typed by hand.
+
 ### Module reviews (whole modules, not diffs)
 
 - 2026-12-22, at `1c1087b`: `state.py`, `history.py`, `classify.py`,

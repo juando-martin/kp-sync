@@ -74,7 +74,7 @@ def relay_checks(config, *, runner=subprocess.run, now=time.time):
                     "relay:key-file",
                     away,
                     (
-                        "a relay starts only while the key drive is in: "
+                        "a relay waits until the key drive is in: "
                         f"{drive_key.KeyFileAway(config.key_file)}"
                         if away
                         else str(exc)

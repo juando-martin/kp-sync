@@ -139,7 +139,8 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
     `default`, or `options`) and returns one JSON scalar on stdout (boolean
     for confirmation, string for a choice/password/path, or `null` to
     cancel). A choice string must match an option exactly. Exit status 1
-    also means cancel; other non-zero statuses are errors.
+    also means cancel; other non-zero statuses are errors. For the Qt
+    helper status 1 is an error as well: it answers `null` to cancel.
     Passwords are read only from the dialog's stdout pipe, never from argv.
     zenity's `--text` is markup, so prompts are quoted for it, and its
     password window is `--entry --hide-text`, because `--password` shows
@@ -432,7 +433,8 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
     change that needs the password (always with KDBX 3, or a merge) and has
     not been synchronized when the drive is pulled stays in the hub until
     the drive is back; the runtime hub is kept meanwhile.
-  - A restore, a relay, a session and `record-database` fail, saying to
+  - A relay waits for the drive ("Lifecycle" in the relay chapter).
+  - A restore, a session and `record-database` fail, saying to
     plug the drive in. `doctor` reports the absence as fine.
   - Relays and SSH sessions already running keep the copy they made at
     their start, also after the drive has left; ending the session or

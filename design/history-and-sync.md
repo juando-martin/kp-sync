@@ -1034,7 +1034,8 @@ that host too.
      record (left pending without a password). Asking at each save would
      be too much.
    - *Accepted limit*: an old file of unknown bytes that also got a new
-     modification time (a plain `cp`), met without a cached password, is
+     modification time (a plain `cp`), met without a cached password
+     or while the drive with the key file is away, is
      still promoted; the backups and Drive's versions have the rest.
    - A program that deletes entries without a deletion record
      (pykeepass's `delete_entry`) looks the same: the entry comes back.

@@ -104,7 +104,14 @@ class ZenityUI(_QtReviewMixin, UI):
 
     def confirm(self, prompt: str, *, default: bool = False) -> bool | None:
         result = _run_dialog(
-            ["zenity", "--question", "--text", zenity_text(prompt)],
+            [
+                "zenity",
+                "--question",
+                # The Enter key gives the safe answer.
+                *(() if default else ("--default-cancel",)),
+                "--text",
+                zenity_text(prompt),
+            ],
             timeout=self.timeout,
         )
         if result is None:
@@ -269,6 +276,9 @@ class CustomCommandUI(_QtReviewMixin, UI):
     never argv or the environment.
     """
 
+    #: The exit status that means a cancelled question.
+    cancelled: int | None = 1
+
     def __init__(self, command: Sequence[str], *, timeout: int = 600) -> None:
         """Create a backend from a nonempty argument vector.
 
@@ -354,7 +364,7 @@ class CustomCommandUI(_QtReviewMixin, UI):
         result = _run_dialog(
             self.command, timeout=self._wait(), input_text=request
         )
-        if result is None or result.returncode == 1:
+        if result is None or result.returncode == self.cancelled:
             return None
         if result.returncode != 0:
             raise self._failure(result)

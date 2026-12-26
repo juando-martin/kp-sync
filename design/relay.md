@@ -128,12 +128,24 @@ stays free of network listeners and Qt.
    direct start cannot bypass it.
 2. Check configuration, TLS context and users file (with HTTPS; users
    file not group/other-writable) and the key file (readable, at most
-   512 KiB). Failures exit 1 with an `ERROR:` line.
+   512 KiB). Failures exit 1 with an `ERROR:` line. Only a key file that
+   comes with a key drive and is away is no failure: the relay **waits**
+   for it, looking every 2 s, until it is there or a stop signal comes
+   (exit 0). It holds `relay.lock` but no lease and asks the daemon
+   nothing, so ejecting and the idle exit are as without it. Logged at
+   once, notified once after 60 s: at login the drive often takes a few
+   seconds. "Waiting" is an active unit without its `http.sock`, which a
+   start removes first, and with the key file away (`relay/waiting.py`);
+   `service status` and the Relays page say so. A key file once read is
+   kept until the relay ends, also without the drive.
 3. **BEGIN** (daemon `access-op`); failure exits 1 and nothing listens.
    While the daemon refuses it because the previous relay's END cleanup
    is still being retired (a restart right after a stop), BEGIN is
    retried every 2 s for up to 60 s, logged once (the daemon logs that
-   refusal as `INFO:`, not `ERROR:`).
+   refusal as `INFO:`, not `ERROR:`). With a key file that comes with a
+   drive, a BEGIN refused only for unreached copies is retried likewise,
+   every 5 s: the drive's cloud credentials may arrive after the key
+   file. If the drive left meanwhile, the relay waits again (step 2).
 4. Create `$RUN/relay/` (0700), bind `http.sock` there, serve.
 5. Keep the SSH connection (below) until a stop signal.
 6. **Stopping** (SIGTERM, SIGINT, SIGHUP): stop reconnecting. KeePass
@@ -585,7 +597,7 @@ such, then a probe for Python, `shred`, `/proc`, `key_dir` and its lock,
 `/tmp`, and whether each port can be bound. `doctor` checks each relay
 locally (configuration, `ssh`/`openssl`, certificate and key, users file,
 key file size, the warnings above); `service status relay NAME` shows
-the unit. `upgrade` and `post-install` refuse while any profile's relay
+the unit, and in a second line why a relay still waits. `upgrade` and `post-install` refuse while any profile's relay
 holds its `relay.lock` (read from `/proc/locks`, like the daemon's).
 
 ## Safety invariants

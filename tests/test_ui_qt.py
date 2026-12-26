@@ -170,9 +170,8 @@ class QtBackendTest(unittest.TestCase):
         ui = QtUI(command=self.stub("print('null')"), timeout=30)
         self.assertIsNone(ui.review(CONFLICTS))
         self.assertIsNone(ui.confirm("Merge?"))
-        ui = QtUI(command=self.stub("sys.exit(1)"), timeout=30)
-        self.assertIsNone(ui.review(CONFLICTS))
-        for body in ("sys.exit(3)", ABORT, "print('{')"):
+        # Status 1 is an error in the helper, not a cancelled question.
+        for body in ("sys.exit(1)", "sys.exit(3)", ABORT, "print('{')"):
             with self.subTest(body=body):
                 ui = QtUI(command=self.stub(body), timeout=30)
                 with self.assertRaises(UIUnavailable):
@@ -247,10 +246,10 @@ class QtBackendTest(unittest.TestCase):
     def test_auto_keeps_every_other_outcome_of_qt(self):
         kill = "import signal; os.kill(os.getpid(), signal.{})"
         with self.programs("zenity") as asked:
-            for body in ("print('null')", "sys.exit(1)"):
-                ui = AutoQtUI(command=self.stub(body), timeout=30)
-                self.assertIsNone(ui.confirm("Merge?"))
+            ui = AutoQtUI(command=self.stub("print('null')"), timeout=30)
+            self.assertIsNone(ui.confirm("Merge?"))
             for body in (
+                "sys.exit(1)",
                 "sys.exit(2)",
                 "print('{')",
                 # Ended from outside, as at logout: not asked again.

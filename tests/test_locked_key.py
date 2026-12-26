@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -47,6 +48,18 @@ class LockedCase(SealingCase):
         self.enterContext(
             patch.object(locked_key, "_same_device", self.same_device)
         )
+        self.real_disks = locked_key._disks
+        self.disks = {"other": {"sdc"}, "mount": {"sdb"}, "own": {"sda"}}
+        self.enterContext(
+            patch.object(
+                locked_key, "_disks", lambda path: self.disks[self.disk(path)]
+            )
+        )
+        # The tests' own folder may be in memory.
+        self.real_in_memory = locked_key._in_memory
+        self.memory = self.enterContext(
+            patch.object(locked_key, "_in_memory", return_value=False)
+        )
         self.vault.features += [
             "locked-files",
             "locked-write",
@@ -85,6 +98,12 @@ class LockedCase(SealingCase):
             ]
 
         return disk(path) == disk(other)
+
+    def disk(self, path):
+        for name in ("other", "mount"):
+            if Path(path).is_relative_to(getattr(self, name)):
+                return name
+        return "own"
 
     @property
     def source(self):
@@ -208,17 +227,252 @@ class CreateTest(LockedCase):
             self.create()
         self.assertEqual(self.backup.read_bytes(), b"mine")
         self.backup.unlink()
-        real = Path.open
+        real = os.posix_fadvise
 
-        def differs(path, *arguments, **options):
-            if path == self.backup:
-                with real(path, "wb") as torn:
-                    torn.write(b"torn")
-            return real(path, *arguments, **options)
+        def differs(file, *arguments):
+            self.backup.write_bytes(b"torn")
+            return real(file, *arguments)
 
-        with patch.object(Path, "open", differs):
+        with patch("kp_sync.keyfile.os.posix_fadvise", differs):
             self.failed("reads back differently")
         self.assertEqual(self.vault.changes, [])
+
+    def test_a_backup_on_the_same_stick_or_in_memory_is_refused(self):
+        self.disks["other"] = {"sdb"}  # another partition of it
+        self.failed("on the key drive")
+        self.disks["other"] = {"sda", "nvme0n1"}  # or of the computer's
+        self.failed("same disk as this computer")
+        self.disks["other"] = {"sdc"}
+        self.memory.return_value = True
+        self.failed("a restart empties it")
+
+    def test_the_disk_of_a_folder(self):
+        def disks(found, slaves=()):
+            block = self.home / "sys" / found
+            block.mkdir(parents=True)
+            for name in slaves:
+                (block / "slaves").mkdir(exist_ok=True)
+                (block / "slaves" / name).symlink_to(self.home / "sys" / name)
+            return block
+
+        (disks("sdb/sdb1") / "partition").touch()
+        disks("sdb1").rmdir()
+        (self.home / "sys/sdb1").symlink_to(self.home / "sys/sdb/sdb1")
+        dm = disks("dm-0", ["sdb1"])
+        real = Path
+
+        def path(*parts):
+            if str(parts[0]) == "/sys/dev/block":
+                return real(self.home / "blocks")
+            return real(*parts)
+
+        info = self.home.stat().st_dev
+        blocks = self.home / "blocks"
+        blocks.mkdir()
+        link = blocks / f"{os.major(info)}:{os.minor(info)}"
+        with patch.object(locked_key, "Path", path):
+            self.assertIsNone(self.real_disks(self.home))
+            for target in (dm, self.home / "sys/sdb1"):
+                link.symlink_to(target)
+                self.assertEqual(self.real_disks(self.home), {"sdb"})
+                link.unlink()
+
+    def test_a_folder_in_memory_is_recognised(self):
+        real = self.real_in_memory
+        self.assertTrue(real(Path("/dev/shm")))
+        self.assertFalse(real(Path("/proc")))
+
+    def test_what_is_taken_back_is_only_what_was_made(self):
+        real = locked_key._fill
+
+        def swapped(tool, place, content, mount, undo, held):
+            self.backup.unlink()
+            if self.leave:
+                self.backup.write_bytes(b"someone else's key")
+            real(tool, place, content, mount, undo, held)
+
+        self.vault.failing = {"start": (1, "failed", "no start")}
+        for self.leave, text in (
+            (True, "another file now; it was left"),
+            (False, "cannot be removed"),
+        ):
+            with self.subTest(text=text):
+                with (
+                    patch.object(locked_key, "_fill", swapped),
+                    self.assertRaisesRegex(LockedKeyError, text),
+                ):
+                    self.create()
+                self.assertFalse(self.locked.exists())
+                if self.leave:
+                    self.assertEqual(
+                        self.backup.read_bytes(), b"someone else's key"
+                    )
+                    self.backup.unlink()
+
+    def test_an_encrypted_file_that_cannot_be_read_is_not_forgotten(self):
+        read = locked_key._read_in
+
+        def unreadable(folder, name):
+            if name == self.locked.name:
+                raise OSError(5, "I/O error")
+            return read(folder, name)
+
+        with (
+            patch.object(locked_key, "_read_in", unreadable),
+            self.assertRaisesRegex(LockedKeyError, "cannot be removed"),
+        ):
+            self.create()
+        self.assertFalse(self.backup.exists())
+
+    def test_a_drive_that_left_is_explained(self):
+        self.mount.rename(self.home / "GONE")
+        with self.assertRaisesRegex(LockedKeyError, "cannot look at"):
+            self.real_disks(self.mount)
+
+    def swap(self, folder):
+        """Another disk comes to ``folder``; returns the old one."""
+        gone = folder.with_name(folder.name + "-GONE")
+        folder.rename(gone)
+        folder.mkdir()
+        return gone
+
+    def test_the_backup_s_disk_must_still_be_there(self):
+        for name in ("check_backup_place", "save_key_file"):
+            real = getattr(locked_key, name)
+            gone = []
+
+            def then_another(*args, **options):
+                result = real(*args, **options)
+                gone.append(self.swap(self.other))
+                return result
+
+            with (
+                self.subTest(after=name),
+                patch.object(locked_key, name, then_another),
+            ):
+                self.failed("another disk or drive is at")
+                # Neither the new folder nor the old one has the key.
+                self.assertEqual(list(gone[0].iterdir()), [])
+                gone[0].rmdir()
+
+    def test_another_disk_never_gets_the_readable_key(self):
+        real, seen = locked_key._same_folder, []
+
+        def then_another(*arguments):
+            real(*arguments)
+            if not seen:
+                seen.append(self.swap(self.other))
+
+        with patch.object(locked_key, "_same_folder", then_another):
+            self.failed("another disk or drive is at")
+        self.assertEqual(list(seen[0].iterdir()), [])
+        seen[0].rmdir()
+
+        # Swapped after the look at the place: nothing is written.
+        look = locked_key.check_backup_place
+
+        def swapped(*arguments):
+            note = look(*arguments)
+            self.swap(self.other)
+            return note
+
+        with (
+            patch.object(locked_key, "check_backup_place", swapped),
+            patch.object(locked_key, "save_key_file") as saved,
+        ):
+            self.failed("another disk or drive is at")
+        saved.assert_not_called()
+
+    def test_an_encrypted_file_on_another_disk_is_left(self):
+        real = self.vault._locked
+        theirs = b"the only way into something"
+
+        def then_another(argv, words, data):
+            done = real(argv, words, data)
+            if words[0] == "write":
+                self.gone = self.swap(self.locked.parent)
+                (self.gone / "beta.toml").rename(self.source)
+                self.locked.write_bytes(theirs)
+                self.vault.failing = {"check": (1, "failed", "no check")}
+            return done
+
+        with (
+            patch.object(self.vault, "_locked", then_another),
+            self.assertRaisesRegex(LockedKeyError, "nothing was left behind"),
+        ):
+            self.create()
+        self.assertEqual(self.locked.read_bytes(), theirs)
+        self.assertFalse((self.gone / self.locked.name).exists())
+
+    def test_disks_that_cannot_be_told_are_said_not_refused(self):
+        for name in ("other", "mount", "own"):
+            with (
+                self.subTest(unknown=name),
+                patch.dict(self.disks, {name: None}),
+            ):
+                self.assertIn(
+                    "make sure of it",
+                    locked_key.check_backup_place(
+                        self.backup, self.mount, self.locked
+                    ),
+                )
+        self.assertIsNone(
+            locked_key.check_backup_place(self.backup, self.mount, self.locked)
+        )
+        self.disks["own"] = None
+        self.create()
+        self.assertIn("make sure of it", self.shown())
+
+    def test_the_disks_of_a_zfs_pool_and_of_btrfs(self):
+        blocks = self.home / "blocks"
+        for disk, part in (("sda", "sda4"), ("sdb", "sdb1")):
+            (self.home / "sys" / disk / part).mkdir(parents=True)
+            (self.home / "sys" / disk / part / "partition").touch()
+            blocks.mkdir(exist_ok=True)
+            (blocks / part).symlink_to(self.home / "sys" / disk / part)
+        devices = self.home / "btrfs/some-uuid/devices"
+        devices.mkdir(parents=True)
+        for part in ("sda4", "sdb1"):
+            (devices / part).touch()
+        real = Path
+        places = {
+            "/sys/dev/block": self.home / "none",
+            "/sys/class/block": blocks,
+            "/sys/fs/btrfs": self.home / "btrfs",
+        }
+
+        def path(*parts):
+            return real(places.get(str(parts[0]), parts[0]), *parts[1:])
+
+        listed = (
+            "pool\t816G\n\tmirror-0\t816G\n" "\t/dev/sda4\t1\n\t/dev/sdb1\t1\n"
+        )
+
+        def disks(kind, source, output="", status=0):
+            def runner(argv, **options):
+                self.assertEqual(argv, ["zpool", "list", "-vHPL", "pool"])
+                return subprocess.CompletedProcess(argv, status, output, "")
+
+            with (
+                patch.object(locked_key, "Path", path),
+                patch.object(
+                    locked_key, "_filesystem", return_value=(kind, source)
+                ),
+            ):
+                return self.real_disks(self.home, runner)
+
+        both = {"sda", "sdb"}
+        self.assertEqual(disks("zfs", "pool/home", listed), both)
+        self.assertEqual(disks("btrfs", "/dev/sdb1"), both)
+        with patch.object(Path, "iterdir", side_effect=OSError(5, "gone")):
+            self.assertIsNone(disks("btrfs", "/dev/sdb1"))
+        (devices / "sdb1").unlink()  # no filesystem names it
+        self.assertIsNone(disks("btrfs", "/dev/sdb1"))
+        self.assertIsNone(disks("zfs", "pool/home", status=1))
+        # One that cannot be found may be any.
+        unknown = listed + "\t/dev/sdz1\t1\n"
+        self.assertIsNone(disks("zfs", "pool/home", unknown))
+        self.assertIsNone(disks("nfs4", "server:/x"))
 
     def test_a_drive_without_the_key_is_no_place_for_a_new_one(self):
         self.vault.sealed["bundles"] = []
@@ -309,6 +563,50 @@ class EncryptTest(LockedCase):
             self.readable(KEY),
             ["pass.keyx", "run/boundvault/kp-sync-beta/pass.keyx"],
         )
+
+    def test_a_changed_name_is_said_for_ssh_sessions(self):
+        self.lock_it()
+        self.vault.locks["kp-sync-beta"]["dest"] = "kp-sync-beta/other.key"
+        self.assertEqual(self.encrypt(dry_run=True), 0)
+        self.assertNotIn("SSH sessions", self.shown())  # disabled
+        self.config.sessions["enabled"] = True
+        self.assertEqual(self.encrypt(dry_run=True), 0)
+        self.assertIn(
+            "then called other.key, no longer pass.keyx", self.shown()
+        )
+        self.lines.clear()
+        self.vault.locks["kp-sync-beta"]["dest"] = "kp-sync-beta/pass.keyx"
+        self.assertEqual(self.encrypt(dry_run=True), 0)
+        self.assertNotIn("SSH sessions", self.shown())
+
+    def test_a_profile_changed_meanwhile_is_not_written(self):
+        config = self.config
+        other = self.home / "other.keyx"
+        other.write_bytes(b"another database's")
+        self.use_key(other)
+        self.config = config
+        with self.assertRaisesRegex(LockedKeyError, "changed meanwhile"):
+            self.encrypt()
+        self.assertEqual(self.load().key_file, other)
+        self.assertFalse(self.locked.exists())
+
+    def test_what_is_compared_is_what_is_edited(self):
+        from kp_sync import config_edit
+
+        other = self.home / "other.keyx"
+        other.write_bytes(b"another database's")
+        config, real = self.config, config_edit.edit_config
+
+        def changed_first(*args, **options):
+            self.use_key(other)
+            return real(*args, **options)
+
+        with (
+            patch.object(config_edit, "edit_config", changed_first),
+            self.assertRaisesRegex(ValueError, "changed meanwhile"),
+        ):
+            locked_key.use(config, self.published, out=self.lines.append)
+        self.assertEqual(self.load().key_file, other)
 
     def test_nothing_happens_before_a_yes(self):
         self.assertEqual(self.encrypt(dry_run=True), 0)

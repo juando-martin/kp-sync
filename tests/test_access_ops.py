@@ -254,6 +254,42 @@ class AccessOpsTest(unittest.TestCase):
         self.assertNotIn(ACCESS_LEASE, controller.leases.leases)
         self.assertFalse(staged_database.parent.exists())
 
+    def test_begin_tells_unreached_copies_from_a_question(self):
+        from concurrent.futures import Future
+
+        from kp_sync.access_ops import COPIES_NOT_REACHED
+
+        controller, _ = self._controller()
+        staged = controller.directory / "staging" / "pass.kdbx"
+        for present in (True, False):
+            if not present:
+                staged.unlink(missing_ok=True)
+                self.config.hub.unlink(missing_ok=True)
+            for outcome, unreached in (
+                ({"action": "unavailable"}, True),
+                ({"action": "unchanged", "missing": ["cloud:gd"]}, True),
+                (
+                    {
+                        "action": "pending",
+                        "missing": ["cloud:gd"],
+                        "pending": "a question",
+                    },
+                    False,
+                ),
+            ):
+                with self.subTest(present=present, outcome=outcome):
+                    future = Future()
+                    future.set_result(outcome)
+                    with patch.object(
+                        controller, "queue_sync", return_value=future
+                    ):
+                        with self.assertRaises(AccessOperationError) as error:
+                            controller.handle(self._request("BEGIN"))
+                    self.assertEqual(
+                        COPIES_NOT_REACHED in str(error.exception), unreached
+                    )
+                    self.assertNotIn(ACCESS_LEASE, controller.leases.leases)
+
     def test_unavailable_post_sync_retains_access_staging(self):
         from concurrent.futures import Future
 

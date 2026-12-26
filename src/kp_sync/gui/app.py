@@ -1215,13 +1215,17 @@ class RelaysPage(Page):
         else:
             shown, tip = tr("unreadable"), cert.get("error", "")
         users = row.get("users")
+        state, waits = row.get("state", ""), row.get("waiting")
+        if waits:
+            state = tr("waiting for the key file")
+            tip = "\n".join(filter(None, [waits, tip]))
         return (
             [
                 row["name"],
                 row.get("host", ""),
                 ", ".join(ports),
                 row.get("db_path") or "",
-                row.get("state", ""),
+                state,
                 shown,
                 tr("unreadable") if users is None else users,
             ],

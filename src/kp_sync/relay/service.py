@@ -2,8 +2,9 @@
 # Copyright (C) 2026 Juan Domingo Martín
 """``kp-sync relay-serve NAME``: one relay, in the foreground.
 
-Order: the profile's relay lock, checks, completion of a save cut
-between DELETE and MOVE, BEGIN, the laptop server, the ssh channel;
+Order: the profile's relay lock, checks, the wait for a key file that
+comes with a drive, completion of a save cut between DELETE and MOVE,
+BEGIN, the laptop server, the ssh channel;
 on a stop signal, finish saves in progress, ``bye``, END ("Laptop
 server" in the relay chapter).
 """
@@ -20,6 +21,7 @@ from pathlib import Path
 from kp_sync import drive_key, log
 from kp_sync.access_ops import (
     CLEANUP_PENDING,
+    COPIES_NOT_REACHED,
     AccessOperationError,
     access_paths,
     clear_abandoned,
@@ -28,7 +30,7 @@ from kp_sync.access_ops import (
 from kp_sync.daemon.client import ClientError, DaemonRefused
 from kp_sync.daemon.protocol import ProtocolError
 from kp_sync.paths import ensure_private_directory
-from kp_sync.relay import daemon_ops, refusals, users
+from kp_sync.relay import daemon_ops, refusals, users, waiting
 from kp_sync.relay.channel import Channel
 from kp_sync.relay.http import RelayServer, RelayState
 from kp_sync.relay.settings import (
@@ -42,6 +44,12 @@ POLL = 5
 #: Seconds BEGIN is retried while the previous relay's cleanup finishes.
 BEGIN_WAIT = 60
 BEGIN_RETRY = 2
+#: The same while a key drive's other files may still be coming.
+ARRIVAL_RETRY = 5
+#: Seconds between looks for a key file that comes with a drive, and
+#: until its absence is notified: at login it often takes a while.
+KEY_POLL = 2
+KEY_NOTICE = 60
 RECOVERY_USER = "relay-recovery"
 _DAEMON_ERRORS = (AccessOperationError, ClientError, ProtocolError)
 
@@ -270,12 +278,71 @@ def run_relay(
         os.close(lock)
 
 
+class _KeyWait:
+    """Waits for a key file that comes with a key drive.
+
+    Meanwhile the relay holds no lease and asks the daemon nothing, so
+    ejecting a drive and the daemon's idle exit are as without it.
+    """
+
+    def __init__(self, config, name, run_dir, stop, notice):
+        self.config = config
+        self.name = name
+        self.run_dir = run_dir
+        self.stop = stop
+        self.notice = notice
+        self.notice_at = None
+
+    def read(self):
+        """The key file's bytes once it is there.
+
+        ``None`` without a key file, or when the relay is stopped.
+
+        Raises:
+            RelayError: It is there and cannot be used.
+        """
+        waited = False
+        while not self.stop.is_set():
+            if not drive_key.is_away(self.config.key_file):
+                try:
+                    key = read_key_file(self.config, self.run_dir)
+                except RelayError:
+                    # The drive may have left while it was read.
+                    if not drive_key.is_away(self.config.key_file):
+                        raise
+                else:
+                    if waited:
+                        log.info(f"relay {self.name}: the key file is there")
+                    return key
+            if not waited:
+                waited = True
+                log.info(
+                    f"relay {self.name}: waiting: "
+                    f"{drive_key.KeyFileAway(self.config.key_file)}"
+                )
+            self._notify()
+            self.stop.wait(KEY_POLL)
+        return None
+
+    def _notify(self):
+        """Say once that it waits, if that takes long."""
+        if self.notice_at is None:
+            self.notice_at = time.monotonic() + KEY_NOTICE
+        if time.monotonic() < self.notice_at:
+            return
+        self.notice_at = float("inf")
+        reason = drive_key.explain(self.config.key_file, self.run_dir)
+        self.notice(f"The relay {self.name} waits: {reason}")
+
+
 def _begin(config, client, name, stop, wait):
-    """Send BEGIN, retrying while the last relay's cleanup finishes.
+    """Send BEGIN, retrying what clears by itself.
 
     A relay started right after another stopped can find the daemon
     still retiring the previous access lifecycle; that clears within
-    seconds, so BEGIN is retried for up to ``wait`` seconds.
+    seconds, so BEGIN is retried for up to ``wait`` seconds. So is one
+    refused for unreached copies when the key file comes with a drive:
+    the cloud credentials on that drive may arrive after it.
     """
     deadline = time.monotonic() + wait
     logged = False
@@ -283,8 +350,14 @@ def _begin(config, client, name, stop, wait):
         try:
             return daemon_ops.perform(config, client, operation="BEGIN")
         except DaemonRefused as exc:
+            cleanup = CLEANUP_PENDING in str(exc)
+            arriving = (
+                COPIES_NOT_REACHED in str(exc)
+                and drive_key.comes_with_drive(config.key_file)
+                and not drive_key.is_away(config.key_file)
+            )
             if (
-                CLEANUP_PENDING not in str(exc)
+                not (cleanup or arriving)
                 or time.monotonic() >= deadline
                 or stop.is_set()
             ):
@@ -293,10 +366,13 @@ def _begin(config, client, name, stop, wait):
                 log.info(
                     f"relay {name}: waiting for the previous relay's "
                     "cleanup to finish"
+                    if cleanup
+                    else f"relay {name}: {exc}; trying again for a while"
                 )
                 logged = True
-        if stop.wait(BEGIN_RETRY):
-            raise DaemonRefused(f"{CLEANUP_PENDING}; the relay was stopped")
+            reason = CLEANUP_PENDING if cleanup else COPIES_NOT_REACHED
+        if stop.wait(BEGIN_RETRY if cleanup else ARRIVAL_RETRY):
+            raise DaemonRefused(f"{reason}; the relay was stopped")
 
 
 def _run_locked(
@@ -315,22 +391,45 @@ def _run_locked(
     begin_wait,
 ):
     run_dir = Path(client.directory)
+    if install_signals:
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(number, lambda *_: stop.set())
+    socket_path = waiting.socket_path(run_dir)
     try:
+        # A killed relay's: until there is a new one, this one waits.
+        ensure_private_directory(socket_path.parent)
+        socket_path.unlink(missing_ok=True)
         _check_access_owner(config, units)
         context = ssl_context(settings) if settings["https_port"] else None
         users_file = settings["users_file"] if settings["https_port"] else None
         if users_file is not None and os.path.lexists(users_file):
             users.load(users_file)
-        key = read_key_file(config, run_dir)
         staging, _, _ = access_paths(config, run_dir)
-        abandoned = clear_abandoned(config, run_dir)
-        if abandoned:
-            log.info(
-                f"relay {name}: cleared {len(abandoned)} request(s) cut "
-                "short when the relay or the daemon was killed; complete "
-                "databases are in the backups"
-            )
-        recover_interrupted_save(config, client, name)
+        key_wait = _KeyWait(config, name, run_dir, stop, notice)
+        while True:
+            key = key_wait.read()
+            if stop.is_set():
+                log.info(f"relay {name}: stopped before it began")
+                return 0
+            abandoned = clear_abandoned(config, run_dir)
+            if abandoned:
+                log.info(
+                    f"relay {name}: cleared {len(abandoned)} request(s) cut "
+                    "short when the relay or the daemon was killed; complete "
+                    "databases are in the backups"
+                )
+            recover_interrupted_save(config, client, name)
+            try:
+                _begin(config, client, name, stop, begin_wait)
+                break
+            except _DAEMON_ERRORS as exc:
+                if not drive_key.is_away(config.key_file):
+                    log.error(f"relay {name}: BEGIN failed: {exc}")
+                    return 1
+                log.info(
+                    f"relay {name}: the key drive left before the relay "
+                    f"began ({exc})"
+                )
     except (
         RelayError,
         users.UsersError,
@@ -339,17 +438,8 @@ def _run_locked(
     ) as exc:
         log.error(f"relay {name}: {exc}")
         return 1
-    if install_signals:
-        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            signal.signal(number, lambda *_: stop.set())
-    try:
-        _begin(config, client, name, stop, begin_wait)
-    except _DAEMON_ERRORS as exc:
-        log.error(f"relay {name}: BEGIN failed: {exc}")
-        return 1
     status = 0
     server = None
-    socket_path = ensure_private_directory(run_dir / "relay") / "http.sock"
     try:
         if os.path.lexists(socket_path):
             socket_path.unlink()

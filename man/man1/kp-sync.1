@@ -909,6 +909,10 @@ intermediary reached by ssh, over HTTPS (TLS ends on this machine), and
 places the key file on the intermediary's file share for a limited
 time. Nothing is installed on the intermediary; it needs Python 3.7 or
 newer. Stopping it first lets a save in progress finish (up to a minute).
+If the key file comes with a key drive that is not plugged in, the relay
+waits for it;
+.B status
+says so.
 It replaced kp-access; the
 .B access-owner
 service type and the
@@ -1131,9 +1135,13 @@ by the key drive mounted there (see
 its readable backup is saved at
 .B \-\-key\-backup
 and read back before anything uses it, and must be neither on this
-computer's own file systems nor on the key drive. Another internal disk is
+computer's own file systems, nor in memory, nor in any partition of the
+disk that holds the home folder, the system or the encrypted key file, or
+of the key drive. Another internal disk is
 accepted, but a disk kept in the same computer is lost with it: keep the
 backup elsewhere.
+Where the disks cannot be told, as on a network file system, you are asked
+to make sure of it yourself.
 Missing answers are asked on a terminal; elsewhere they must be given,
 with
 .BR \-\-yes .

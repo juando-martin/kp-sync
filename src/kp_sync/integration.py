@@ -2187,6 +2187,19 @@ def _rclone_checks(
                 )
                 if not checks[-1].ok:
                     continue
+                if _whole_drive(endpoint, config_path):
+                    checks.append(
+                        Check(
+                            f"rclone:{endpoint.name}:scope",
+                            True,
+                            f"WARNING: the rclone access of {configured} "
+                            "opens the whole Google Drive (scope = drive) to "
+                            "whoever gets its file; one with scope = "
+                            "drive.file sees only what was put there with "
+                            "it, which is enough unless another app creates "
+                            "the database file",
+                        )
+                    )
                 reach = _reach_doctor_check(endpoint, config_path)
                 if reach is not None:
                     checks.append(reach)
@@ -2211,6 +2224,39 @@ def _rclone_checks(
             Check("rclone", True, "no enabled rclone endpoint is configured")
         )
     return checks
+
+
+def _whole_drive(endpoint, config_path) -> bool:
+    """Whether an rclone file gives access to a whole Google Drive.
+
+    Reads only ``type`` and ``scope`` of the endpoint's remote, and
+    says nothing of a file it cannot read, such as an encrypted one.
+    """
+    if config_path is None:
+        usual = Path(
+            os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+        )
+        places = (
+            usual / "rclone/rclone.conf",
+            Path.home() / ".config/rclone/rclone.conf",
+            Path.home() / ".rclone.conf",
+        )
+        path = os.environ.get("RCLONE_CONFIG") or next(
+            (place for place in places if place.is_file()), places[0]
+        )
+    else:
+        path = config_path
+    settings = configparser.RawConfigParser(strict=False)
+    try:
+        settings.read_string(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, configparser.Error):
+        return False  # never the error: it may quote the file
+    remote = (endpoint.remote or "").split(":", 1)[0]
+    if settings.get(remote, "type", fallback="") != "drive":
+        return False
+    # rclone takes an absent or empty scope for "drive".
+    scope = settings.get(remote, "scope", fallback="") or "drive"
+    return "drive" in (part.strip() for part in scope.split(","))
 
 
 def _rclone_probe_check(

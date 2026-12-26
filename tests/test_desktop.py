@@ -1564,7 +1564,8 @@ class DesktopTest(unittest.TestCase):
         process = Mock(stdout=os.fdopen(reader, "rb"))
         process.poll.return_value = None
         popen = Mock(return_value=process)
-        watch = LogindWatch(popen=popen)
+        now = [100.0]
+        watch = LogindWatch(popen=popen, clock=lambda: now[0])
         self.addCleanup(watch.close)
         self.assertFalse(watch.poll())
         self.assertIn("--system", popen.call_args.args[0])
@@ -1583,7 +1584,17 @@ class DesktopTest(unittest.TestCase):
                 self.assertIs(watch.poll(), begun)
         process.poll.return_value = 1
         self.assertFalse(watch.poll())  # its end would not be seen
+        now[0] += 59
+        self.assertFalse(watch.poll())
         popen.assert_called_once()
+        now[0] += 2  # another one, but not at every tick
+        reader, second = os.pipe()
+        self.addCleanup(os.close, second)
+        popen.return_value = Mock(stdout=os.fdopen(reader, "rb"))
+        popen.return_value.poll.return_value = None
+        os.write(second, (manager + "PrepareForSleep (true,)\n").encode())
+        self.assertTrue(watch.poll())
+        self.assertEqual(popen.call_count, 2)
 
     def test_without_gdbus_the_inhibitor_works_as_before(self):
         watch = LogindWatch(popen=Mock(side_effect=FileNotFoundError))
