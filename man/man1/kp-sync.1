@@ -1,4 +1,4 @@
-.TH KP-SYNC 1 "2026-11-04" "kp-sync 0.3.1" "User Commands"
+.TH KP-SYNC 1 "2026-12-22" "kp-sync 0.16.0" "User Commands"
 .SH NAME
 kp-sync \- synchronize KeePass copies and manage access sessions
 .SH SYNOPSIS
@@ -157,44 +157,28 @@ a command run from a terminal shows only results, warnings
 and errors. Messages are never hidden when standard error is not a
 terminal, nor for
 .BR daemon ,
-.BR access\-op ,
 .BR drive\-sync ,
+.BR relay\-serve ,
 .B sftp\-serve
-and the internal service runner, whose output is collected by the journal,
+and the internal service runner, whose output the journal or
 .B udevmon
-or
-.BR kp\-access\-owner .
+collects.
 .TP
 .B \-\-debug
 Show
 .B DEBUG:
-messages that explain decisions, and imply
-.BR \-\-verbose :
-how long the sync lock took to acquire, each copy's state with short
-observed and recorded hashes and how it was observed, restarts caused by
-copies changing during a run, the outcome, and the duration and result of
-configured commands and the
-.B keepassxc-cli
-check, and the full command line of every external program run,
-including the commands configured for
-.B command
-endpoints and rclone (dialogs and notifications show only their option
-names). Passwords, stdin and command output are never shown, so keep
-secrets out of configured arguments: the daemon's debug output goes to
-the journal. For a daemon-backed command it also debugs that request in
-the running daemon: its lines go to the journal tagged
-.BI [r N ]
-and, for a command that waits for its result, to this terminal; other
-requests are not affected. A daemon from an earlier release is not
-debugged, and the command prints a
-.B DEBUG:
-note saying so; debug the whole daemon with
+messages that explain decisions, and the command line of every external
+program that is run (implies
+.BR \-\-verbose ).
+A running daemon does so too, for this request only: its lines go to the
+journal, tagged
+.BI [r N ]\fR,
+and, for a command that waits for its result, to this terminal. Passwords,
+standard input and the output of programs are never shown; keep secrets out
+of the arguments of configured commands. To debug the whole daemon, see
 .B daemon \-\-debug
-or
-.BR KP_SYNC_DEBUG ,
-or use
-.B \-\-no\-daemon
-to run the engine in this process.
+and
+.BR KP_SYNC_DEBUG .
 .TP
 .B \-\-version
 Print the package version and exit without loading configuration or
@@ -422,200 +406,156 @@ ask to pair again.
 \fBgui\fR [\fB\-\-tray\fR]
 Open the profile's main window (needs the
 .B gui
-extra, PySide6). Its pages are status, copies, machines, drives, SSH
-sessions, relays, daemon, doctor, history, maintenance, upgrade, settings,
-pending decisions, password and activity; each does what the commands
-named below do, and the command-line interface stays available for
-everything. It shows the
-same cached state as
-.BR status ,
-read again every ten seconds, on
-.B Refresh
-and when the running daemon reports a change (a sync, a lease, a
-pending decision), which the activity page lists while the window is
-open. A tray icon shows the state (synchronized, synchronizing,
-unsynchronized changes, decision waiting, cloud unreachable, failed):
-kp-sync's icon (a padlock inside two circling arrows) with a round
-badge of two arrows pointing inwards, coloured by that state.
-.B \-\-tray
-starts with only the tray icon (waiting up to 15 seconds for the
-desktop's tray; without one the window shows); the login entry uses it.
-The
-.B Profile
-menu's
-.B Show in the applications menu
-and
-.B Start with the desktop session
-write or remove this user's entries for this profile, as
-.B service install gui
-does.
-Closing the window ends the GUI, unless
-.B Keep running in the tray when the window is closed
-is on (status page or tray menu): then the icon stays and
-.B Quit
-in its menu ends the GUI.
-.B Sync now
-(toolbar and tray menu) and
-.B Resolve now
-(pending decisions page) send
-.B sync
-and
-.B resolve
-to the daemon, starting it if needed, as these commands do; its
-questions come in its own dialogs, and closing one defers it.
-.B Open KeePassXC
-sends
-.B run
-(an open window is raised), and
-.B Safely remove
-(drives page; in the tray menu with one drive attached) sends
-.B eject
-for the selected drive after asking, with
+extra, PySide6). Its pages run the commands named below, which remain
+available on the command line. The window shows the cached state that
+.B status
+prints. It starts the daemon or contacts an endpoint only when you press a
+button that does. Whatever stops, removes or replaces something asks
+first, with
 .B No
-as the default answer. The drives page also opens a wizard for a new
-key drive (it shows
-.B drive\-setup \-\-dry\-run
-first, then runs
-.BR drive\-setup )
-and a dialog to retire one (the
-.B drive\-retire
-preview, then
-.B \-\-confirm
-with the identity shown). The SSH sessions page adds named sessions
-to the profile (and checks that ssh logs in without typing), removes
-stopped ones, starts and stops the
-named sessions as
-.B service start|stop ssh\-session
-does and lists the running ones with their key expiry; it ends a running
-session
-.RB ( end\-session )
-and retires old session records
-.RB ( retire\-session ),
-asking first. It also runs the confined localhost SFTP self-test
-after asking; the test temporarily authorizes a five-minute key and
-removes it and its temporary files. The page never asks for a password.
-The daemon page shows
-whether the daemon runs and its journal messages, and runs
-.B service start|stop|restart daemon
-and
-.B service enable|disable daemon \-\-now
-(asking before stopping). The Doctor page runs
-.B doctor \-\-json
-only on
-.BR Check ;
-an opt-in box adds
-.BR \-\-history .
-Errors and warnings come first. A
-.B Fix...
-button appears only for a safe local unit repair, and shows the exact
-command in a No-default dialog that cannot close while it runs. The
-History page reads
-.B history \-\-json
-only on
-.BR "Read history" .
-It lists retained versions and runtime backups; selecting one, or a
-KDBX file, offers a dry-run preview and Merge (default) or Replace
-restore. Restore asks again with No as the default; Replace has a
-second warning because current content absent from the selected
-database is dropped. The window never starts a daemon by itself.
-The Maintenance page previews
-.B cleanup
-per shared store and runtime cache, and
-.BR repair\-history ;
-shared-store cleanup and history repair require the other machines'
-pause checkbox, and every apply asks with No as the default.
-The Upgrade page runs
-.B upgrade \-\-check \-\-json
-only on
-.BR Check .
-It enables Upgrade only with no refusal; an optional SHA-256 is accepted
-only as 64 hex digits, and the deployment confirmation defaults to No.
-After success it can restart the window on the newly installed code.
-The Daemon page also installs or removes this profile's unit files
-without desktop entries, and
-.B Sync now with details
-shows one request's daemon DEBUG lines and result in a closable result
-window.
-The Password page also shows private local KeePassXC pairing state.
-.B Test lookup
-may pair through KeePassXC and verifies only whether one entry matches
-and opens the local hub; it never displays or caches the password.
-.B Disconnect KeePassXC
-asks with No as the default and removes only the local pairing.
-The Settings page edits scalar configuration, endpoints, applications
-and drive aliases with full
-.B load_config
-validation before an atomic replacement. Comments and unknown keys stay;
-.BR [access] ", " [relays] " and " [ssh_sessions]
-are left to the relays and SSH sessions pages. A change restarts an idle
-daemon only after Restart now is chosen (Later is the default); a running
-relay of this profile, a live session or a running application holds it
-back.
-The SSH sessions page also edits a session
-.RB ( Edit... ).
-The relays page adds, edits and removes
-.B [relays.NAME]
-tables, manages their users (a password typed twice, or generated and
-shown once), creates or imports the certificate
-.RB ( "relay cert" ),
-checks the intermediary
-.RB ( "relay check" ),
-starts and stops a relay and shows its journal.
-The machines and copies pages have
+as the default answer.
+.RS
+.TP
+.B \-\-tray
+Start with only the tray icon, as the login entry does. If the desktop
+shows no tray within 15 seconds, the window opens.
+.PP
+The pages:
+.TP
+.B Status
+The state of the profile, read again every ten seconds, on
+.B Refresh
+and when the daemon reports a change.
+.TP
+.B Copies
+The copies, and
 .B Retire...
-for another machine or a cloud copy that is not an endpoint: the
-.B retire\-copy
-preview, then, after a No-default confirmation,
-.B \-\-confirm
-with the identity shown.
-The Profile menu starts another named profile with this installation,
-and creates one with a new database or for an existing one (the two
-machines page windows below).
-The machines page's
-.B Join existing database...
-previews
-.B "setup HOST \-\-dry\-run"
-and, after a No-default confirmation, runs it with
-.B \-\-yes .
-It installs this profile with desktop entries left alone and never
-opens KeePassXC or creates a database.
-The machines page opens a
-wizard for a new database: it creates the database itself
+for an old cloud remote
+.RB ( retire\-copy ).
+.TP
+.B Machines
+The computers that share the history, and
+.B Retire...
+for one no longer used. A wizard makes a new database, in the window
 .RB ( "Create it here..." ,
-asking for the password twice; KDBX 4, opened by
-.B keepassxc\-cli
-before it is taken; the password is not kept) or KeePassXC does, then the
-wizard runs
-.B setup
-and
-.BR "history \-\-record\-database" .
-Both take a key file path or
-.B No key file (password only)
-.RB ( "setup \-\-no\-key\-file" );
-the new database wizard can also
-.B Create key file...
-at a path chosen in a save dialog: a new random KeePassXC key file,
-mode 0600, never written over an existing file. Keep a copy of it.
-Where
-.B boundvault
-can,
+with the password typed twice and not kept) or in KeePassXC, and sets the
+profile up. It can also make a key file; keep a copy of it. With
+.BR boundvault ,
 .B Create encrypted...
-makes one that is readable only while a key drive is plugged in, and
-saves a readable backup where you say.
+makes one that is readable only while a key drive is plugged in, and saves
+a readable backup where you say.
+.B Join existing database...
+runs
+.BR setup ,
+after showing its plan.
+.TP
+.B Drives
+.B Safely remove
+.RB ( eject ),
+a wizard for a new key drive
+.RB ( drive\-setup )
+and one to retire a drive
+.RB ( drive\-retire );
+both show their plan first.
+.TP
+.B SSH sessions
+Add, edit, remove, start and stop the named sessions; end a running session
+.RB ( end\-session );
+retire old records
+.RB ( retire\-session );
+and test SFTP on this computer, as
+.B doctor \-\-self\-test
+does.
+.TP
+.B Relays
+Add, edit, remove, start and stop relays, manage their users and
+certificates, and check the intermediary
+.RB ( relay ).
+.TP
+.B Daemon
+Its state and journal; start, stop, restart, enable and disable it; install
+or remove its unit files
+.RB ( service ).
+.B Sync now with details
+shows the DEBUG messages of one synchronization.
+.TP
+.B Doctor
+Runs
+.B doctor
+when you press
+.BR Check ;
+a box adds
+.BR \-\-history .
+.B Fix...
+appears where a repair of this profile's own unit files is safe.
+.TP
+.B History
+Lists versions and backups when you press
+.BR "Read history" ,
+and restores one, or a KDBX file, after a preview
+.RB ( restore ).
+.TP
+.B Maintenance
+Previews and applies
+.B cleanup
+and
+.BR repair\-history .
+For shared stores you must confirm that the other computers are paused.
+.TP
+.B Upgrade
+Runs
+.BR "upgrade \-\-check" ,
+and
+.B upgrade
+only if nothing refuses it.
+.TP
+.B Settings
+Edits single settings, endpoints, applications and drive names. The file is
+checked before it is replaced, and comments stay. The change takes effect
+when the daemon starts again:
+.B Restart now
+does so if nothing is using it.
+.TP
+.B Pending decisions
+.B Resolve now
+asks the open questions again
+.RB ( resolve ).
+.TP
+.B Password
+Whether a password is cached;
 .B Forget cached passwords
-on the password page does what
-.B forget
-does; the page shows whether a password is cached without reading it.
-Apart from these buttons it never starts the daemon or contacts an
-endpoint. One window per profile: starting it again shows
-the open one. Its size and
-last page are kept in
-.IR $XDG_CONFIG_HOME/kp\-sync/gui.ini ,
-with the positions of each page's dividers. The Help menu opens the
-documentation link in the web browser and shows About kp-sync (version,
-license, links) and About Qt. Run from a source checkout, the title and
-About name its Git revision, and its clients start their own daemon,
-refusing while the installed release's daemon unit serves the profile.
+.RB ( forget );
+and the pairing with KeePassXC:
+.B Test lookup
+says whether an entry matches and opens the hub, and never shows the
+password.
+.TP
+.B Activity
+What the daemon did while the window was open.
+.PP
+The tray icon, a padlock inside two arrows, has a badge whose colour shows
+the state (synchronized, synchronizing, unsynchronized changes, decision
+waiting, cloud unreachable, failed). Its menu has
+.BR "Sync now" ,
+.B Open KeePassXC
+.RB ( run )
+and, with one drive attached,
+.BR "Safely remove" .
+Closing the window ends the program, unless
+.B Keep running in the tray when the window is closed
+is on (Status page or tray menu); then
+.B Quit
+in the tray menu ends it.
+.PP
+The Profile menu opens another profile, creates one, and adds the window to
+the applications menu or to the programs started at login
+.RB ( "service install gui" ).
+There is one window per profile: starting it again shows the open one. Its
+size and last page are kept in
+.IR $XDG_CONFIG_HOME/kp\-sync/gui.ini .
+Run from a source checkout, it refuses to start a daemon while the installed
+release's daemon unit serves the profile.
+.RE
 .SS "Removable drives"
 A drive is identified by
 .IR SERIAL:FS_UUID ,
@@ -713,75 +653,91 @@ and no other drive attached, also does what
 does.
 .TP
 \fBdrive\-setup\fR [\fB\-\-rclone\fR] [\fB\-\-key\-file\fR] [\fB\-\-bundle\fR \fINAME\fR]... [\fB\-\-action\fR \fINAME\fR] [\fB\-\-udevmon\fR | \fB\-\-seal\-only\fR] [\fB\-\-dry\-run\fR [\fB\-\-json\fR]] \fIMOUNTPOINT\fR \fINAME\fR
-Prepare a plugged key drive for this profile (needs udevmon 0.9.0 or
-later): check that udevmon and
-.B lsblk
-agree on the drive's identity, register it as udevmon device
+Prepare a plugged key drive for this profile and attach it.
 .I NAME
-(tag
-.BR keepass ,
-and
-.B rclone
-with
-.BR \-\-rclone )
-in kp-sync's drop-in
-.IR ~/.config/udevmon/config.d/50-kp-sync.toml ,
-add this profile's attach/detach (persistent hub) or up/down actions if
-missing (naming kp-sync by its full path), all as one
-.BR "udevmon apply" ,
-and run the drive's actions now; if udevmon cannot run them, the
-configuration stays saved and the message says why. When another profile's actions
-already use
-.BR keepass ,
-this profile's drives and actions get the tag
-.BI keepass\- PROFILE
-instead, so neither profile acts on the other's drives. The normal attach then fills an
-empty drive with the current database and history; a drive that already
-holds a database is synchronized (merged if it differs), never
-overwritten. The command itself writes no database.
+is what the drive is to be called, such as
+.BR key\-daily .
+An empty drive is then filled with the current database and history; one
+that already holds a database is synchronized (merged if it differs), never
+overwritten.
+.RS
+.TP
 .B \-\-dry\-run
-shows the plan and udevmon's diff and changes nothing.
-.IP
-When
-.B boundvault
-is installed and the profile has no
+Show the plan and change nothing; with
+.B \-\-json
+as one JSON object.
+.PP
+.B Which way is used.
+A key drive is noticed by
+.BR udevmon ,
+which runs kp-sync either directly or through
+.BR boundvault .
+Boundvault is used when it is installed and the profile has no
 .B drive\-sync
-actions in udevmon, the drive is set up through boundvault instead. On
-the computer that seals drives it is listed as
+actions in udevmon;
+.B \-\-udevmon
+chooses udevmon all the same.
+.PP
+.B With udevmon
+(0.9.0 or later). The drive is registered as udevmon device
 .IR NAME ,
-sealed with the action
-.B kp\-sync
-(a window, or else the terminal, may ask for the signing key's passphrase)
-and attached; on any
-other, a drive sealed that way is registered and attached.
-.B \-\-bundle
-adds an existing bundle, and
+with the tag
+.BR keepass ,
+and this profile's actions are added if missing: attach and detach for a
+persistent hub, else up and down. Both go in one step to kp-sync's own file
+.IR ~/.config/udevmon/config.d/50-kp-sync.toml .
+Then the drive's actions run; if udevmon cannot run them, the configuration
+stays and the message says why. When another profile already uses the tag
+.BR keepass ,
+this one gets
+.BI keepass\- PROFILE\fR,
+so neither acts on the other's drives.
+.TP
 .B \-\-rclone
-the one that holds an rclone configuration; which computers can read
-them is decided in boundvault, and the preview shows it.
-.B \-\-key\-file
-adds the one that brings the key to this profile's encrypted key file (see
-.BR "key\-file encrypt" );
-without it you are told, and on a terminal asked, if the drive will not
-open that file.
-If the drive publishes an rclone configuration that the profile does not
-use, the
+The drive also carries rclone credentials: add the tag
+.BR rclone .
+.PP
+.B With boundvault.
+The drive itself carries, signed, the name of the action to run, and
+encrypted
+.I bundles
+such as the cloud credentials. On the computer that seals drives, the drive
+is listed as
+.IR NAME ,
+sealed and attached; a window, or else the terminal, may ask for the signing
+key's passphrase. On any other computer, a drive sealed that way is
+registered and attached. Which computers can read a bundle is decided in
+boundvault, and the preview shows it.
+.TP
+.BI \-\-bundle " NAME"
+Add an existing bundle to the drive. Repeatable.
+.TP
+.B \-\-rclone
+Add the bundle that holds an rclone configuration. If the profile does not
+use what the drive publishes, the
 .B rclone_config
 line is shown and, on a terminal, written to the profile after a yes; an
 idle daemon is then restarted.
-.B \-\-action
-gives the name by which the drive calls this profile, so that several
-profiles of one computer can use boundvault; by default the one the profile
-has here already, else
-.BR kp\-sync .
-.B \-\-udevmon
-uses udevmon all the same.
-.B \-\-seal\-only
-lists and seals the drive for use on other computers, also where this
-profile still uses udevmon's actions; it registers and attaches nothing
-here.
 .TP
-\fBdrive\-sync\fR \fBup\fR|\fBdown\fR \fB\-\-mode\fR \fBmain\fR|\fBsecondary\fR \fB\-\-drive\-id\fR \fISERIAL:FS_UUID\fR [\fB\-\-reason\fR \fIREASON\fR] [\fIMOUNTPOINT\fR]
+.B \-\-key\-file
+Add the bundle that brings the key to this profile's encrypted key file (see
+.BR "key\-file encrypt" ).
+Without it you are told, and on a terminal asked, if the drive will not open
+that file.
+.TP
+.BI \-\-action " NAME"
+The name by which the drive calls this profile, so that several profiles of
+one computer can use boundvault. By default the one the profile has here
+already, else
+.BR kp\-sync .
+.TP
+.B \-\-seal\-only
+Only list and seal the drive, for use on other computers, also where this
+profile still uses udevmon's actions. Nothing is registered or attached
+here.
+.RE
+.TP
+\fBdrive\-sync\fR \fBup\fR|\fBdown\fR [\fB\-\-mode\fR \fBmain\fR|\fBsecondary\fR] \fB\-\-drive\-id\fR \fISERIAL:FS_UUID\fR [\fB\-\-reason\fR \fIREASON\fR] [\fIMOUNTPOINT\fR]
 Action for
 .BR udevmon :
 validate the drive identity and submit the event to the daemon without
@@ -812,31 +768,6 @@ The drive is an additional copy: the event becomes
 .B attach
 or
 .BR detach .
-.TP
-.BI \-\-reason " REASON"
-Why the event is reported, for a caller such as
-.B boundvault
-that also reports drives which stay. For
-.BR up :
-.B mounted
-and
-.B login
-(as without a reason),
-.B resealed
-and
-.B recovered
-(attach the drive, but start no application). For
-.BR down :
-.B unmounted
-(as without a reason),
-.B logout
-(synchronize with the drive while it is still there, then as if it had been
-unplugged),
-.BR stopped ,
-.B resealed
-and
-.B recovered
-(only synchronize, unless the drive has gone).
 .PP
 Without
 .B \-\-mode
@@ -845,6 +776,30 @@ the profile's
 in
 .B [drives]
 applies.
+.TP
+.BI \-\-reason " REASON"
+Why the event is reported, for a caller such as
+.B boundvault
+that also reports drives which stay plugged in.
+.RS
+.TP
+.BR "up mounted" ", " "up login"
+As without a reason.
+.TP
+.BR "up resealed" ", " "up recovered"
+Attach the drive, but start no application.
+.TP
+.B down unmounted
+As without a reason.
+.TP
+.B down logout
+Synchronize with the drive while it is still there, then go on as if it had
+been unplugged.
+.TP
+.BR "down stopped" ", " "down resealed" ", " "down recovered"
+Only synchronize, unless the drive has gone.
+.RE
+.PP
 .B \-\-drive\-id
 is required. An
 .B up
@@ -936,7 +891,9 @@ Create a self-signed certificate and key for relay
 .I NAME
 with
 .BR openssl (1),
-or, with
+valid for
+.I N
+days (default 825), or, with
 .BR \-\-import ,
 copy an existing PEM certificate and its unencrypted key (kp-access's,
 say, so Windows keeps trusting the same certificate). The pair must
@@ -979,7 +936,10 @@ Also write
 .B DEBUG:
 messages, as the global option, including each request received (with its
 field names, not their values) and how synchronization requests are queued
-or joined.
+or joined. A daemon of a release that cannot debug a single request needs
+this or
+.BR KP_SYNC_DEBUG ;
+the command that asked for it says so.
 .TP
 .B \-\-foreground
 Accepted for compatibility; the daemon never detaches by itself.
@@ -1164,7 +1124,7 @@ another profile's daemon is running; also for editable installations
 and checkouts.
 .B \-\-check
 only reports, including the optional extras that an upgrade would
-keep from this installation;
+keep from this installation, and exits 1 if the upgrade would be refused;
 .B \-\-json
 prints one check report with installed and newest versions, the
 decision, kept extras and refusals (and is refused without
@@ -1227,7 +1187,11 @@ kp-sync, and their last runs succeeded. With
 .B boundvault
 it checks that this profile's key drives go through it or through
 udevmon but not both, that the action it has registered runs this
-kp-sync, and which drives must be sealed again. Some checks contact
+kp-sync, which drives must be sealed again, and that the profile's
+.B rclone_config
+is what they publish. It also warns when the rclone access opens a whole
+Google Drive, not only kp-sync's own files, and when several profiles
+follow the same application. Some checks contact
 configured endpoints. Exits 1 if any check fails.
 .RS
 .TP
@@ -1421,15 +1385,19 @@ steps),
 .B udevmon
 (its dry\-run diff, or null) and
 .BR rclone .
+Through boundvault also
+.BR boundvault " (" steps ", " seal ", " action ", " register ", " seal_only ", " key_bundles ).
 .TP
 .B drive\-retire \-\-json
 The preview:
 .BR identity ", " record ", " marker ", " shared_stores ,
 .BR first_drive_marker ", " blockers
 (exit status 1 when not empty),
-.BR device " (" name ", " udevmon_installed ", " in_drop_in ", " change )
+.BR device " (" name ", " udevmon_installed ", " in_drop_in ", " change ),
+.B device_lines
 and
-.BR device_lines .
+.BR boundvault " (" name ", " plugged_in ", " bundles ", " lines ;
+null if boundvault does not list the drive).
 .TP
 .BR cleanup ", " repair\-history
 Always print their JSON report (see each command).
@@ -1467,10 +1435,7 @@ names.
 .SH ENVIRONMENT
 .TP
 .B XDG_RUNTIME_DIR
-Location of the default hub and of all private runtime state. Required
-unless
-.B hub
-is configured.
+Required: holds all private runtime state, and the default hub.
 .TP
 .B KP_SYNC_CORE_DUMPS
 kp-sync's processes leave no crash report (core dump), since it could hold
@@ -1522,13 +1487,24 @@ Location of the KeePassXC pairing metadata, default
 Where KeePassXC's settings are checked for its automatic reload option,
 default
 .IR ~/.config .
+.TP
+.B RCLONE_CONFIG
+rclone's configuration file, for endpoints without
+.BR rclone_config .
+The reachability check and
+.B doctor
+follow it too.
+.TP
+.BR RCLONE_HTTP_PROXY ", " HTTPS_PROXY ", " HTTP_PROXY ", " NO_PROXY
+The proxy that rclone uses; the reachability check tries the same one. The
+last three also work in lower case.
 .PP
 Passwords are never read from or passed through the environment.
 .SH SHELL COMPLETION
-Install the Python package
-.B argcomplete
-(included as a kp-sync dependency), then add the appropriate command to the
-shell startup file:
+For Bash, run
+.B kp-sync completion install
+(see above). For another shell, or to do it by hand, add the line for it to
+the shell's startup file; the program is installed with kp-sync:
 .PP
 .nf
 Bash: eval "$(register-python-argcomplete kp-sync)"
@@ -1562,7 +1538,7 @@ or shared retirement publication is unavailable or failed.
 .B 4
 One or more synchronization endpoints are unreachable. Endpoints marked
 .B optional
-do not count.
+do not count. Also when no copy of the database can be used at all.
 .TP
 .B 10
 .B status

@@ -39,7 +39,7 @@ COMMANDS = (
     ("drive-retire", "Decommission a key drive, present or not"),
     ("key-file", "Keep the key file encrypted, opened by a key drive"),
     ("session", "Start a confined remote session"),
-    ("service", "Manage the daemon, named SSH sessions, owners and relays"),
+    ("service", "Manage the daemon, named SSH sessions and relays"),
     ("relay", "Manage relay users, certificates and remote checks"),
     ("sftp-serve", "Serve a confined session directory"),
     ("restore", "Restore older database content"),
@@ -813,7 +813,9 @@ def _add_relay_arguments(command_parser) -> None:
         metavar=("CERT", "KEY"),
         help="copy an existing PEM certificate and its unencrypted key",
     )
-    cert.add_argument("--days", type=int, default=825)
+    cert.add_argument(
+        "--days", type=int, default=825, help="valid for (default: 825)"
+    )
     cert.add_argument("--force", action="store_true")
     check = actions.add_parser(
         "check", help="probe a relay's host over ssh (contacts it)"

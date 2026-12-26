@@ -43,6 +43,11 @@ class ReleaseRepoTest(unittest.TestCase):
         (self.repo / "src" / "kp_sync" / "__init__.py").write_text(
             '"""kp-sync."""\n\n__version__ = "1.2.3"\n'
         )
+        for page in releases.MAN_PAGES:
+            (self.repo / "man" / page).parent.mkdir(parents=True)
+            (self.repo / "man" / page).write_text(
+                '.TH KP-SYNC 1 "2026-01-01" "kp-sync 1.2.3" "Commands"\n'
+            )
         (self.repo / "CHANGES.md").write_text(
             "# Changes\n\n## Unreleased\n\n- New.\n\n## 1.2.3 (2026-01-01)\n"
         )
@@ -89,6 +94,11 @@ class ReleaseRepoTest(unittest.TestCase):
             '__version__ = "1.2.4"',
             (self.repo / "src/kp_sync/__init__.py").read_text(),
         )
+        for page in releases.MAN_PAGES:
+            self.assertEqual(
+                (self.repo / "man" / page).read_text(),
+                '.TH KP-SYNC 1 "2026-11-06" "kp-sync 1.2.4" "Commands"\n',
+            )
         changes = (self.repo / "CHANGES.md").read_text()
         self.assertIn("## 1.2.4 (2026-11-06)\n\n- New.", changes)
         self.assertNotIn("Unreleased", changes)

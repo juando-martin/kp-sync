@@ -1,4 +1,4 @@
-.TH KP-SYNC-CONFIG 5 "2026-11-04" "kp-sync 0.3.1" "File Formats"
+.TH KP-SYNC-CONFIG 5 "2026-12-22" "kp-sync 0.16.0" "File Formats"
 .SH NAME
 kp-sync-config \- TOML configuration for kp-sync
 .SH SYNOPSIS
@@ -560,7 +560,11 @@ when PySide6 (the
 .B gui
 extra) is installed,
 .B zenity
-otherwise.
+otherwise. If Qt cannot start,
+.B zenity
+or
+.B kdialog
+asks instead.
 .TP
 .B zenity
 GNOME/GTK dialogs.
@@ -825,6 +829,13 @@ declares that only one instance runs at a time: a new
 .B run
 activates the existing window instead of starting another, or passes its
 extra arguments to the running instance.
+.TP
+.BR discover " (boolean, default true)"
+Also follow an instance that was started without kp-sync: it is
+synchronized while it runs. Set
+.B false
+in a profile that never uses the application, when several profiles would
+otherwise count one running instance as their own.
 .PP
 Built-in definitions:
 .B keepassxc
@@ -964,7 +975,8 @@ Seconds the key file stays after the last delivery; long enough to type
 the password and choose the key file in KeePass.
 .TP
 .BR https_port " (integer, default 8443), " http_port " (integer, default 0)"
-Ports on the intermediary; 0 turns one off. Plain HTTP sends the
+Ports on the intermediary, 1024 to 65535; 0 turns one off. At least one is
+needed, and they must differ. Plain HTTP sends the
 encrypted database in clear and never accepts credentials.
 .TP
 .BR listen_address " (string, default \(dq0.0.0.0\(dq), " remote_python " (string, default \(dqpython3\(dq)"

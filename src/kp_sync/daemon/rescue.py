@@ -589,7 +589,9 @@ def removable_mounts(
                 "TYPE,RM,RO,SERIAL,UUID,MOUNTPOINTS",
             ],
             capture_output=True,
-            text=True,
+            # A byte that is not UTF-8, of any drive, is kept as it is.
+            encoding="utf-8",
+            errors="surrogateescape",
             timeout=10,
             check=False,
         )

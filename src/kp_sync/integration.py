@@ -707,6 +707,7 @@ def _published_checks(
 ) -> list[Check]:
     """Whether profile and drive agree on the rclone configuration."""
     from kp_sync import rclone_choice
+    from kp_sync.boundvault import undecided
 
     folder = rclone_choice.runtime_folder(runtime_dir)
     if folder is None:
@@ -714,6 +715,7 @@ def _published_checks(
     running = [d for d in status.get("drives") or () if d.get("running")]
     # A drive still being served has not published everything yet.
     ready = bool(running) and all(d.get("ready") for d in running)
+    unknown = undecided(status)
     places = [p for d in running for p in d.get("files") or ()]
     published = rclone_choice.rclone_places(config, places)
     endpoints = rclone_choice.rclone_endpoints(config)
@@ -739,7 +741,9 @@ def _published_checks(
         if not path.is_relative_to(folder):
             text = f"boundvault does not publish; its files are in {folder}"
         elif ready:
-            text = "the key drive now served does not publish"
+            text = "the key drive now served does not publish" + (
+                f": {unknown}" if unknown else ""
+            )
         else:
             continue
         checks.append(
@@ -758,7 +762,7 @@ def _locked_checks(
 ) -> list[Check]:
     """Whether something publishes a key file of a key drive."""
     from kp_sync import locked_key
-    from kp_sync.boundvault import BoundvaultError
+    from kp_sync.boundvault import BoundvaultError, undecided
 
     name = "boundvault:key-file"
     path = config.key_file
@@ -782,6 +786,16 @@ def _locked_checks(
                     True,
                     f"no encrypted file of this computer is {path}; a key "
                     "drive has to carry it",
+                )
+            ]
+        unknown = undecided(status)
+        if unknown:
+            return [
+                Check(
+                    name,
+                    False,
+                    f"whether the drive plugged in carries the key file "
+                    f"{path} is not known: {unknown}",
                 )
             ]
         return [

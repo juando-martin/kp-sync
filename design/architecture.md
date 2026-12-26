@@ -109,8 +109,8 @@ it is handled.
     same filesystem UUID. History is kept per identity.
     *Serials kp-sync cannot write as they are.* The
     identity is built from the raw serial and filesystem UUID by one
-    function: in the serial, `:`, `/`, `\`, `%` and control characters
-    become `%XX` (uppercase hex of each UTF-8 byte), so a stick reporting
+    function: in the serial, `:`, `/`, `\`, `%`, control characters
+    and bytes that are not UTF-8 become `%XX` (uppercase hex of each byte), so a stick reporting
     `_VENDOR_USB-0:0` is `_VENDOR_USB-0%3A0:UUID`. Every other serial is
     unchanged, so existing identities stay as they are (except a serial
     containing `%`, which changes once and appears as a new, unknown

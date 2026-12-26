@@ -845,16 +845,14 @@ def offer(
     ):
         return False
     try:
+        inspected = tool.inspect(mount)
         brought = {
             item.get("name")
-            for item in tool.inspect(mount).get("locked") or ()
+            for item in inspected.get("locked") or ()
             if item.get("state") == "ok"
         }
-        entries = [
-            entry
-            for entry in registered(tool)
-            if entry["name"] in brought and _is_key_file(entry, config)
-        ]
+        wanted = [e for e in registered(tool) if _is_key_file(e, config)]
+        entries = [entry for entry in wanted if entry["name"] in brought]
         compared = config.key_file.is_file()
         if compared:
             content = read_current(config)
@@ -863,6 +861,9 @@ def offer(
                 for entry in entries
                 if _check(tool, _usable(entry), content, mount) is None
             ]
+        unknown = boundvault.unopened(inspected)
+        if wanted and not entries and unknown:
+            raise BoundvaultError(unknown)
     except (BoundvaultError, LockedKeyError, KeyError, TypeError) as exc:
         out(f"Whether the drive opens a key file was not checked: {exc}.")
         return False
@@ -978,9 +979,6 @@ def not_opened(tool, config, inspected: dict) -> str | None:
     for item in inspected.get("locked") or ():
         if item.get("name") == entry["name"]:
             return item.get("problem") or None
-    if any(
-        bundle.get("problem") and bundle.get("state") != "other-computer"
-        for bundle in inspected.get("bundles") or ()
-    ):
+    if boundvault.unopened(inspected):
         return None
     return f"it does not bring the unlocking key {entry['key']}"

@@ -16,12 +16,12 @@ serialized state files, and objects shown only in :doc:`internals` are not
 public extension APIs. Documentation coverage does not change this policy.
 Do not edit ``state.json`` or ``pending.json`` directly.
 
-The internal history file currently uses schema version 2. Version-1 state
-is migrated in memory and writes use version 2; unsupported versions are
-rejected explicitly. This implementation detail is not a serialized-schema
-compatibility promise. Clients sharing history must be upgraded before the
-first retirement marker is published; older clients reject schema 2 rather
-than rewriting it without retirement metadata.
+The internal history file uses schema version 2. The first retired drive
+raises it to 3 and the first retired machine or cloud copy to 4; releases
+that do not know a version reject the file rather than rewrite it, so
+upgrade every client that shares the history first. Version-1 state is
+migrated in memory. This is no promise of compatibility of the serialized
+schema.
 
 Configuration
 -------------

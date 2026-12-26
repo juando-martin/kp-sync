@@ -7,65 +7,84 @@ It uses a version history and verified merges rather than file modification
 times. KeePassXC should be started through `kp-sync run` so saves are
 observed and synchronized.
 
-## Install and configure
+## Install
 
-kp-sync runs on Linux with Python 3.11 or later. Install it from PyPI,
-preferably with pipx (or `python -m pip install kp-sync` in a virtual
-environment); add the `keepassxc` extra for optional password retrieval
-from a running KeePassXC, and the `gui` extra (PySide6) for the optional
-Qt dialogs (`[ui] gui = "qt"`):
+kp-sync runs on Linux with Python 3.11 or later. Install it from PyPI with
+pipx, or with `python -m pip install` in a virtual environment:
 
 ```sh
-pipx install kp-sync            # or: pipx install 'kp-sync[keepassxc]'
+pipx install kp-sync                      # the command line
+pipx install 'kp-sync[gui,keepassxc]'     # or with the optional parts
 ```
 
-It drives existing tools, which the system provides: `keepassxc-cli`
-(verifying and merging), `rclone` (cloud copies), `zenity` or `kdialog`
-(desktop questions and progress), and for remote sessions `sshfs`,
-`sftp-server` and `bwrap`. `kp-sync doctor` uses the `keyctl` command
-from keyutils. [udevmon](https://pypi.org/project/udevmon/) 0.9.0 or
-later (0.7.0 for the drive actions alone), installed as its own tool (`pipx install --system-site-packages
-udevmon`), triggers synchronization when a key drive is plugged in. Full documentation:
-<https://kp-sync.readthedocs.io/>.
+`gui` adds the window and its dialogs (PySide6); `keepassxc` lets kp-sync
+take the database password from a running KeePassXC.
 
-Create `~/.config/kp-sync/config.toml`, or use `--profile NAME` to load
-`~/.config/kp-sync/NAME.toml`. See `man 5 kp-sync-config` for all options.
-Ready-made profiles (cloud, Dropbox, pendrives, folders, the rcd
-transport, every option) and udevmon actions are in
-[examples/](https://github.com/juando-martin/kp-sync/blob/main/examples/README.md).
-Install and check the user-level daemon integration with:
+It uses these programs of the system:
+
+| Program | Needed for |
+|---|---|
+| `keepassxc-cli` | checking and merging databases |
+| `rclone` | copies in the cloud |
+| `zenity` or `kdialog` | questions on the desktop, without the `gui` extra |
+| [udevmon](https://pypi.org/project/udevmon/) 0.9.0 or later | key drives (`pipx install --system-site-packages udevmon`) |
+| `sshfs`, `sftp-server`, `bwrap` | remote sessions |
+| `keyctl` (keyutils) | `kp-sync doctor` |
+
+## Set up a machine
+
+This is for a database that exists already; to create one, use **New
+database...** on the window's Machines page. `setup` writes a profile with
+a copy in the cloud, so first make the remote with `rclone config`. (For
+one without the cloud, start from an
+[example](https://github.com/juando-martin/kp-sync/blob/main/examples/README.md).)
+`HOST` is the name of the profile, usually the computer's.
 
 ```sh
-kp-sync service install daemon --desktop
-kp-sync service enable daemon --now
-kp-sync doctor
+kp-sync setup HOST --dry-run     # asks what it needs and shows the plan
+kp-sync setup HOST               # does it, after a yes
 ```
 
-`service install daemon` writes unit files without enabling or starting them;
-`--desktop` also writes menu/autostart entries. `doctor` can
-probe configured external endpoints, so use these commands only for a profile
-whose activation and endpoints you intend to check.
+It writes `~/.config/kp-sync/HOST.toml`, installs and enables the user's
+systemd units, runs a first synchronization and then `doctor`, which checks
+the result. Give `--profile HOST` to every other command, or define
+`alias kps='kp-sync --profile HOST'`.
 
-Launch KeePassXC and synchronize through the normal workflow:
+To add a key drive, plug it in and give its mount point and a name for it:
 
 ```sh
-kp-sync run --raise-existing --app keepassxc
-kp-sync status
-kp-sync sync
+kp-sync --profile HOST drive-setup /media/me/KEY key-daily --dry-run
+kp-sync --profile HOST drive-setup /media/me/KEY key-daily
 ```
 
-An already-running single instance is raised immediately without pre-sync.
-New instances pre-sync and launch through the daemon; drive-triggered `up`
-still synchronizes normally.
+From then on the drive is synchronized whenever it is plugged in.
+`drive-retire` takes a drive out of use, also a lost one. Where
+boundvault is installed, a key drive can also carry the cloud credentials
+encrypted, and `key-file encrypt` keeps the key file readable only while
+such a drive is plugged in.
 
-The daemon and its private runtime state use `$XDG_RUNTIME_DIR`; the package
-does not install or activate production units as part of installation.
+All commands are in `man kp-sync` and all settings in
+`man 5 kp-sync-config`. The full documentation is at <https://kp-sync.readthedocs.io/>.
+
+## Daily use
+
+Start KeePassXC from its menu entry, which `setup` has changed to go through
+kp-sync, or with the first of these:
+
+```sh
+kp-sync run --raise-existing     # synchronize, then open KeePassXC
+kp-sync status                   # what the last synchronization found
+kp-sync sync                     # synchronize now
+```
+
+Every save is then synchronized, and once more when KeePassXC closes. If it
+is open already, its window is only brought to the front.
 
 ## Graphical window
 
 The optional `kp-sync gui` window does the command-line workflow with
 pages for status, copies, machines (new or joined databases), drives,
-SSH sessions, the daemon, doctor checks, history and restores,
+SSH sessions, relays, the daemon, doctor checks, history and restores,
 maintenance, upgrades, settings, pending decisions, the password cache
 and activity, plus a tray icon showing the synchronization state. It
 sends the same daemon requests and runs the same kp-sync commands as the
@@ -115,96 +134,41 @@ retired copy.
 
 ## Maintenance
 
-Configured writable pendrives keep synchronization history and retained
-bases in `kp-sync/`, even while Google Drive is online. This is required for
-offline startup after a reboot, when runtime history and the hub are gone.
-A drive from an older installation needs one successful sync with recognized
-history available first. Do not remove its `state.json` or retained bases
-manually; unknown copies still require normal reconciliation.
+Key drives keep the history of the database in `kp-sync/`, so that a
+computer can start without the cloud. Do not remove its files by hand.
 
 ```sh
-kp-sync cleanup                         # preview stores and runtime cache
-kp-sync cleanup --store cloud           # preview one baseline endpoint
-kp-sync cleanup --runtime --apply       # clean only the local base cache
+kp-sync doctor                          # check the installation
+kp-sync cleanup                         # show what is no longer needed
 kp-sync cleanup --store cloud --apply --confirm-writers-paused
-
-kp-sync service status daemon
 kp-sync service restart daemon
-kp-sync --profile kp-test service restart daemon
 ```
 
-Before shared cleanup, pause every other writer using the shared history
-for the entire operation, including other hosts/profiles. The confirmation
-flag asserts this precondition; it does not pause those writers for you.
-Cleanup deletes only recognized base files absent from all available
-history, without downloading database contents or changing history.
-Disconnected copies and retained ancestors remain protected. Pending
-decisions, recovery progress and unavailable history block application.
-Preview/apply return JSON with candidate bytes, protected/deleted files,
-blockers and partial errors. Apply requires one explicit store or runtime
-scope, bypasses automatic batching and works with unchanged history.
-Google Drive cannot atomically lock history and deletion: do not apply
-shared cleanup while other writers may run.
-
-Daemon service controls support `start`, `stop`, `restart` and `status`.
-They manage installed default/profile units, verify startup through the
-control socket, and do not install units. Stop leaves socket/path/timer
-activation enabled, so a later trigger may start the daemon again.
-`service start|stop|status ssh-session|relay NAME` manage named sessions
-and relays (below). Custom configuration paths without an installed profile
-mapping are rejected rather than controlling the wrong daemon.
-
-```sh
-kp-sync service enable daemon          # enable configured installed triggers
-kp-sync service enable daemon --now    # also start those triggers
-kp-sync service disable daemon        # disable, without stopping
-kp-sync service disable daemon --now   # stop triggers, then daemon gracefully
-kp-sync service uninstall daemon       # also remove profile unit files
-kp-sync service uninstall daemon --desktop  # also remove its desktop entries
-```
-
-Enable does not install or rewrite files; use `service install daemon` first.
-Status shows each trigger's active/enabled state. Disable is not a permanent
-block: explicit requests, desktop/udev launchers and fallback startup can
-still start the daemon. Uninstall preserves shared templates, other profiles,
-configuration, databases and recovery data. It refuses modified/unsafe files
-and leaves drop-ins/vendor units untouched; desktop removal also refuses
-entries owned by another profile. Stop issuing requests during uninstall.
+Before `cleanup --apply` on a shared store, pause every other kp-sync that
+uses the same history, on other computers too: the option only confirms that
+you did. See `man kp-sync` for `repair-history` and for the `service`
+commands that start, stop, enable, disable and uninstall the daemon.
 
 ## Optional KeePassXC password retrieval
 
-The `keepassxc` extra adds browser-protocol retrieval without depending on
-ssspwd. Install `.[keepassxc]` in the environment running kp-sync, then
-opt in per profile:
+With the `keepassxc` extra (`pipx install 'kp-sync[keepassxc]'`), kp-sync
+can ask an unlocked KeePassXC for the database password. Turn it on in the
+profile:
 
 ```toml
 [credentials.keepassxc]
 url = "https://kp-sync-default.invalid"
 ```
 
-Create one entry with that URL and the database password in an unlocked
-KeePassXC database, with browser integration enabled. The URL is a lookup
-identifier, not contacted over the network. Choose a unique hostname per
-profile. First interactive use asks KeePassXC to associate; name the
-connection for kp-sync and approve or deny entry access normally.
+In KeePassXC, enable the browser integration and create one entry with this
+URL and the database password. The URL is only a name to find the entry by
+and is never contacted; use another one for each profile. At the first use
+KeePassXC asks you to allow the connection.
 
-When a sync actually needs credentials, it tries KeePassXC before the
-manual password cache and existing prompt. Browser passwords are validated
-and kept only for that operation, never cached in the keyring. The key
-file is still required. Multiple matches warn and fall back without
-selecting one. Locked/missing KeePassXC also falls back; kp-sync never
-requests unlocking. Silent polls skip browser retrieval to avoid dialogs.
-Keep the entry updated when changing the master password.
-
-Private pairing metadata persists under
-`$XDG_STATE_HOME/kp-sync/` (default `~/.local/state/kp-sync/`), isolated by
-configured host and profile and pinned to the selected database identity.
-Selecting another database falls back instead of silently re-pairing.
-`kp-sync forget` clears manual caches only. Use
-`kp-sync keepassxc-disconnect` to remove local pairing, and revoke the
-connection in KeePassXC to remove its authorization there. The next
-interactive use can ask to pair again. A cached manual password remains
-usable until expiry/forget even if KeePassXC is subsequently locked.
+If KeePassXC is closed or locked, kp-sync asks for the password as usual. A
+password from KeePassXC is never cached. `kp-sync keepassxc-disconnect`
+removes the pairing here; remove the connection in KeePassXC too. The
+details are in `man 5 kp-sync-config`.
 
 ## Named remote services
 
@@ -244,8 +208,8 @@ HTTPS and the key file through a file share on an intermediary host that
 the laptop reaches by SSH. Nothing is installed on the intermediary
 (it needs `python3` 3.7 or newer); TLS ends on the laptop. It replaces
 the kp-access package; see "Migration from kp-access" in
-[examples/README.md](examples/README.md). The design is in
-[design/relay.md](design/relay.md).
+[examples/README.md](https://github.com/juando-martin/kp-sync/blob/main/examples/README.md). The design is in
+[design/relay.md](https://github.com/juando-martin/kp-sync/blob/main/design/relay.md).
 
 ```toml
 [access]
@@ -301,36 +265,12 @@ kp-sync's virtual environment (venv or pipx). After a manual upgrade run
 
 ## Shell completion
 
-For Bash, `kp-sync completion install --alias kps` writes kp-sync's
-argcomplete registration and a completion for the alias
-(`alias kps='kp-sync --profile HOST'`, defined in `~/.bashrc`) into
-bash-completion's per-user directory
-(`~/.local/share/bash-completion/completions/`), which bash-completion
-loads on demand. `--alias` is repeatable and optional; `--dry-run` shows
-what would change. It needs no profile and contacts nothing. Run it
-again after upgrading `argcomplete`; the alias file is
-[examples/bash-completion/kps](https://github.com/juando-martin/kp-sync/blob/main/examples/bash-completion/kps) with the
-alias name filled in.
-
-By hand, the same files are
-`register-python-argcomplete kp-sync` (the helper lives next to
-`kp-sync` in its environment's `bin` directory, which may not be on
-`PATH`) and a copy of the example. Alternatively, add the applicable
-registration command to your shell startup file:
-
 ```sh
-# Bash
-eval "$(register-python-argcomplete kp-sync)"
-
-# Zsh
-eval "$(register-python-argcomplete --shell zsh kp-sync)"
-
-# Fish
-register-python-argcomplete --shell fish kp-sync | source
+kp-sync completion install --alias kps    # Bash; --alias is optional
 ```
 
-The completion parser includes commands, options, service types, and names
-from the active configuration.
+Run it again after upgrading `argcomplete`. For Zsh and Fish, see "SHELL
+COMPLETION" in `man kp-sync`.
 
 ## Progress window
 

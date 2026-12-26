@@ -44,10 +44,12 @@ SETUP_FEATURES = (
     "seal-json",
 )
 #: ``seal`` waits up to 10 minutes for each of two passphrase windows
-#: (an encrypted source folder's and the signing key's), and
-#: ``start --wait`` 3 minutes for the drive's service.
+#: (an encrypted source folder's and the signing key's).
 SEAL_TIMEOUT = 25 * 60
-START_TIMEOUT = 5 * 60
+#: ``start --wait`` waits 3 minutes for the drive's service. The time to
+#: ask for the host key's passphrase comes on top: up to 10 minutes, and
+#: again for a second key.
+START_TIMEOUT = 25 * 60
 
 
 class BoundvaultError(RuntimeError):
@@ -261,6 +263,47 @@ class Boundvault:
                 "key-not-available",
             ),
         )
+
+
+def unopened(found: dict) -> str | None:
+    """Why it is not known all that a drive has for this computer.
+
+    An empty or missing list (``locked``, ``files``) proves nothing
+    then: no bundle is opened while the host key is locked or missing.
+
+    Args:
+        found: What ``inspect`` says, or ``status`` of one drive.
+    """
+    said = found.get("error") or found.get("problem")
+    if said:
+        return str(said)
+    for bundle in found.get("bundles") or ():
+        # One that is published "partly" was opened.
+        if bundle.get("problem") and bundle.get("state") not in (
+            "other-computer",
+            "partly",
+        ):
+            return f"bundle {bundle.get('name')}: {bundle['problem']}"
+    return None
+
+
+def undecided(status: dict) -> str | None:
+    """Why ``status`` cannot tell yet what the served drives bring."""
+    served = [
+        drive
+        for drive in status.get("drives") or ()
+        if drive.get("running") is not False
+    ]
+    for drive in served:
+        problem = unopened(drive)
+        if problem:
+            return problem
+    # Without a signer its service has not opened it yet.
+    if any("signer" in d and d["signer"] is None for d in served):
+        if status.get("key") == "locked":
+            return "this computer's key is locked: run 'boundvault unlock'"
+        return "boundvault is still opening the drive"
+    return None
 
 
 def quoted(value: str) -> str:

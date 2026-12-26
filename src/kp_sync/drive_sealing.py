@@ -309,11 +309,9 @@ def _places_here(tool, mount: Path) -> list[str] | None:
     if rclone_choice.FEATURE not in tool.features():
         return None
     found = tool.inspect(mount)
-    for bundle in found.get("bundles") or ():
-        if bundle.get("problem") and bundle.get("state") != "other-computer":
-            raise boundvault.BoundvaultError(
-                f"bundle {bundle['name']}: {bundle['problem']}"
-            )
+    unknown = boundvault.unopened(found)
+    if unknown:
+        raise boundvault.BoundvaultError(unknown)
     return rclone_choice.inspected_places(found)
 
 

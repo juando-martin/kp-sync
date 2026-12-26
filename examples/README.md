@@ -100,7 +100,7 @@ and the `alias` line stay yours to install.
    problem first. For the window (the `gui` extra), `kp-sync --profile
    HOST service install gui` adds it to the applications menu, and
    `--autostart` also starts it in the tray at login.
-5. `kp-sync --profile HOST sync --dry-run --no-daemon --ui none`, then a
+5. `kp-sync --profile HOST --ui none sync --dry-run --no-daemon`, then a
    real sync; an older hub is merged or, when dominated, backed up and
    replaced, never silently overwritten.
 6. Start udevmon (`udevmon service install --now`; if it was running,

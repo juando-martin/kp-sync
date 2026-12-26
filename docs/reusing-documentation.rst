@@ -47,7 +47,7 @@ repository rather than copying project-specific content.
 * Adapt tests to verify strict build flags, preview lifecycle and loopback
   binding, error propagation, output-path handling, import-safety boundaries,
   and stylesheet inclusion in generated HTML.
-* Keep Sphinx optional (this setup uses ``sphinx>=8,<9``). Install the target
+* Keep Sphinx optional (this setup uses ``sphinx>=8,<10``). Install the target
   project and its docs extra in an isolated virtualenv, not a production
   environment.
 * Ignore generated HTML. Include documentation sources, extensions, CSS and

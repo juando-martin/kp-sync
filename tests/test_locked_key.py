@@ -763,6 +763,31 @@ class DriveSetupTest(LockedCase):
         self.assertEqual(self.run_it(), 0)
         self.assertIn("could not be compared", self.shown())
 
+    def test_a_locked_host_key_is_said_not_taken_for_a_drive_without(self):
+        self.vault.locked = "key not available"
+        self.vault.key_problem = "it is locked: run 'boundvault unlock'"
+        said = "opens a key file was not checked"
+        self.assertEqual(self.run_it(), 0)
+        self.assertNotIn(said, self.shown())  # no key file is kept here
+        self.lock_it()
+        self.assertEqual(self.run_it(), 0)
+        self.assertIn(f"{said}: it is locked: run", self.shown())
+        self.vault.key_problem = ""  # an older boundvault's status
+        self.assertEqual(self.run_it(), 0)
+        self.assertIn(f"{said}: bundle keepass: key not", self.shown())
+        self.assertEqual(self.asked, [])
+
+    def test_another_key_file_does_not_hide_a_bundle_not_opened(self):
+        self.lock_it()
+        self.key.write_bytes(b"the key of another database")
+        self.vault.key_problem = "bundle second: damaged"
+        self.assertEqual(self.run_it(), 0)
+        self.assertEqual(self.asked, [])
+        self.assertIn(
+            "opens a key file was not checked: bundle second: damaged",
+            self.shown(),
+        )
+
     def test_on_a_computer_that_does_not_seal(self):
         self.lock_it()
         self.use_key(self.published)
@@ -811,6 +836,10 @@ class DoctorTest(LockedCase):
         self.vault.known = True
         self.vault.served = {"running": True, "ready": True, "files": []}
         self.assertFalse(self.check().ok)
+        self.assertIn("does not carry it", self.check().message)
+        self.vault.served["problem"] = "run 'boundvault unlock'"
+        self.assertFalse(self.check().ok)
+        self.assertIn("not known: run 'boundvault", self.check().message)
         self.lock_it()
         self.assertTrue(self.check().ok)
         self.assertNotIn("WARNING", self.check().message)
@@ -863,6 +892,45 @@ class ExplainTest(LockedCase):
                 self.assertNotIn("plug it in", self.explain())
         self.vault.failing = {"status": (1, "failed", "broken")}
         self.assertIn("see boundvault status", self.explain())
+
+    def test_a_drive_that_was_not_opened_is_not_one_without_the_key(self):
+        closed = {
+            "name": "keepass",
+            "state": "unusable",
+            "problem": "key not available",
+        }
+        other = {**closed, "state": "other-computer"}
+        for served, key, text in (
+            (
+                {"signer": "owner", "problem": "run 'boundvault unlock'"},
+                "locked",
+                "run 'boundvault unlock'",
+            ),
+            # The user is being asked for the passphrase.
+            ({"signer": None}, "locked", "key is locked"),
+            ({"signer": None}, "open", "still opening"),
+            # An older boundvault has neither "problem" nor "key".
+            (
+                {"signer": "owner", "bundles": [closed]},
+                None,
+                "bundle keepass: key not available",
+            ),
+            ({"signer": "owner"}, "locked", "does not bring the key"),
+            (
+                {"signer": "owner", "bundles": [other]},
+                None,
+                "does not bring the key",
+            ),
+            (
+                {"signer": None, "running": False},
+                "locked",
+                "does not bring the key",
+            ),
+        ):
+            with self.subTest(served=served, key=key):
+                self.vault.served = {"locked": [], **served}
+                self.vault.key = key
+                self.assertIn(text, self.explain())
 
 
 class SetupTest(LockedCase):

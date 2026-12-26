@@ -86,7 +86,7 @@ def explain(
 
 def _problem(path: Path, runner) -> str:
     """What ``boundvault status`` says about the file at ``path``."""
-    from kp_sync.boundvault import Boundvault, BoundvaultError
+    from kp_sync.boundvault import Boundvault, BoundvaultError, undecided
 
     look = "see boundvault status"
     try:
@@ -99,6 +99,8 @@ def _problem(path: Path, runner) -> str:
             if item.get("dest") == dest
         ]
         said = next((i["problem"] for i in found if i.get("problem")), None)
+        if not found:
+            said = undecided(status)
         if said:
             return f"{said} ({look})"
         if found or not any(

@@ -224,6 +224,25 @@ class DoctorTest(SealingCase):
                 self.rclone_warnings(path, file, running=False), []
             )
 
+    def test_a_locked_host_key_is_the_reason_given(self):
+        path = "/run/user/1/boundvault/kp-sync/rclone.conf"
+        problem = "run 'boundvault unlock'"
+        warned = self.rclone_warnings(path, [], problem=problem)
+        self.assertEqual(warned, ["boundvault:cloud"])
+        config = dataclasses.replace(
+            self.config,
+            endpoints=tuple(
+                (
+                    dataclasses.replace(e, rclone_config=Path(path))
+                    if e.type == "rclone"
+                    else e
+                )
+                for e in self.config.endpoints
+            ),
+        )
+        text = self.checks(config)["boundvault:cloud"].message
+        self.assertTrue(text.endswith(f"does not publish: {problem}"), text)
+
     def test_a_retired_drive_that_still_names_the_action_is_told(self):
         self.vault.can_seal = True
         for listed, sealed, told in (

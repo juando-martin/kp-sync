@@ -30,6 +30,7 @@ class FakeBoundvault:
         self.features = [*boundvault.SETUP_FEATURES, "inspect-files"]
         self.this = ()  # this computer's names, if source show tells
         self.locked = ""  # why this computer cannot open the bundles
+        self.key_problem = ""  # what inspect says of the host key
         self.can_seal = True
         self.serial, self.fs_uuid = "SERIAL1", "UUID-1"
         self.listed = {}  # name -> {"actions", "bundles"}: the plan
@@ -49,6 +50,7 @@ class FakeBoundvault:
         self.known = False
         self.served = {}  # what status says of the known drive
         self.target = True
+        self.key = None  # what status says of the host key, if it does
         self.action_error = ""
         self.changes = []  # what really changed something, in order
         self.timeouts = {}
@@ -144,6 +146,7 @@ class FakeBoundvault:
                 argv,
                 {
                     "result": "ok",
+                    "error": self.key_problem,
                     "signer": "owner",
                     "bundles": [
                         {
@@ -170,7 +173,10 @@ class FakeBoundvault:
         if words == ["status", "--json"]:
             drives = [{"id": f"{self.serial}:{self.fs_uuid}", **self.served}]
             drives = drives if self.known else []
-            return self._done(argv, {"drives": drives, "target": self.target})
+            told = {} if self.key is None else {"key": self.key}
+            return self._done(
+                argv, {"drives": drives, "target": self.target, **told}
+            )
         assert words[0] == "start", words
         self.changes.append("start")
         for name in [item["name"] for item in self._opened()]:
@@ -469,7 +475,8 @@ class SealingTest(SealingCase):
         self.assertEqual(self.ran(), [])
         # seal may wait 10 minutes for each of two passphrases.
         self.assertGreater(self.vault.timeouts["seal"], 2 * 600)
-        self.assertGreater(self.vault.timeouts["start"], 180)
+        # The time to type the host key's passphrase comes on top.
+        self.assertGreater(self.vault.timeouts["start"], 180 + 600)
 
     def test_a_dry_run_and_a_preview_change_nothing(self):
         self.assertEqual(self.set_up(dry_run=True, enrol=self.fail), 0)
@@ -1079,6 +1086,9 @@ class RcloneOfferTest(SealingCase):
         for dry_run in (True, False):
             self.assertFalse(self.offered(dry_run=dry_run))
             self.assertIn("not checked: bundle cloud: key", self.shown())
+        self.vault.key_problem = "it is locked: run 'boundvault unlock'"
+        self.assertFalse(self.offered())
+        self.assertIn("not checked: it is locked: run", self.shown())
         self.assertEqual(self.asked, [])
 
     def test_a_profile_that_cannot_be_written_is_no_failure(self):

@@ -96,8 +96,7 @@ class SkeletonTest(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 0)
                 text = " ".join(output.getvalue().split())
                 self.assertIn(
-                    "Manage the daemon, named SSH sessions, owners and "
-                    "relays",
+                    "Manage the daemon, named SSH sessions and relays",
                     text,
                 )
 

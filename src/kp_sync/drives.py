@@ -56,14 +56,20 @@ _NO_SERIAL = re.compile(r".+-[0-9]+:[0-9]+\Z")
 
 def _encoded(character: str) -> bool:
     code = ord(character)
-    return character in ":/\\%" or code < 0x20 or 0x7F <= code <= 0x9F
+    return (
+        character in ":/\\%"
+        or code < 0x20
+        or 0x7F <= code <= 0x9F
+        or 0xDC80 <= code <= 0xDCFF  # a byte that is not UTF-8
+    )
 
 
 def drive_identity(serial: str, fs_uuid: str) -> str:
     """Return the ``SERIAL:FS_UUID`` identity of a raw serial and UUID.
 
-    In the serial, ``:``, ``/``, ``\\``, ``%`` and control characters
-    become ``%XX`` (each UTF-8 byte, uppercase hex), so the identity
+    In the serial, ``:``, ``/``, ``\\``, ``%``, control characters and
+    bytes that are not UTF-8 become ``%XX`` (each byte, uppercase hex),
+    so the identity
     keeps its grammar; every other serial is unchanged. See "Serials
     kp-sync cannot write as they are" in the architecture chapter.
 
@@ -81,7 +87,10 @@ def drive_identity(serial: str, fs_uuid: str) -> str:
         )
     encoded = "".join(
         (
-            "".join(f"%{byte:02X}" for byte in character.encode("utf-8"))
+            "".join(
+                f"%{byte:02X}"
+                for byte in character.encode("utf-8", "surrogateescape")
+            )
             if _encoded(character)
             else character
         )
@@ -175,7 +184,9 @@ def identify_drive(
                 "SERIAL,UUID,MOUNTPOINTS",
             ],
             capture_output=True,
-            text=True,
+            # A byte that is not UTF-8, of any drive, is kept as it is.
+            encoding="utf-8",
+            errors="surrogateescape",
             check=True,
             timeout=10,
         )

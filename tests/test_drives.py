@@ -3,6 +3,7 @@
 import errno
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from kp_sync.config import load_config
+from kp_sync.daemon.rescue import removable_mounts
 from kp_sync.drives import (
     DriveEndpoint,
     DriveError,
@@ -336,6 +338,46 @@ class DriveTest(unittest.TestCase):
         self.assertEqual(len(list((run_dir / "drives").iterdir())), 2)
         self.assertEqual(list_drives(run_dir, identity_resolver=odd), [])
         self.assertEqual(list((run_dir / "drives").iterdir()), [])
+
+    def test_a_byte_that_is_not_utf_8_hides_no_drive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            good, odd = Path(temp, "KEY"), Path(temp, os.fsdecode(b"K\xff"))
+            good.mkdir()
+            odd.mkdir()
+            answer = Path(temp, "lsblk.json")
+            answer.write_bytes(
+                b'{"blockdevices": [%s]}'
+                % b", ".join(
+                    b'{"type": "disk", "rm": true, "ro": false, '
+                    b'"serial": "%s", "uuid": "1234-ABCD", '
+                    b'"mountpoints": ["%s"]}' % (serial, os.fsencode(mount))
+                    for serial, mount in ((b"S\xff", odd), (b"GOOD", good))
+                )
+            )
+
+            def runner(argv, **kwargs):
+                said = ["echo", "rw"]
+                if argv[0] == "lsblk":
+                    said = ["cat", str(answer)]
+                return subprocess.run(said, **kwargs)
+
+            expected = {odd: "S%FF:1234-ABCD", good: "GOOD:1234-ABCD"}
+            for mount, identity in expected.items():
+                self.assertEqual(
+                    identify_drive(mount, runner=runner), identity
+                )
+            found = removable_mounts(runner=runner)
+            self.assertEqual(
+                {drive.mountpoint: drive.identity for drive in found},
+                expected,
+            )
+            run_dir = Path(temp, "run")
+            register_drive(run_dir, odd, expected[odd])
+            [drive] = list_drives(
+                run_dir,
+                identity_resolver=lambda m: identify_drive(m, runner=runner),
+            )
+            self.assertEqual(drive.mountpoint, odd)
 
     def test_a_hanging_lsblk_is_given_up(self):
         def runner(argv, *, timeout=None, **kwargs):

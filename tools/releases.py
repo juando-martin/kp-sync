@@ -8,7 +8,8 @@ example ``~/.venvs/tools/bin/python tools/releases.py ...``:
 
 ``release VERSION SUMMARY``
     On a clean ``main``: bump ``pyproject.toml`` and
-    ``src/kp_sync/__init__.py``, date the ``## Unreleased`` section of
+    ``src/kp_sync/__init__.py``, name the version and date in the
+    headings of the man pages, date the ``## Unreleased`` section of
     ``CHANGES.md``, run the checks, then commit and add an annotated
     ``vVERSION`` tag. Failed checks or a refused commit restore the
     edited files. Only those files are committed: edits made to others
@@ -53,6 +54,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECK_PATHS = ["src", "tests", "examples", "tools", "docs"]
+MAN_PAGES = ("man1/kp-sync.1", "man5/kp-sync-config.5")
 FOCUSED_TESTS = [
     "tests.test_compatibility",
     "tests.test_rclone_rcd.RealRcdTest",
@@ -147,9 +149,10 @@ def release(
     date = (today or datetime.date.today()).isoformat()
     pyproject = repo / "pyproject.toml"
     init = repo / "src" / "kp_sync" / "__init__.py"
+    pages = [repo / "man" / page for page in MAN_PAGES]
     before = {
         path: path.read_text(encoding="utf-8")
-        for path in (changes, pyproject, init)
+        for path in (changes, pyproject, init, *pages)
     }
     edits = {
         changes: text.replace(
@@ -161,6 +164,14 @@ def release(
         init: before[init].replace(
             f'__version__ = "{current}"', f'__version__ = "{version}"', 1
         ),
+        **{
+            page: re.sub(
+                rf'\A(\.TH \S+ \d) "[^"]*" "kp-sync {re.escape(current)}"',
+                rf'\1 "{date}" "kp-sync {version}"',
+                before[page],
+            )
+            for page in pages
+        },
     }
     for path, contents in edits.items():
         if contents == before[path]:

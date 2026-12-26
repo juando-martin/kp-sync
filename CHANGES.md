@@ -22,8 +22,8 @@ hold the details; design decisions live in the `design/` chapters.
   If the drive publishes an rclone configuration that the profile does
   not use, it shows the `rclone_config` line and offers to write it.
 - `drive-setup --action NAME` chooses the name by which key drives call
-  this profile through boundvault (default `kp-sync`), so several
-  profiles of one computer can use it. `drive-retire --action` takes such
+  this profile through boundvault (default: the name it has there
+  already, else `kp-sync`), so several profiles of one computer can use it. `drive-retire --action` takes such
   a name off a drive where the profile has none.
 - `key_file` may name a file that boundvault publishes only while a key
   drive is plugged in (below `$XDG_RUNTIME_DIR/boundvault/`). While it is
@@ -127,6 +127,8 @@ hold the details; design decisions live in the `design/` chapters.
 - A synchronization still running after the last drive was released did
   not delay a suspend or shutdown, nor did one while another question was
   open.
+- A mount point or serial number with a byte that is not UTF-8, of any
+  plugged-in drive, made every key drive unrecognizable.
 - With zenity's questions the Enter key now gives the safe answer.
 - An error in the Qt helper was taken for a cancelled question.
 - After changing from a Wayland to an X11 session without the daemon

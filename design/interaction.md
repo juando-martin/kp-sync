@@ -442,7 +442,10 @@ queues a sync after an upload without waiting for it). Time limits therefore nev
   - With a key drive of the profile attached, "plug it in" would be wrong:
     the messages then say that the file is absent although a drive is in,
     with boundvault's reason (`locked` in `status --json`) or a pointer to
-    `boundvault status` (`drive_key.explain`), and `doctor` fails. It waits
+    `boundvault status` (`drive_key.explain`), and `doctor` fails. While
+    boundvault cannot open the drive, as with a locked host key, its lists
+    are empty, which is no proof that the drive lacks something: then its
+    reason is given (`boundvault.unopened`, `undecided`). It waits
     all the same and judges no password. The notification comes once for
     each reason.
   - The file can come back without an arrival: boundvault publishes a
